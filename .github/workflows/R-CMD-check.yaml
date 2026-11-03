@@ -508,6 +508,7 @@ jobs:
       # `VarError::NotPresent` if R is absent. Not a linking requirement -- a
       # build-script one.
       - uses: r-lib/actions/setup-r@v2
+        id: setup-r
         with:
           use-public-rspm: true
 
@@ -522,8 +523,16 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src/rust/target
-          key: ubuntu-cargo-check-${{ hashFiles('src/rust/Cargo.toml') }}
-          restore-keys: ubuntu-cargo-check-
+          # Keyed on the R version as well as Cargo.toml, because src/rust/target
+          # holds the extendr build script's output, and that output is the path
+          # to the R it ran against. Cargo does not rerun the script when a
+          # different R appears on PATH, so a cache saved under R 4.6.1 went on
+          # linking the unit tests with -L /opt/R/4.6.1/lib/R/lib after setup-r
+          # had moved to 4.6.2, and the scheduled run of 2026-11-02 failed in
+          # `cargo test` on "unable to find library -lR". A new R release now
+          # starts from an empty target directory once, instead of from that.
+          key: ubuntu-cargo-check-r${{ steps.setup-r.outputs.installed-r-version }}-${{ hashFiles('src/rust/Cargo.toml') }}
+          restore-keys: ubuntu-cargo-check-r${{ steps.setup-r.outputs.installed-r-version }}-
 
       # Cheap, and a formatting failure should not hide a type error, so it runs
       # first but does not gate the check below.
@@ -572,6 +581,7 @@ jobs:
 
       # As above: extendr-api's build script needs R_HOME even for cargo check.
       - uses: r-lib/actions/setup-r@v2
+        id: setup-r
         with:
           use-public-rspm: true
 
@@ -586,8 +596,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src/rust/target
-          key: ubuntu-cargo-extras-${{ hashFiles('src/rust/Cargo.toml') }}
-          restore-keys: ubuntu-cargo-extras-
+          # On the R version too, for the reason given at the cargo-check cache.
+          key: ubuntu-cargo-extras-r${{ steps.setup-r.outputs.installed-r-version }}-${{ hashFiles('src/rust/Cargo.toml') }}
+          restore-keys: ubuntu-cargo-extras-r${{ steps.setup-r.outputs.installed-r-version }}-
 
       - name: cargo clippy
         run: cargo clippy --manifest-path src/rust/Cargo.toml -- -D warnings
@@ -626,6 +637,7 @@ jobs:
       # As in the jobs above: extendr-api's build script reads R_HOME even for a
       # cargo check, and panics with a bare VarError::NotPresent without it.
       - uses: r-lib/actions/setup-r@v2
+        id: setup-r
         with:
           use-public-rspm: true
 
@@ -666,8 +678,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src/rust/target
-          key: ubuntu-msrv-${{ steps.floor.outputs.version }}-${{ hashFiles('src/rust/Cargo.lock') }}
-          restore-keys: ubuntu-msrv-${{ steps.floor.outputs.version }}-
+          # On the R version too, for the reason given at the cargo-check cache.
+          key: ubuntu-msrv-${{ steps.floor.outputs.version }}-r${{ steps.setup-r.outputs.installed-r-version }}-${{ hashFiles('src/rust/Cargo.lock') }}
+          restore-keys: ubuntu-msrv-${{ steps.floor.outputs.version }}-r${{ steps.setup-r.outputs.installed-r-version }}-
 
       # --all-targets so the unit tests are type-checked on the floor too, not
       # just the library.
