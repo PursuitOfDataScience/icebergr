@@ -2,6 +2,8 @@
 
 ## icebergr 0.2.0
 
+CRAN release: 2026-10-12
+
 No function was gained or lost. This release fixes an append that could
 leave a table unreadable, filters that returned the wrong rows without
 saying so, including on any table whose schema another engine has
