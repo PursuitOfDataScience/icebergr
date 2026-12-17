@@ -7,7 +7,19 @@ since a data frame has no concept of them.
 ## Usage
 
 ``` r
-icebergr_create_table(catalog, table, data, location = NULL)
+icebergr_create_table(
+  catalog,
+  table,
+  data,
+  location = NULL,
+  partition_by = NULL,
+  sort_by = NULL,
+  properties = NULL,
+  types = NULL,
+  required = NULL,
+  doc = NULL,
+  format_version = 2L
+)
 ```
 
 ## Arguments
@@ -26,7 +38,9 @@ icebergr_create_table(catalog, table, data, location = NULL)
 - data:
 
   A data frame whose columns define the schema. No rows are written;
-  only the column names and types are used. An Arrow schema is also
+  only the column names and types are used (see
+  [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+  to create and fill a table in one call). An Arrow schema is also
   accepted.
 
 - location:
@@ -36,33 +50,91 @@ icebergr_create_table(catalog, table, data, location = NULL)
   absolute first, since it is recorded in the table's metadata as
   written.
 
+- partition_by:
+
+  Partition fields, as a character vector of Iceberg transforms in the
+  spelling Spark SQL uses: a bare column for identity, `"year(col)"`,
+  `"month(col)"`, `"day(col)"`, `"hour(col)"`, `"bucket(n, col)"`,
+  `"truncate(width, col)"` or `"void(col)"`. Each partition field is
+  named as Java names it (`col_day`, `col_bucket`, ...) unless the
+  element is named: `c(signup = "day(created_at)")`.
+
+- sort_by:
+
+  The table's sort order, as a character vector of columns, each
+  optionally wrapped as `"desc(col)"` or `"asc(col)"`, with
+  `nulls = "first"` or `"last"` inside to override the default (first
+  for ascending, last for descending):
+  `c("day", "desc(amount, nulls = 'first')")`.
+
+- properties:
+
+  A named character vector of table properties, such as
+  `c("write.parquet.compression-codec" = "snappy")`.
+
+- types:
+
+  A named character vector of Iceberg types for columns whose type R
+  cannot express, overriding what is inferred from `data`:
+  `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")`.
+
+- required:
+
+  Names of columns that may never be `NA`. An append with an `NA` there
+  is refused before anything is written.
+
+- doc:
+
+  A named character vector of column documentation.
+
+- format_version:
+
+  The Iceberg table format version, `2` (the default) or `1` for older
+  readers.
+
 ## Value
 
 An `icebergr_table` handle for the new, empty table.
 
-## Details
+## Partitioning
 
-The table is created unpartitioned. Partitioned table creation, like
-partition evolution, is out of scope for this version; see
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
+A partitioned table stores rows with the same partition values together,
+so a filter on the partition source column skips every other partition
+without opening its files.
+[`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
+computes each row's partition values with the table's transforms; they
+agree with the values Java, Spark and PyIceberg compute, including for
+dates before 1970 and negative numbers, which the package's own tests
+check against the Iceberg specification.
 
 ## Examples
 
 ``` r
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "db")
 
 tbl <- icebergr_create_table(
   catalog, "db.events",
-  data.frame(id = integer(), amount = double(), label = character())
+  data.frame(id = integer(), amount = double(), at = Sys.time()[0]),
+  partition_by = c("day(at)", "bucket(8, id)"),
+  sort_by = "at",
+  types = c(amount = "decimal(12, 2)"),
+  required = "id",
+  properties = c("write.parquet.compression-codec" = "zstd")
 )
 icebergr_schema(tbl)
 #> # A tibble: 3 × 5
-#>   field_id name   type   required doc  
-#>      <int> <chr>  <chr>  <lgl>    <chr>
-#> 1        1 id     int    FALSE    NA   
-#> 2        2 amount double FALSE    NA   
-#> 3        3 label  string FALSE    NA   
+#>   field_id name   type           required doc  
+#>      <int> <chr>  <chr>          <lgl>    <chr>
+#> 1        1 id     int            TRUE     NA   
+#> 2        2 amount decimal(12, 2) FALSE    NA   
+#> 3        3 at     timestamptz    FALSE    NA   
+icebergr_partitions(tbl)
+#> # A tibble: 2 × 7
+#>   spec_id field_id name      transform source_id source_name is_default
+#>     <int>    <int> <chr>     <chr>         <int> <chr>       <lgl>     
+#> 1       0     1000 at_day    day               3 at          TRUE      
+#> 2       0     1001 id_bucket bucket[8]         1 id          TRUE      
 ```

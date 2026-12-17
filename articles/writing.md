@@ -1,10 +1,11 @@
-# Writing: Appends, Tables and What Is Refused
+# Writing and Maintaining Tables
 
 Writing is where a table format earns its keep: a commit is a
 table-format operation, not a query (The Apache Software Foundation
-2026). This version writes appends, creates tables and namespaces, and
-registers existing tables. Everything it will not do, it refuses before
-writing anything.
+2026). This package creates namespaces and tables, partitioned or not,
+appends to them, and maintains them: properties, columns, snapshot
+expiry, sort order and format version. Everything it will not do, it
+refuses before writing anything.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -13,20 +14,22 @@ Every example here runs against a local warehouse on your own machine.
 warehouse <- file.path(tempdir(), "icebergr-writing")
 dir.create(warehouse, showWarnings = FALSE)
 
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 show(catalog)
 #> <icebergr_catalog>
-#>   type:      memory
+#>   type:      directory
 #>   name:      icebergr
 #>   warehouse: <tempdir>/icebergr-writing
 ```
 
-The `memory` catalog keeps its table pointers in the R session and its
-data on disk. It needs no server, which makes it the right thing for
-tests and for scratch work;
+A `directory` catalog is the warehouse directory itself: namespaces are
+directories, and every table under it is found by its path, so nothing
+has to be registered, in this session or the next. It writes the layout
+Spark’s `HadoopCatalog` writes, which DuckDB’s `iceberg_scan()` also
+reads.
 [`vignette("catalog-configuration")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md)
-covers REST and AWS Glue, which are what you use when the table has to
-outlive the session.
+covers REST and AWS Glue, which are what you use when many people and
+engines share a table.
 
 ### A namespace, then a table
 
@@ -39,18 +42,26 @@ icebergr_list_namespaces(catalog)
 
 [`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
 takes a data frame, but **only to read its schema off: no rows are
-written**. The new table is empty, with no snapshot at all:
+written**. Alongside it go the things a data frame cannot say: how the
+table is partitioned, how its files are sorted, Iceberg types R has no
+equivalent for, and which columns may never be missing.
 
 ``` r
 
 template <- data.frame(
   id = integer(),
   item = character(),
-  amount = double(),
+  amount = character(),
   day = as.Date(character())
 )
 
-orders <- icebergr_create_table(catalog, "shop.orders", template)
+orders <- icebergr_create_table(
+  catalog, "shop.orders", template,
+  partition_by = "month(day)",
+  sort_by = "day",
+  types = c(amount = "decimal(10, 2)"),
+  required = "id"
+)
 show(orders)
 #> <icebergr_table>
 #>   table:    shop.orders
@@ -58,80 +69,114 @@ show(orders)
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  4
-#>     id <int>
+#>     id <int> [required]
 #>     item <string>
-#>     amount <double>
+#>     amount <decimal(10, 2)>
 #>     day <date>
+#>   partitioned by: month(day)
+#>   sorted by: day asc
 ```
 
 `snapshot: <none>` is the tell. An Iceberg table with no commits is a
-legitimate state, a schema with no data, and it is what you get here.
-The rows come next.
+legitimate state, a schema with no data. `partition_by` takes the
+transforms in the spelling Spark SQL uses: a bare column, `year()`,
+`month()`, `day()`, `hour()`, `bucket(n, col)` and
+`truncate(width, col)`.
 
 ### Appending
 
 ``` r
 
 orders <- icebergr_append(orders, data.frame(
-  id = 1:3,
-  item = c("mug", "kettle", "mug"),
-  amount = c(9.5, 42, 9.5),
-  day = as.Date("2026-07-01") + 0:2
+  id = 1:4,
+  item = c("mug", "kettle", "mug", "grinder"),
+  amount = c("9.50", "42.00", "9.50", "60.00"),
+  day = as.Date(c("2026-06-30", "2026-07-01", "2026-07-02", "2026-08-01"))
 ))
 
-icebergr_collect(orders)
-#> # A tibble: 3 × 4
-#>      id item   amount day       
-#>   <int> <chr>   <dbl> <date>    
-#> 1     1 mug       9.5 2026-07-01
-#> 2     2 kettle   42   2026-07-02
-#> 3     3 mug       9.5 2026-07-03
+icebergr_collect(orders, decimal = "character")
+#> # A tibble: 4 × 4
+#>      id item    amount day       
+#>   <int> <chr>   <chr>  <date>    
+#> 1     2 kettle  42.00  2026-07-01
+#> 2     3 mug     9.50   2026-07-02
+#> 3     4 grinder 60.00  2026-08-01
+#> 4     1 mug     9.50   2026-06-30
 ```
 
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
 returns a *new* handle, pointing at the snapshot the append created.
 Reassigning is not optional bookkeeping; the old handle still reads the
-old snapshot, by design:
+old snapshot, by design.
+
+Each row’s partition values were computed with the table’s transforms,
+and each partition got its own files, which is what a filter on `day`
+prunes on:
 
 ``` r
 
-orders <- icebergr_append(orders, data.frame(
-  id = 4L, item = "cafetiere", amount = 24.5, day = as.Date("2026-07-04")
-))
-
-icebergr_snapshots(orders)[, c("operation", "added_records", "total_records")]
-#> # A tibble: 2 × 3
-#>   operation added_records total_records
-#>   <chr>             <dbl>         <dbl>
-#> 1 append                3             3
-#> 2 append                1             4
+plan <- icebergr_scan_plan(icebergr_scan(orders, filter = day >= as.Date("2026-07-01")))
+plan$partition
+#> [1] "day_month=2026-07" "day_month=2026-08"
 ```
 
-Two appends, two snapshots, and
-[`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md)
-can read either.
+Two of the three monthly partitions were planned; the June file was
+skipped without being opened. The transforms agree with the values Java,
+Spark and PyIceberg compute, dates before 1970 and negative numbers
+included, which the package’s tests check against the Iceberg
+specification’s own reference values.
 
-#### Compression
+#### One call: `icebergr_write()`
 
-`compression` picks the Parquet codec, defaulting to `zstd`:
+For “put this data frame in that table”,
+[`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+creates the table when it does not exist, with any of
+[`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)’s
+arguments, and appends either way:
+
+``` r
+
+returns <- icebergr_write(
+  catalog, "shop.returns",
+  data.frame(order_id = c(2L, 3L), reason = c("broken", "duplicate"))
+)
+returns <- icebergr_write(catalog, "shop.returns", data.frame(order_id = 4L, reason = "late"))
+icebergr_count(returns)
+#> [1] 3
+```
+
+#### Streams, and what a failure leaves behind
+
+`data` can be anything
+[`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html)
+accepts, such as an Arrow table, a DuckDB result or another scan, and a
+stream is written batch by batch, so it need not fit in memory. The
+incoming columns are checked against the table before the first batch is
+read; a failure after that, such as a value in a later batch that does
+not fit its column, removes every file the append had written. A failed
+append leaves the warehouse as it found it.
+
+#### Write properties
+
+The files follow the table’s own `write.*` properties, as they would
+from any other engine: the Parquet codec, row-group and page sizes, the
+target file size, and where data files go. `compression` overrides the
+codec for one append:
 
 ``` r
 
 orders <- icebergr_append(
   orders,
-  data.frame(id = 5L, item = "grinder", amount = 60, day = as.Date("2026-07-05")),
+  data.frame(id = 5L, item = "scale", amount = "15.00", day = as.Date("2026-08-02")),
   compression = "snappy"
 )
-
-nrow(icebergr_collect(orders))
-#> [1] 5
 ```
 
 Which codec to prefer is a decode-speed against file-size trade, and it
 is measured across the open formats in Zeng et al. (2023): dictionary
 encoding does most of the work, and block compression on top of it buys
-less than it used to. `zstd` is a reasonable default for cold data;
-`snappy` decodes faster.
+less than it used to. `zstd`, Iceberg’s default, is a reasonable choice
+for cold data; `snappy` decodes faster.
 
 ### Commits are atomic, and optimistic
 
@@ -142,40 +187,105 @@ between, the swap is rejected and retried against the new state, which
 is how all three lakehouse formats handle concurrency (Armbrust et al.
 2020; Jain et al. 2023).
 
-For a reader this is the property that matters: a scan never sees a
-partial append. That guarantee is the format’s, not this package’s, and
-it is the reason the Hive directory convention had to be replaced
-(Thusoo et al. 2009; Armbrust et al. 2021).
+A REST catalog’s server makes that swap, and so does a `directory`
+catalog, with an exclusive create of the next metadata file: of two
+processes racing for the same version, one wins and the other retries on
+top of it. That makes a `directory` catalog on a shared filesystem safe
+for a Slurm array or a PSOCK cluster appending to one table at once. A
+`memory` catalog lives inside one R process and cannot see another’s
+commits; icebergr checks the metadata directory before and after
+committing and stops with an error rather than fork the table, but
+parallel writers belong on a `directory` or REST catalog.
 
-### Registering a table someone else wrote
+For a reader, a scan never sees a partial append. That guarantee is the
+format’s, not this package’s, and it is the reason the Hive directory
+convention had to be replaced (Thusoo et al. 2009; Armbrust et al.
+2021).
 
-[`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
-adds an existing table to a catalog from its metadata file, without
-moving or rewriting data:
+### Maintaining a table
+
+Each of these is one metadata-only commit, and each returns a new
+handle.
+
+**Properties** configure how every engine writes and maintains the
+table:
 
 ``` r
 
-icebergr_register_table(
-  catalog, "shop.archive",
-  file.path(warehouse, "shop/archive/metadata/00007-8b1c….metadata.json")
-)
+orders <- icebergr_update_properties(orders, set = c(
+  "write.parquet.compression-codec" = "zstd",
+  "history.expire.min-snapshots-to-keep" = "2"
+))
+icebergr_properties(orders)
+#> # A tibble: 2 × 2
+#>   name                                 value
+#>   <chr>                                <chr>
+#> 1 history.expire.min-snapshots-to-keep 2    
+#> 2 write.parquet.compression-codec      zstd
 ```
 
-The file has to be named the way every Iceberg engine names them,
-`<version>-<uuid>.metadata.json`, and sit in the table’s own `metadata`
-directory, because a `memory` or `glue` catalog writes the next file
-beside it and derives the next version number from its name. A renamed
-or moved file registers and reads perfectly well; it is the *append*
-that cannot work. A REST catalog’s server chooses its own locations, so
-this does not apply to one.
+**Columns** are added as optional and dropped without rewriting any data
+file: Iceberg tracks columns by id, so rows written before a column
+existed read it as `NA`.
 
-That append is refused at the start, before any Parquet is written, and
-the error names the file and its directory. Left to Iceberg the name is
-only inspected when the commit is attempted, by which point the data
-files are already in the warehouse, and this package exposes no
-maintenance operation to clear them.
+``` r
 
-It also has to sit inside the catalog’s warehouse, which is what the
+orders <- icebergr_update_schema(orders, add = data.frame(channel = character()))
+icebergr_schema(orders)[, c("name", "type", "required")]
+#> # A tibble: 5 × 3
+#>   name    type           required
+#>   <chr>   <chr>          <lgl>   
+#> 1 id      int            TRUE    
+#> 2 item    string         FALSE   
+#> 3 amount  decimal(10, 2) FALSE   
+#> 4 day     date           FALSE   
+#> 5 channel string         FALSE
+```
+
+An append can do the same on the way in, with `evolve = TRUE`.
+
+**Snapshot expiry** keeps the metadata from growing with every commit.
+It only rewrites metadata: the expired snapshots’ files stay on disk,
+and time travel to them stops working.
+
+``` r
+
+nrow(icebergr_snapshots(orders))
+#> [1] 2
+orders <- icebergr_expire_snapshots(orders, retain_last = 1, older_than = Sys.time() + 60)
+nrow(icebergr_snapshots(orders))
+#> [1] 1
+```
+
+**Sort order** and **format version** round this out:
+[`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
+replaces the order files are written in, and
+[`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
+moves a version 1 table to version 2.
+
+### Registering a table someone else wrote
+
+A `directory` catalog finds tables by path. A `memory` catalog keeps no
+registry, so a table it did not create in this session is added with
+[`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md),
+from the table’s directory:
+
+``` r
+
+memory <- icebergr_catalog("memory", warehouse = warehouse)
+icebergr_create_namespace(memory, "shop")
+again <- icebergr_register_table(memory, "shop.orders", file.path(warehouse, "shop", "orders"))
+icebergr_count(again)
+#> [1] 5
+```
+
+Given a directory, icebergr picks the metadata file with the highest
+version, which is the table’s current state. It goes by the version in
+each file’s name, never by modification time, which copying, syncing or
+restoring a warehouse reorders; registering an older file and appending
+from it would fork the table.
+
+The file has to sit inside the catalog’s warehouse, which is what the
 default, `confine = TRUE`, requires. A metadata file names absolute
 paths for its data, so one from an untrusted source reads whatever its
 author chose; pass `confine = FALSE` only for a file you trust.
@@ -188,7 +298,7 @@ the warehouse:
 ``` r
 
 features <- icebergr_spec_support()$features
-writes <- grepl("append|delete|merge|overwrite|partition|propert",
+writes <- grepl("delete|merge|overwrite|evolution|rename|compaction|orphan",
   features$feature,
   ignore.case = TRUE
 )
@@ -197,32 +307,26 @@ features[
   c("feature", "reason")
 ]
 #> # A tibble: 7 × 2
-#>   feature                       reason                                          
-#>   <chr>                         <chr>                                           
-#> 1 Table properties (write)      Needs an update_properties transaction; out of …
-#> 2 Row-level deletes (write)     iceberg-rust 0.10 can write an equality delete …
-#> 3 MERGE / upsert                Needs row-level deletes plus an overwrite, neit…
-#> 4 Overwrite writes              iceberg-rust 0.10 has no overwrite or rewrite t…
-#> 5 Partitioned table creation    Out of scope for this version of icebergr       
-#> 6 Append to a partitioned table An append would have to compute a partition val…
-#> 7 Partition evolution           Out of scope for this version of icebergr
+#>   feature                           reason                                      
+#>   <chr>                             <chr>                                       
+#> 1 Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and …
+#> 2 Orphan file removal               Not in this version of icebergr: deleting f…
+#> 3 Row-level deletes (write)         iceberg-rust 0.11 can write an equality del…
+#> 4 MERGE / upsert                    Needs row-level deletes plus an overwrite, …
+#> 5 Overwrite writes                  iceberg-rust 0.11 has no overwrite or rewri…
+#> 6 Partition evolution               iceberg-rust 0.11 has no transaction action…
+#> 7 Compaction / maintenance          Compaction needs a rewrite action iceberg-r…
 ```
 
-**Appending to a partitioned table.** Iceberg only discovers a missing
-partition value at commit time, which would leave orphan Parquet in the
-warehouse and report the cause in terms of neither the table nor the
-file. So the partition spec is checked first, and the append is refused
-with nothing written. Reading a partitioned table works, and
-[`icebergr_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_partitions.md)
-reports its spec.
+**Overwrites, row-level deletes and `MERGE`.** `fast_append` is the only
+way `iceberg-rust` 0.11 can add files to a table, and although it can
+write an equality delete file, it has no transaction action that commits
+one. Reading merge-on-read tables another engine wrote works: positional
+and equality deletes, and version 3 deletion vectors, are applied.
 
-**Row-level deletes and `MERGE`.** `iceberg-rust` 0.10 can write an
-equality delete file but has no transaction action that commits one.
-Reading merge-on-read tables another engine wrote works: both positional
-and equality deletes are applied.
-
-**Overwrites.** `fast_append` is the only way 0.10 can add files to a
-table.
+**Partition evolution, renaming or retyping a column.** Again actions
+`iceberg-rust` does not have yet; tables another engine changed that way
+read normally.
 
 That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more
@@ -240,22 +344,8 @@ icebergr_table_exists(catalog, "shop.nothing_here")
 #> [1] FALSE
 
 icebergr_list_tables(catalog, "shop")
-#> [1] "orders"
+#> [1] "orders"  "returns"
 ```
-
-[`icebergr_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_properties.md)
-reads the table’s properties, and returns a zero-row tibble when it has
-none, as a freshly created table does:
-
-``` r
-
-icebergr_properties(orders)
-#> # A tibble: 0 × 2
-#> # ℹ 2 variables: name <chr>, value <chr>
-```
-
-Setting them needs an `update_properties` transaction, which is also out
-of scope for this version.
 
 ## References
 

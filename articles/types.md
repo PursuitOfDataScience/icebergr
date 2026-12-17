@@ -11,7 +11,7 @@ reconciliation is exact and where it is not.
 
 warehouse <- file.path(tempdir(), "icebergr-types")
 dir.create(warehouse, showWarnings = FALSE)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "t")
 ```
 
@@ -60,7 +60,70 @@ identical(back$day, plain$day)
 
 A `POSIXct` is normalised to UTC: the instant is preserved, the printed
 time zone is not. That is Iceberg’s `timestamptz` semantics, not a lossy
-conversion.
+conversion. A `POSIXlt`, which a tibble keeps as it is, is written as
+the same instant.
+
+### Types R has no word for
+
+Some Iceberg types have no R equivalent, so a data frame cannot imply
+them. `types` in
+[`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
+names them, and the R side takes the natural representation:
+
+| Iceberg              | R, writing          | R, reading                      |
+|:---------------------|:--------------------|:--------------------------------|
+| `uuid`               | character           | character, canonical lower case |
+| `decimal(P, S)`      | character or double | double, or exact character      |
+| `fixed[L]`, `binary` | `blob`              | `blob`                          |
+| `time`               | `hms`               | `hms`                           |
+
+``` r
+
+exact <- icebergr_create_table(
+  catalog, "t.exact",
+  data.frame(id = character(), amount = character()),
+  types = c(id = "uuid", amount = "decimal(38, 2)")
+)
+exact <- icebergr_append(exact, data.frame(
+  id = "F79C3E09-677C-4BBD-A479-3F349CB785E7",
+  amount = "12345678901234567890.12"
+))
+icebergr_collect(exact, decimal = "character")
+#> # A tibble: 1 × 2
+#>   id                                   amount                 
+#>   <chr>                                <chr>                  
+#> 1 f79c3e09-677c-4bbd-a479-3f349cb785e7 12345678901234567890.12
+```
+
+A uuid is parsed when written, so a malformed one refuses the append and
+names its row, and it reads back in canonical form. A decimal reads as a
+double by default, which holds about 15 significant digits; the first
+time that rounds a column in a session, a message says so, and
+`decimal = "character"` (or `options(icebergr.decimal = "character")`)
+returns it exactly.
+
+``` r
+
+bytes <- icebergr_create_table(
+  catalog, "t.bytes",
+  tibble::tibble(hash = blob::blob(), at = hms::hms()),
+  types = c(hash = "fixed[4]")
+)
+bytes <- icebergr_append(bytes, tibble::tibble(
+  hash = blob::as_blob(list(as.raw(c(1, 2, 3, 4)))),
+  at = hms::hms(hours = 9, minutes = 30)
+))
+icebergr_collect(bytes)
+#> # A tibble: 1 × 2
+#>        hash at    
+#>      <blob> <time>
+#> 1 <raw 4 B> 09:30
+```
+
+A raw vector is a filter value for a `fixed` or `binary` column
+(`filter = hash == !!as.raw(1:4)`). A `difftime` that is not an `hms` is
+a duration, which Iceberg has no type for, and is refused with that
+explanation.
 
 ### The five that need care
 
@@ -129,11 +192,12 @@ put `bit64` in your own `Imports`.
 
 #### `timestamp_ns` loses sub-microsecond precision
 
-A nanosecond timestamp is readable, writable and filterable, but a
-`POSIXct` is a double of *seconds*, so the bottom digits cannot be
-represented. `nanoarrow` warns on every such read: the warning triggers
-on the nanosecond count exceeding $`2^{53}`$, which any present-day
-instant does, so it appears even when nothing was actually lost.
+A nanosecond timestamp, a format version 3 type, is readable and
+filterable, but a `POSIXct` is a double of *seconds*, so the bottom
+digits cannot be represented. `nanoarrow` warns on every such read: the
+warning triggers on the nanosecond count exceeding $`2^{53}`$, which any
+present-day instant does, so it appears even when nothing was actually
+lost.
 
 #### Snapshot ids are `character`
 

@@ -8,10 +8,10 @@ Materialise a scan or a table
 icebergr_collect(x, ...)
 
 # S3 method for class 'icebergr_scan'
-icebergr_collect(x, ...)
+icebergr_collect(x, ..., decimal = getOption("icebergr.decimal", "double"))
 
 # S3 method for class 'icebergr_table'
-icebergr_collect(x, ...)
+icebergr_collect(x, ..., decimal = getOption("icebergr.decimal", "double"))
 
 # S3 method for class 'icebergr_scan'
 as.data.frame(x, row.names = NULL, optional = FALSE, ...)
@@ -32,6 +32,15 @@ as.data.frame(x, row.names = NULL, optional = FALSE, ...)
 
   Unused, for S3 consistency.
 
+- decimal:
+
+  How to return `decimal` columns: `"double"` (the default) or
+  `"character"`, which is exact. A double holds about 15 significant
+  digits, so a `decimal(38, 2)` amount past that comes back rounded as a
+  double; the first time a session does that to a column, a message
+  names it. Set the default for a session with
+  `options(icebergr.decimal = "character")`.
+
 - row.names:
 
   Unused, for consistency with
@@ -49,7 +58,11 @@ A tibble.
 ## Details
 
 Data crosses from Rust into R over the Arrow C stream interface, so
-batches are handed over by pointer rather than serialised.
+batches are handed over by pointer rather than serialised. Iceberg types
+map to R as
+[`vignette("types", package = "icebergr")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md)
+describes; a `uuid` arrives as its canonical string and a `fixed` or
+`binary` column as a `blob`.
 
 If the dplyr package is installed,
 [`dplyr::collect()`](https://dplyr.tidyverse.org/reference/compute.html)

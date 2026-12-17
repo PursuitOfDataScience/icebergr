@@ -15,8 +15,10 @@ icebergr_scan(
   limit = NULL,
   snapshot_id = NULL,
   as_of = NULL,
+  ref = NULL,
   batch_size = NULL,
-  case_sensitive = TRUE
+  case_sensitive = TRUE,
+  concurrency = NULL
 )
 ```
 
@@ -52,7 +54,15 @@ icebergr_scan(
   against the table's snapshot log to the snapshot that was current at
   that moment, so a snapshot a rollback abandoned, or one that only ever
   existed on another branch, is not selected even though it carries a
-  matching timestamp. Cannot be combined with `snapshot_id`.
+  matching timestamp. Cannot be combined with `snapshot_id`. With `ref`,
+  resolved along that branch's own history instead.
+
+- ref:
+
+  Read a branch or tag rather than the table's current state, by name;
+  see
+  [`icebergr_refs()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_refs.md).
+  Cannot be combined with `snapshot_id`.
 
 - batch_size:
 
@@ -72,9 +82,25 @@ icebergr_scan(
   column exactly and more than one case-insensitively is ambiguous, and
   is an error rather than a silent choice between them.
 
+- concurrency:
+
+  How many manifests and data files to read at once, or `NULL` for
+  `iceberg-rust`'s default (the number of CPU cores). A tuning knob for
+  large scans on fast storage; it affects speed, not results.
+
 ## Value
 
-An `icebergr_scan` object.
+An `icebergr_scan` object. Materialise it with
+[`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md),
+process it batch by batch with
+[`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
+or hand it to Arrow, DuckDB or anything else that reads an Arrow stream
+with
+[`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html).
+If dplyr is installed, its
+[`filter()`](https://rdrr.io/r/stats/filter.html), `select()`,
+`slice_head()`, `pull()`, `count()` and `collect()` work on a scan, and
+on a table, lazily.
 
 ## Pushdown
 
@@ -92,14 +118,23 @@ planned.
 Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
 [`is.na()`](https://rdrr.io/r/base/NA.html),
 [`is.nan()`](https://rdrr.io/r/base/is.finite.html) and
-[`startsWith()`](https://rdrr.io/r/base/startsWith.html). A bare name is
-read as a column when the table has a column of that name, and otherwise
+[`startsWith()`](https://rdrr.io/r/base/startsWith.html), and a boolean
+column on its own (`filter = active` or `!active`). A bare name is read
+as a column when the table has a column of that name, and otherwise
 evaluated in the calling environment, so `filter = year == target` works
 with a local `target`. That holds wherever the name appears: an Iceberg
 predicate compares a column with a value, so a filter naming a column on
 both sides, such as `a > b`, is refused rather than reading `b` from the
 calling environment. Anything more elaborate should be applied in R
 after collecting.
+
+The rlang pronouns make the choice explicit: `.data$year` is always the
+column and `.env$year` always the local variable, so a variable may
+share a column's name. `!!` injects a value or a whole expression built
+elsewhere, and `.data[[name]]` takes a column name held in a string,
+which is how a function wrapping `icebergr_scan()` passes one through.
+As in dplyr, `!!x` is always injection; write a double negation as
+`!(!x)`.
 
 A filter keeps the rows R's own evaluation of it would keep, `NA` and
 `NaN` included, although Iceberg's rules for them differ: no comparison
@@ -114,10 +149,19 @@ only against a `string` column, since Iceberg defines a prefix
 comparison for no other type.
 
 A filter on a `decimal` column is pushed down, but with `iceberg-rust`'s
-row-level selection turned off for that scan: in 0.10 that stage drops
-every row of an ordering comparison against a decimal, so `price > 2.25`
-returned nothing at all. File and row-group pruning still apply, so such
-a scan is a little less selective and still correct.
+row-level selection turned off for that scan: in 0.10 and 0.11 that
+stage drops every row of an ordering comparison against a decimal, so
+`price > 2.25` returned nothing at all. File and row-group pruning still
+apply, so such a scan is a little less selective and still correct.
+
+## Metadata columns
+
+`select` may also name Iceberg's metadata columns, which are not part of
+the table's schema: `_file` (the data file each row came from), `_pos`
+(its position in that file), `_spec_id` (the partition spec it was
+written under) and `_partition` (its partition values, as a struct).
+They are resolved however `case_sensitive` is set, and a table column of
+the same name wins.
 
 ## Column names and time travel
 
@@ -170,6 +214,37 @@ icebergr_collect(icebergr_scan(tbl, filter = id > cutoff, select = "id"))
 #> 3  1008
 #> 4  1009
 #> 5  1010
+
+# The pronouns say which is meant when a local variable shares a column's
+# name, and !! injects a value.
+id <- 1005
+icebergr_collect(icebergr_scan(tbl, filter = .data$id > .env$id, select = "id"))
+#> # A tibble: 5 × 1
+#>      id
+#>   <int>
+#> 1  1006
+#> 2  1007
+#> 3  1008
+#> 4  1009
+#> 5  1010
+icebergr_collect(icebergr_scan(tbl, filter = id > !!id, select = "id"))
+#> # A tibble: 5 × 1
+#>      id
+#>   <int>
+#> 1  1006
+#> 2  1007
+#> 3  1008
+#> 4  1009
+#> 5  1010
+
+# Which file each row came from
+icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
+#> # A tibble: 3 × 2
+#>      id `_file`                                                                 
+#>   <int> <chr>                                                                   
+#> 1  1001 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
+#> 2  1002 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
+#> 3  1003 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

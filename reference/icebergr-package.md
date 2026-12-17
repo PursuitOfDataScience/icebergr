@@ -21,11 +21,15 @@ See
 
 ## What is supported
 
-A deliberately narrow subset: catalog discovery, schema and partition
-inspection, reads with predicate and projection pushdown, snapshot time
-travel, and append-only writes. Row-level deletes, MERGE, schema
-evolution and partition evolution are not supported, and several of
-those are absent from `iceberg-rust` too.
+Catalog and namespace management (REST, AWS Glue, `memory`, and a
+`directory` catalog for local and shared-filesystem warehouses), schema,
+partition, sort order, reference and file inspection, reads with
+predicate and projection pushdown, snapshot and branch time travel,
+Arrow streams out, partitioned appends that honour the table's write
+properties, and metadata-only maintenance: properties, adding and
+dropping columns, snapshot expiry, format upgrades and sort orders.
+Overwrites, row-level deletes, MERGE and partition evolution need
+transaction actions `iceberg-rust` does not have yet.
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
 reports the full matrix for your specific build.
 

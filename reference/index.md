@@ -13,6 +13,12 @@ from the environment, never from arguments.
   : List tables in a namespace
 - [`icebergr_create_namespace()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_namespace.md)
   : Create a namespace
+- [`icebergr_drop_namespace()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_namespace.md)
+  : Drop a namespace
+- [`icebergr_namespace_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_namespace_properties.md)
+  : The properties of a namespace
+- [`icebergr_update_namespace()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_namespace.md)
+  : Set and remove namespace properties
 
 ## Table handles
 
@@ -27,13 +33,19 @@ is how you opt in to newer commits.
   : Whether a table exists in a catalog
 - [`icebergr_reload()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_reload.md)
   : Re-read a table's metadata from its catalog
+- [`icebergr_drop_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_table.md)
+  : Drop a table from its catalog
+- [`icebergr_rename_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rename_table.md)
+  : Rename a table
 
 ## Reading
 
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 pushes the filter and the column list down into `iceberg-rust`;
 [`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md)
-shows what survived before any data file is opened.
+shows what survived before any data file is opened. A scan leaves as a
+tibble, batch by batch, or as an Arrow stream for arrow, DuckDB and
+other engines.
 
 - [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
   : Scan an Iceberg table
@@ -43,30 +55,74 @@ shows what survived before any data file is opened.
   [`as.data.frame(`*`<icebergr_scan>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
   [`as.data.frame(`*`<icebergr_table>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
   : Materialise a scan or a table
+- [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
+  : Process a scan one batch at a time
+- [`as_nanoarrow_array_stream(`*`<icebergr_scan>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/as_nanoarrow_array_stream.icebergr_scan.md)
+  [`as_nanoarrow_array_stream(`*`<icebergr_table>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/as_nanoarrow_array_stream.icebergr_scan.md)
+  : A scan as an Arrow array stream
+- [`icebergr_count()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.md)
+  : Count the rows of a table or scan
+- [`head(`*`<icebergr_scan>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/head.icebergr_scan.md)
+  [`head(`*`<icebergr_table>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/head.icebergr_scan.md)
+  : The first rows of a table or scan
 
-## Metadata
+## Inspecting
+
+Everything here comes from the table’s metadata and manifests, without
+opening a data file.
 
 - [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
   : The schema of an Iceberg table
 - [`icebergr_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_partitions.md)
   : The partition specification of an Iceberg table
+- [`icebergr_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sort_order.md)
+  : The sort order of an Iceberg table
 - [`icebergr_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_properties.md)
   : The properties of an Iceberg table
 - [`icebergr_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_snapshots.md)
   : Snapshot history of an Iceberg table
+- [`icebergr_refs()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_refs.md)
+  : Branches and tags of an Iceberg table
+- [`icebergr_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_files.md)
+  : The data and delete files of an Iceberg table
+- [`icebergr_manifests()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_manifests.md)
+  : The manifests of an Iceberg table
+- [`icebergr_metadata_log()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_metadata_log.md)
+  : The metadata file history of an Iceberg table
+- [`summary(`*`<icebergr_table>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/summary.icebergr_table.md)
+  : Summarise an Iceberg table from its metadata
 
 ## Writing
 
-Appends, table and namespace creation, and registering a table another
-engine wrote. What this version will not write, it refuses before
-anything reaches the warehouse.
+Table and namespace creation, partitioned appends that honour the
+table’s own write properties, and registering a table another engine
+wrote. What this version will not write, it refuses before anything
+reaches the warehouse.
 
+- [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+  : Create a table, append to one, or both
 - [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
   : Append rows to an Iceberg table
 - [`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
   : Create an Iceberg table
 - [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
   : Register an existing table with a catalog
+
+## Maintaining
+
+Metadata-only changes, each one commit: properties, columns, snapshot
+expiry, format version and sort order.
+
+- [`icebergr_update_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.md)
+  : Set and remove table properties
+- [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
+  : Add and drop columns
+- [`icebergr_expire_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_expire_snapshots.md)
+  : Expire old snapshots
+- [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
+  : Upgrade a table's format version
+- [`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
+  : Replace a table's sort order
 
 ## Knowing the boundary
 

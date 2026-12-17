@@ -13,8 +13,8 @@ deeper on a single theme.
   Pushdown](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):
 - [Time Travel: Snapshots, Timestamps and
   Rollbacks](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
-- [Writing: Appends, Tables and What Is
-  Refused](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
+- [Writing and Maintaining
+  Tables](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
 - [Types: The R, Arrow and Iceberg
   Correspondence](https://pursuitofdatascience.github.io/icebergr/articles/types.md):
 - [Catalog

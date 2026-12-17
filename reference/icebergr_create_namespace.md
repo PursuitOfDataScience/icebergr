@@ -5,7 +5,7 @@ Create a namespace
 ## Usage
 
 ``` r
-icebergr_create_namespace(catalog, namespace)
+icebergr_create_namespace(catalog, namespace, properties = NULL)
 ```
 
 ## Arguments
@@ -19,6 +19,11 @@ icebergr_create_namespace(catalog, namespace)
 
   The namespace to create. Accepts `"db"` or `c("a", "b")`.
 
+- properties:
+
+  Optional named character vector of namespace properties, such as
+  `c(owner = "analytics")`. A `directory` catalog stores none.
+
 ## Value
 
 `catalog`, invisibly.
@@ -29,7 +34,12 @@ icebergr_create_namespace(catalog, namespace)
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
 catalog <- icebergr_catalog("memory", warehouse = warehouse)
-icebergr_create_namespace(catalog, "db")
+icebergr_create_namespace(catalog, "db", properties = c(owner = "analytics"))
 icebergr_list_namespaces(catalog)
 #> [1] "db"
+icebergr_namespace_properties(catalog, "db")
+#> # A tibble: 1 × 2
+#>   name  value    
+#>   <chr> <chr>    
+#> 1 owner analytics
 ```

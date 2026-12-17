@@ -33,6 +33,11 @@ A list with class `icebergr_spec_support`:
 
   Catalog types available in this build.
 
+- `storage`:
+
+  Storage backends available in this build: `"local"`, and `"s3"`,
+  `"gcs"` and `"azure"` when compiled in.
+
 - `cargo_features`:
 
   Optional Cargo features compiled in.
@@ -51,68 +56,93 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.10.1
-#>   arrow (Rust):   58.4.0
+#>   iceberg-rust:   0.11.0
+#>   arrow (Rust):   58.4.2
 #>   spec versions:  v1, v2
-#>   catalogs:       rest, memory
+#>   catalogs:       rest, memory, directory
+#>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (22):
+#>   Supported (44):
 #>     + Read table (Arrow)
+#>     + Arrow stream out
 #>     + Predicate pushdown
 #>     + Projection pushdown
 #>     + Row group pruning
+#>     + Metadata columns
 #>     + Snapshot time travel
 #>     + Timestamp time travel
+#>     + Branch and tag reads
 #>     + Snapshot history
+#>     + Metadata tables
 #>     + Append writes
+#>     + Streaming appends
 #>     + Create table
-#>     + Create namespace
+#>     + Partitioned table creation
+#>     + Append to a partitioned table
+#>     + Table write properties
+#>     + Sorted writes
+#>     + Create and drop namespaces
+#>     + Namespace properties
+#>     + Drop and purge tables
+#>     + Rename tables
 #>     + Register existing table
 #>     + REST catalog
 #>     + In-process memory catalog
+#>     + Directory catalog
 #>     + Read positional deletes
 #>     + Read equality deletes
 #>     + Nested types (read/write)
+#>     + uuid and fixed columns
+#>     + Exact decimals
 #>     + Decimal predicates
 #>     + Nanosecond timestamps
+#>     + Time of day (hms)
 #>     + Table properties (read)
-#>     + Read a partitioned table
+#>     + Table properties (write)
+#>     + Add and drop columns
+#>     + Snapshot expiry
+#>     + Format version upgrade
+#>     + Sort order replacement
+#>     + dplyr verbs
+#>     + Handles survive serialisation
 #>     + Spec v1 tables
 #>     + Spec v2 tables
 #> 
 #>   Partial (1):
-#>     ~ Spec v3 tables - Metadata is parsed, but v3 features (row lineage,
-#>         deletion vectors) are not exposed
+#>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
+#>         0.11; writing to one is not supported
 #> 
-#>   Not supported (16):
+#>   Not supported (15):
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
-#>     - Object storage (S3) - Requires the optional 's3' Cargo feature
+#>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
+#>         r-universe binaries include
+#>     - Google Cloud Storage - Requires the optional 'gcs' Cargo feature, which
+#>         the r-universe binaries include
+#>     - Azure Data Lake Storage - Requires the optional 'azure' Cargo feature,
+#>         which the r-universe binaries include
 #>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or
 #>         projected on a nested field; read the parent column and filter in R
-#>     - Table properties (write) - Needs an update_properties transaction; out of
-#>         scope for this version of icebergr
-#>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; use type =
-#>         'memory'
+#>     - Rename, retype or reorder columns - iceberg-rust 0.11's schema action
+#>         adds and drops columns only
+#>     - Orphan file removal - Not in this version of icebergr: deleting files no
+#>         snapshot references needs every retained manifest read and a margin for
+#>         writes in flight
+#>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the
+#>         directory catalog reads and writes Spark's Hadoop layout
 #>     - Row limit pushdown - iceberg-rust has no row limit in its scan API; limit
 #>         is applied after the scan
-#>     - Row-level deletes (write) - iceberg-rust 0.10 can write an equality
+#>     - Row-level deletes (write) - iceberg-rust 0.11 can write an equality
 #>         delete file but its transaction API has no action that commits one, so
 #>         there is no path to a snapshot
 #>     - MERGE / upsert - Needs row-level deletes plus an overwrite, neither of
-#>         which iceberg-rust 0.10 can commit
-#>     - Overwrite writes - iceberg-rust 0.10 has no overwrite or rewrite
+#>         which iceberg-rust 0.11 can commit
+#>     - Overwrite writes - iceberg-rust 0.11 has no overwrite or rewrite
 #>         transaction action; fast_append is the only way to add files
-#>     - Schema evolution - Out of scope for this version of icebergr
-#>     - Partitioned table creation - Out of scope for this version of icebergr
-#>     - Append to a partitioned table - An append would have to compute a
-#>         partition value per row, which this version does not do; it is refused
-#>         before anything is written
-#>     - Partition evolution - Out of scope for this version of icebergr
+#>     - Partition evolution - iceberg-rust 0.11 has no transaction action that
+#>         adds a partition spec
 #>     - Compaction / maintenance - Compaction needs a rewrite action iceberg-rust
-#>         0.10 does not have. Snapshot expiry it does have, and that one is out
-#>         of scope for this version of icebergr
-#>     - dbplyr lazy verbs - Out of scope for this version of icebergr
+#>         0.11 does not have
 #>     - Table encryption - Not exposed by this version of icebergr
 
 # Check a capability before relying on it.

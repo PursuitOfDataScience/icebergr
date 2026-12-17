@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 5
 #>   snapshot_id         parent_snapshot_id  operation added_records total_records
 #>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 4247031539995252848 NA                  append              200           200
-#> 2 3553630469432926378 4247031539995252848 append              200           400
+#> 1 3027121094008339890 NA                  append              200           200
+#> 2 1201630153587096161 3027121094008339890 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -159,32 +159,90 @@ The practical consequence: two scans off the same handle are guaranteed
 to agree, which is what you want when a report runs several queries and
 has to add up.
 
+### Branches and tags
+
+Iceberg names snapshots with references: branches, which move as commits
+land on them, and tags, which name one snapshot for good. Every table
+with a snapshot has a `main` branch.
+
+``` r
+
+icebergr_refs(tbl)
+#> # A tibble: 1 × 6
+#>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr> <chr>  <chr>                               <dbl>               <dbl>
+#> 1 main  branch 1201630153587096161                    NA                  NA
+#> # ℹ 1 more variable: max_ref_age_ms <dbl>
+```
+
+Any reference reads by name, and `as_of` with a reference follows that
+branch’s own history rather than the table’s log:
+
+``` r
+
+nrow(icebergr_collect(icebergr_scan(tbl, ref = "main")))
+#> [1] 400
+```
+
+Branches and tags that another engine created read the same way.
+Creating or moving one needs a transaction action `iceberg-rust` 0.11
+does not have yet.
+
+### Expiring snapshots
+
+Every snapshot stays in the metadata until it is expired, so a table
+appended to every hour accumulates thousands.
+[`icebergr_expire_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_expire_snapshots.md)
+removes them by age, keeping a minimum number, or by id:
+
+``` r
+
+first <- history$snapshot_id[[1]]
+trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
+icebergr_snapshots(trimmed)$snapshot_id
+#> [1] "1201630153587096161"
+```
+
+It rewrites metadata only: the files only expired snapshots referenced
+stay on disk, and time travel to an expired snapshot stops working.
+
+``` r
+
+icebergr_scan(trimmed, snapshot_id = first)
+#> Error in `icebergr_scan()`:
+#> ! Snapshot 3027121094008339890 is not in this table's history.
+#> ℹ Available: 1201630153587096161.
+```
+
+The current snapshot and every branch and tag head are never expired.
+
 ### What is not here
 
-Snapshot expiry, which deletes old snapshots and the files only they
-reference, is a maintenance operation this version does not expose, and
-neither is rollback itself. `iceberg-rust` 0.10 has a transaction action
-for expiry and none for rollback, so the first is a gap in this package
-and the second is one upstream:
+Rollback, and removing the files expired snapshots leave behind, are not
+in this version. `iceberg-rust` 0.11 has no transaction action for
+rollback, so that gap is upstream’s; orphan-file removal is possible
+with what it has, and is this package’s to add:
 
 ``` r
 
 features <- icebergr_spec_support()$features
 features[
-  grepl("snapshot|maintenance", features$feature, ignore.case = TRUE),
+  grepl("snapshot|orphan|branch", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
-#> # A tibble: 3 × 3
-#>   feature                  supported reason                                     
-#>   <chr>                    <lgl>     <chr>                                      
-#> 1 Snapshot time travel     TRUE      NA                                         
-#> 2 Snapshot history         TRUE      NA                                         
-#> 3 Compaction / maintenance FALSE     Compaction needs a rewrite action iceberg-…
+#> # A tibble: 5 × 3
+#>   feature              supported reason                                         
+#>   <chr>                <lgl>     <chr>                                          
+#> 1 Snapshot time travel TRUE      NA                                             
+#> 2 Branch and tag reads TRUE      icebergr_scan(ref =) and icebergr_refs(); crea…
+#> 3 Snapshot history     TRUE      NA                                             
+#> 4 Snapshot expiry      TRUE      Rewrites metadata only; the expired snapshots'…
+#> 5 Orphan file removal  FALSE     Not in this version of icebergr: deleting file…
 ```
 
-Reading a table that another engine has rolled back or expired works
-normally: time travel is a read, and reading by snapshot id or by time
-is all here.
+Reading a table that another engine has rolled back works normally: time
+travel is a read, and reading by snapshot id, by time or by reference is
+all here.
 
 ## References
 

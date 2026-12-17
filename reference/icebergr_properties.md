@@ -25,9 +25,8 @@ properties returns zero rows.
 
 ## Details
 
-These are read-only here. Setting them is an `update_properties`
-transaction, which is out of scope for this version; see
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
+Set and remove them with
+[`icebergr_update_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.md).
 
 Not to be confused with the `properties` argument of
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md),

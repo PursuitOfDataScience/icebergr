@@ -9,8 +9,10 @@ snapshot. Nothing already in the table is rewritten or removed.
 icebergr_append(
   tbl,
   data,
-  compression = c("zstd", "snappy", "gzip", "lz4", "uncompressed"),
-  properties = NULL
+  compression = NULL,
+  properties = NULL,
+  max_partitions = 1000L,
+  evolve = FALSE
 )
 ```
 
@@ -25,12 +27,16 @@ icebergr_append(
 
   A data frame, or anything
   [`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html)
-  accepts, such as an Arrow Table.
+  accepts, such as an Arrow Table, a DuckDB result or another table's
+  scan. A stream is written batch by batch, so it need not fit in
+  memory.
 
 - compression:
 
-  Parquet compression: `"zstd"` (the default), `"snappy"`, `"gzip"`,
-  `"lz4"` or `"uncompressed"`.
+  Parquet compression: `NULL` (the default) uses the table's
+  `write.parquet.compression-codec` property, which is `"zstd"` unless
+  the table says otherwise; or one of `"zstd"`, `"snappy"`, `"gzip"`,
+  `"lz4"` and `"uncompressed"` for this append only.
 
 - properties:
 
@@ -40,6 +46,22 @@ icebergr_append(
   can read the table. The keys Iceberg writes into a summary itself,
   such as `"operation"` and `"added-records"`, are refused, since a
   value for one would corrupt the record of what the commit did.
+  `engine-name` and `engine-version` are recorded as `"icebergr"` and
+  the package version unless given here.
+
+- max_partitions:
+
+  The most partitions one append may write to, each of which holds an
+  open file while the append runs. An append that would exceed it is
+  refused before it commits, and its files are removed.
+
+- evolve:
+
+  Whether `data` may bring columns the table does not have. With `TRUE`,
+  they are first added to the table as optional columns with
+  [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md),
+  in a commit of their own, and the append follows. With `FALSE` (the
+  default), an unknown column is an error.
 
 ## Value
 
@@ -51,35 +73,51 @@ handle passed in is unchanged, so reassign it:
 
 Columns are matched to the table by *name*, not position, so column
 order in `data` does not matter. Types are cast where they differ from
-the table's, and a column the table does not have is an error rather
-than being dropped silently.
+the table's, a value the table's type cannot hold is an error rather
+than a silent `NA`, and a column the table does not have is an error
+rather than being dropped silently. A character column bound for a
+`uuid` column is parsed, and a malformed value is reported with its row.
+
+A partitioned table gets each row's partition values computed with the
+table's transforms, and one set of files per partition.
+
+The table's own `write.*` properties govern the files: the Parquet
+codec, row-group and page sizes, the target file size, and
+`write.data.path` and `write.object-storage.enabled` for where they go.
+They are the settings every other engine writing the table uses.
 
 Appending zero rows is a no-op: it warns, and returns the table
 unchanged rather than committing an empty snapshot that records that
 nothing happened.
 
-The table must be unpartitioned. An append to a partitioned table would
-have to compute a partition value for every row, which this version does
-not do, so it is refused before any data is written rather than failing
-at the commit with files already left in the warehouse. Partitioned
-tables can still be read; see
-[`icebergr_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_partitions.md)
-and
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
+A failed append leaves nothing behind. Every check that can be made
+before writing is made then; a failure part way, such as a value in a
+later batch that does not fit its column or a commit another writer won,
+removes the data files the append had written.
+
+## Several writers at once
+
+A REST catalog's server and a `directory` catalog both commit
+atomically: of two appends racing for the same version, one wins and the
+other is retried on top of it, so every row lands. A `memory` catalog
+lives inside one R process, so two processes appending through their own
+`memory` catalogs cannot see each other's commits. icebergr checks the
+table's metadata directory before and after committing and stops with an
+error when another writer got there first, but cannot close that window
+completely: give parallel jobs on a shared filesystem a `directory`
+catalog.
 
 A table registered with
 [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
-must also have been registered from a metadata file named the way
-Iceberg names them, `<version>-<uuid>.metadata.json`, inside the table's
-own `metadata` directory, because a `memory` or `glue` catalog writes
-the next one beside it and derives its name from that one. Every engine
-writes files like that; a renamed, moved or hand-made one reads fine and
-is refused here, again before anything is written. A REST catalog's
-server chooses the next location itself, so its tables are not held to
-this.
+on a `memory` or `glue` catalog must also have been registered from a
+metadata file named the way Iceberg names them,
+`<version>-<uuid>.metadata.json`, inside the table's own `metadata`
+directory, because those catalogs write the next one beside it and
+derive its name from that one. A renamed, moved or hand-made one reads
+fine and is refused here, before anything is written.
 
-This is an append. Row-level deletes, overwrites and MERGE are not
-supported; see
+This is an append. Overwrites, row-level deletes and MERGE need
+transaction actions `iceberg-rust` does not have yet; see
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
 
 ## Examples
@@ -87,7 +125,7 @@ supported; see
 ``` r
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "db")
 
 events <- data.frame(id = 1:3, amount = c(1.5, 2.5, 3.5))
@@ -100,4 +138,14 @@ icebergr_collect(tbl)
 #> 1     1    1.5
 #> 2     2    2.5
 #> 3     3    3.5
+
+# New columns join the table as optional ones.
+tbl <- icebergr_append(tbl, data.frame(id = 4L, amount = 4.5, note = "late"), evolve = TRUE)
+icebergr_schema(tbl)
+#> # A tibble: 3 × 5
+#>   field_id name   type   required doc  
+#>      <int> <chr>  <chr>  <lgl>    <chr>
+#> 1        1 id     int    FALSE    NA   
+#> 2        2 amount double FALSE    NA   
+#> 3        3 note   string FALSE    NA   
 ```

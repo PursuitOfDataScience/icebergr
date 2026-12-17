@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2ba848b36096/db/events
+#>   location: <tempdir>/icebergr-warehouse2af68412ffc/db/events
 #>   format:   v2
-#>   snapshot: 8172664783962473744
+#>   snapshot: 3440788795256796724
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -79,9 +79,9 @@ An unpartitioned table returns zero partition fields:
 ``` r
 
 icebergr_partitions(tbl)
-#> # A tibble: 0 × 6
-#> # ℹ 6 variables: spec_id <int>, field_id <int>, name <chr>, transform <chr>,
-#> #   source_id <int>, source_name <chr>
+#> # A tibble: 0 × 7
+#> # ℹ 7 variables: spec_id <int>, field_id <int>, name <chr>, transform <chr>,
+#> #   source_id <int>, source_name <chr>, is_default <lgl>
 ```
 
 ### Reading
@@ -181,7 +181,7 @@ always know whether a filter was pushed down:
 icebergr_collect(icebergr_scan(tbl, filter = sqrt(amount) > 10))
 #> Error in `icebergr_scan()`:
 #> ! Cannot push this filter down to Iceberg: neither side of `sqrt(amount) > 10` names a column of the table. Columns are: id, event, amount, day, recorded_at.
-#> ℹ Supported: ==, !=, <, <=, >, >=, &, |, !, %in%, is.na(), is.nan() and startsWith().
+#> ℹ Supported: ==, !=, <, <=, >, >=, &, |, !, %in%, is.na(), is.nan(), startsWith(), a boolean column on its own, and the .data and .env pronouns.
 #> ℹ Anything else can be applied in R after icebergr_collect().
 ```
 
@@ -241,8 +241,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 3622587034814406121 append              200           200
-#> 2 8172664783962473744 append              200           400
+#> 1 6751043341100715788 append              200           200
+#> 2 3440788795256796724 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -288,8 +288,7 @@ icebergr_schema(tbl, snapshot_id = history$snapshot_id[[1]])
 
 ### Writing
 
-Writes are append-only. Nothing already in the table is rewritten or
-removed.
+Writes append. Nothing already in the table is rewritten or removed.
 
 ``` r
 
@@ -320,36 +319,43 @@ icebergr_append(tbl, transform(new_rows, unexpected = 1))
 #> Error in `rs_table_append()`:
 #> ! the data has 1 column(s) that the table does not: unexpected.
 #> Table columns are: amount, day, event, id, recorded_at.
+#> To add them to the table first, use icebergr_update_schema(), or icebergr_append(evolve = TRUE).
 ```
 
 #### Creating a table
 
-A data frame is enough to define a schema. Only the column names and
-types are used; no rows are written.
+A data frame is enough to define a schema.
+[`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+creates the table from it when it does not exist yet, partitioned if you
+say how, and appends the rows:
 
 ``` r
 
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
 
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
-icebergr_create_namespace(catalog, "analytics")
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 
 measurements <- data.frame(
-  sensor = character(),
-  reading = double(),
-  taken_at = as.POSIXct(character(), tz = "UTC")
+  sensor = c("a", "b", "a"),
+  reading = c(1.5, 2.25, 1.75),
+  taken_at = as.POSIXct(c("2024-07-01 09:00", "2024-07-01 10:00", "2024-07-02 09:00"), tz = "UTC")
 )
 
-sensors <- icebergr_create_table(catalog, "analytics.measurements", measurements)
-icebergr_schema(sensors)
-#> # A tibble: 3 × 5
-#>   field_id name     type        required doc  
-#>      <int> <chr>    <chr>       <lgl>    <chr>
-#> 1        1 sensor   string      FALSE    NA   
-#> 2        2 reading  double      FALSE    NA   
-#> 3        3 taken_at timestamptz FALSE    NA
+sensors <- icebergr_write(catalog, "analytics.measurements", measurements,
+  partition_by = "day(taken_at)"
+)
+icebergr_partitions(sensors)
+#> # A tibble: 1 × 7
+#>   spec_id field_id name         transform source_id source_name is_default
+#>     <int>    <int> <chr>        <chr>         <int> <chr>       <lgl>     
+#> 1       0     1000 taken_at_day day               3 taken_at    TRUE
 ```
+
+A `directory` catalog keeps everything in the warehouse directory, so
+the same call in a new session finds the table again.
+[`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md)
+covers partitioning, maintenance and the rest.
 
 ### Type fidelity
 
@@ -396,25 +402,24 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 16 × 2
-#>    feature                       reason                                         
-#>    <chr>                         <chr>                                          
-#>  1 AWS Glue catalog              Requires the optional 'glue' Cargo feature     
-#>  2 Object storage (S3)           Requires the optional 's3' Cargo feature       
-#>  3 Nested field pushdown         iceberg-rust cannot plan a scan filtered or pr…
-#>  4 Table properties (write)      Needs an update_properties transaction; out of…
-#>  5 Hadoop/filesystem catalog     Not implemented in iceberg-rust; use type = 'm…
-#>  6 Row limit pushdown            iceberg-rust has no row limit in its scan API;…
-#>  7 Row-level deletes (write)     iceberg-rust 0.10 can write an equality delete…
-#>  8 MERGE / upsert                Needs row-level deletes plus an overwrite, nei…
-#>  9 Overwrite writes              iceberg-rust 0.10 has no overwrite or rewrite …
-#> 10 Schema evolution              Out of scope for this version of icebergr      
-#> 11 Partitioned table creation    Out of scope for this version of icebergr      
-#> 12 Append to a partitioned table An append would have to compute a partition va…
-#> 13 Partition evolution           Out of scope for this version of icebergr      
-#> 14 Compaction / maintenance      Compaction needs a rewrite action iceberg-rust…
-#> 15 dbplyr lazy verbs             Out of scope for this version of icebergr      
-#> 16 Table encryption              Not exposed by this version of icebergr
+#> # A tibble: 15 × 2
+#>    feature                           reason                                     
+#>    <chr>                             <chr>                                      
+#>  1 AWS Glue catalog                  Requires the optional 'glue' Cargo feature 
+#>  2 Object storage (S3)               Requires the optional 's3' Cargo feature, …
+#>  3 Google Cloud Storage              Requires the optional 'gcs' Cargo feature,…
+#>  4 Azure Data Lake Storage           Requires the optional 'azure' Cargo featur…
+#>  5 Nested field pushdown             iceberg-rust cannot plan a scan filtered o…
+#>  6 Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and…
+#>  7 Orphan file removal               Not in this version of icebergr: deleting …
+#>  8 Hadoop/filesystem catalog         Not implemented in iceberg-rust; the direc…
+#>  9 Row limit pushdown                iceberg-rust has no row limit in its scan …
+#> 10 Row-level deletes (write)         iceberg-rust 0.11 can write an equality de…
+#> 11 MERGE / upsert                    Needs row-level deletes plus an overwrite,…
+#> 12 Overwrite writes                  iceberg-rust 0.11 has no overwrite or rewr…
+#> 13 Partition evolution               iceberg-rust 0.11 has no transaction actio…
+#> 14 Compaction / maintenance          Compaction needs a rewrite action iceberg-…
+#> 15 Table encryption                  Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this
@@ -429,13 +434,14 @@ Six vignettes go deeper on one theme each:
 - [`vignette("pushdown")`](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):
   how a filter prunes files and row groups
 - [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
-  snapshots, timestamps and rollbacks
+  snapshots, timestamps, branches and expiry
 - [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
-  appends, table creation, and what is refused
+  partitioned appends, table maintenance, and what is refused
 - [`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md):
   the R, Arrow and Iceberg type correspondence
 - [`vignette("catalog-configuration")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md):
-  REST, AWS Glue, object storage, and how credentials are handled
+  REST, AWS Glue, local and shared warehouses, object storage, and how
+  credentials are handled
 
 ## References
 

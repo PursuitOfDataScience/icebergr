@@ -158,7 +158,7 @@ names the one exception, string ordering.
 
 ### Three things that do not push down
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` 0.10 has no
+**`limit` bounds decoding, not planning.** `iceberg-rust` 0.11 has no
 row limit in its scan API, so every file the predicate admits is still
 planned:
 
@@ -176,7 +176,7 @@ field inside a `struct`; read the parent column and subset it in R.
 
 **A `decimal` ordering comparison, at the row level only.** It is pushed
 down, but with `iceberg-rust`’s row-level selection turned off for that
-scan, because in 0.10 that stage drops every row of an ordering
+scan, because in 0.11 that stage drops every row of an ordering
 comparison against a decimal. File and row-group pruning still apply, so
 the scan is slightly less selective and still correct.
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
@@ -190,11 +190,74 @@ features[
   grepl("decimal|limit", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
-#> # A tibble: 2 × 3
+#> # A tibble: 3 × 3
 #>   feature            supported reason                                           
 #>   <chr>              <lgl>     <chr>                                            
-#> 1 Decimal predicates TRUE      Row-level selection is disabled for these scans;…
-#> 2 Row limit pushdown FALSE     iceberg-rust has no row limit in its scan API; l…
+#> 1 Exact decimals     TRUE      "decimal = \"character\" in icebergr_collect(); …
+#> 2 Decimal predicates TRUE      "Row-level selection is disabled for these scans…
+#> 3 Row limit pushdown FALSE     "iceberg-rust has no row limit in its scan API; …
+```
+
+### Naming what you mean: pronouns and injection
+
+A bare name in a filter is the column when the table has one of that
+name, and a local value otherwise. When a local variable shares a
+column’s name, the rlang pronouns say which is meant, exactly as in
+dplyr: `.data$id` is always the column and `.env$id` always the
+variable. `!!` injects a value, or a whole condition built elsewhere:
+
+``` r
+
+id <- 1195
+icebergr_collect(icebergr_scan(tbl, filter = .data$id > .env$id, select = "id"))
+#> # A tibble: 5 × 1
+#>      id
+#>   <int>
+#> 1  1196
+#> 2  1197
+#> 3  1198
+#> 4  1199
+#> 5  1200
+
+cond <- rlang::quo(amount > 990)
+icebergr_collect(icebergr_scan(tbl, filter = id > 1000 & !!cond, select = c("id", "amount")))
+#> # A tibble: 4 × 2
+#>      id amount
+#>   <int>  <dbl>
+#> 1  1197   992.
+#> 2  1198   995.
+#> 3  1199   997.
+#> 4  1200  1000
+```
+
+A boolean column stands on its own, `filter = flag` or `!flag`, keeping
+the rows where it is `TRUE` or `FALSE`, as R’s own subsetting does.
+
+If dplyr is installed,
+[`filter()`](https://rdrr.io/r/stats/filter.html), `select()`,
+`slice_head()`, `pull()` and `count()` build the same scan lazily, so a
+pipeline pushes down exactly what the equivalent
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
+call would.
+
+### Where each row came from
+
+`select` also takes Iceberg’s metadata columns: `_file`, the data file
+each row was read from, `_pos`, its position there, `_spec_id` and
+`_partition`. They make a plan’s pruning visible row by row:
+
+``` r
+
+rows <- icebergr_collect(icebergr_scan(tbl, filter = id > 1195, select = c("id", "_pos")))
+rows
+#> # A tibble: 5 × 2
+#>      id  `_pos`
+#>   <int> <int64>
+#> 1  1196     195
+#> 2  1197     196
+#> 3  1198     197
+#> 4  1199     198
+#> 5  1200     199
 ```
 
 ### Case sensitivity
@@ -213,8 +276,8 @@ icebergr_collect(icebergr_scan(tbl,
 #> # A tibble: 2 × 1
 #>      id
 #>   <int>
-#> 1  1001
-#> 2  1002
+#> 1     1
+#> 2     2
 ```
 
 ### Reading a plan for cost, not just count
@@ -234,6 +297,31 @@ On object storage that ratio is the one that matters, and it is
 available without a single `GET` against the data. Query engines built
 around this format use the same metadata for the same purpose (Behm et
 al. 2022).
+
+The statistics behind that pruning are in
+[`icebergr_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_files.md),
+one row per data file with each column’s bounds and null counts, read
+from the manifests:
+
+``` r
+
+files <- icebergr_files(tbl)
+files[, c("record_count", "file_size_in_bytes")]
+#> # A tibble: 2 × 2
+#>   record_count file_size_in_bytes
+#>          <dbl>              <dbl>
+#> 1          200               4998
+#> 2          200               4901
+files$column_stats[[1]][, c("column", "lower_bound", "upper_bound")]
+#> # A tibble: 5 × 3
+#>   column      lower_bound               upper_bound              
+#>   <chr>       <chr>                     <chr>                    
+#> 1 id          "1"                       "200"                    
+#> 2 event       "\"click\""               "\"view\""               
+#> 3 amount      "0.5"                     "250"                    
+#> 4 day         "2024-01-01"              "2024-03-30"             
+#> 5 recorded_at "2024-01-01 00:00:00 UTC" "2024-01-09 07:00:00 UTC"
+```
 
 ## References
 

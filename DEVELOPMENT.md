@@ -192,6 +192,14 @@ is exactly how CI met it.
 
 ## Optional features
 
+`s3`, `gcs`, `azure` and `glue` (which implies `s3`) are opt-in through
+`ICEBERGR_CARGO_FEATURES`. `tools/config.R` turns on `s3,gcs,azure` by
+itself when `MY_UNIVERSE` is set and crates.io answers, so the
+r-universe binaries reach object storage;
+`ICEBERGR_NO_UNIVERSE_FEATURES=true` opts out. The vendored archive
+covers the default build only, so any feature build resolves from
+crates.io.
+
 Off by default, because each substantially enlarges the dependency tree:
 
 ``` sh
@@ -332,35 +340,41 @@ Fill in the “Test environments” and “R CMD check results” sections of
 | Builds are mysteriously slow every time | `NOT_CRAN` is unset, so each build is a cleaned release build |
 | Tests hang | A `block_on` was reached from inside the tokio runtime. Every entry point must be called from R’s thread; see `src/rust/src/runtime.rs` |
 | `this process was forked from one that had already used icebergr` | A forked child, such as a [`parallel::mclapply()`](https://rdrr.io/r/parallel/mclapply.html) worker, called into icebergr after the parent had started the runtime. Its worker threads do not survive `fork()`, so in 0.1.0 `block_on` in the child waited forever, with no error and no way to interrupt it. `tokio_runtime()` in `runtime.rs` now records the process id that started the runtime and refuses in any other. Forking *before* any call is fine. Rebuilding the runtime in the child is not a fix: every catalog handle holds the parent’s runtime, and its HTTP pool shares sockets with the parent. `check_live_ptr()` cannot catch it, because after a fork the pointer really is valid |
-| `Failed to convert between uuid und iceberg value, invalid character: found \`x\``| Not a data problem. A metadata file whose name is not`-.metadata.json`; the stray character is the first letter of the file name. Iceberg derives the next name from the current one. Test fixtures must use`metadata_file_name()`| | A`decimal`filter returns no rows |`iceberg-rust`0.10's row-selection filter discards every row of an ordering comparison on a decimal.`configure()`in`scan.rs`turns that stage off when the predicate touches one; do not remove it | |`struct`in a schema |`iceberg::spec::Type`'s own`Display`runs a struct's child types together with no names.`table.rs::type_label()`exists for this; do not replace it with`to_string()`| | Hidden-file NOTE naming a dot-directory | It is in the tarball but not in`.Rbuildignore`. Local tooling state belongs in both that and`.gitignore`| |`tar: corrupted data`then`tar: short read`, on Alpine or another musl system | BusyBox's xz decoder refuses a dictionary over 64 MiB.`tools/vendor.R`compresses with exactly 64 MiB and checks the archive it writes; do not raise it for the few KB it would save | |`Metadata location not under “/metadata” subdirectory`after the data was written | A memory or Glue table registered from a metadata file outside the table's`metadata`directory.`uncommittable_because()`in`write.rs`now refuses it before writing; if it reaches the commit, that check and`MetadataLocation::from_str\` have drifted apart |  |
+| `Failed to convert between uuid und iceberg value, invalid character: found \`x\``| Not a data problem. A metadata file whose name is not`-.metadata.json`; the stray character is the first letter of the file name. Iceberg derives the next name from the current one. Test fixtures must use`metadata_file_name()`| | A`decimal`filter returns no rows |`iceberg-rust`'s row-selection filter (0.10 and 0.11; fixed only on main, #3314) discards every row of an ordering comparison on a decimal.`configure()`in`scan.rs`turns that stage off when the predicate touches one; do not remove it without re-measuring | |`unsupported ‘FIXED_LEN_BYTE_ARRAY’ index type in column_index`| A filter on a`uuid`or`fixed`column reached 0.11's page-index row selection, which refuses that physical type.`predicate.rs`sets the same flag as for a decimal, so row selection is off for these scans | | A`binary%in%`filter returns nothing | 0.11's set predicate finds no match on a byte column.`membership()`in`predicate.rs`spells byte sets as ORed equalities; keep it | |`Converting datum from type Time to arrow not supported yet`| 0.11's row filter cannot evaluate a time literal. R refuses a filter on a`time`column at`icebergr_scan()`; re-test before lifting that | |`Cannot add redundant partition`| Two time transforms (year, month, day, hour) of one column. Iceberg forbids it, as Java does | |`struct`in a schema |`iceberg::spec::Type`'s own`Display`runs a struct's child types together with no names.`table.rs::type_label()`exists for this; do not replace it with`to_string()`| | Hidden-file NOTE naming a dot-directory | It is in the tarball but not in`.Rbuildignore`. Local tooling state belongs in both that and`.gitignore`| |`tar: corrupted data`then`tar: short read`, on Alpine or another musl system | BusyBox's xz decoder refuses a dictionary over 64 MiB.`tools/vendor.R`compresses with exactly 64 MiB and checks the archive it writes; do not raise it for the few KB it would save | |`Metadata location not under “/metadata” subdirectory`after the data was written | A memory or Glue table registered from a metadata file outside the table's`metadata`directory.`uncommittable_because()`in`write.rs`now refuses it before writing; if it reaches the commit, that check and`MetadataLocation::from_str\` have drifted apart |  |
 
 ## Design decisions worth not undoing
 
 - **Snapshot ids are character, not numeric.** Iceberg assigns them as
   random 64-bit integers; R numerics carry 53 bits. A double round trip
   silently selects the wrong snapshot, which is worse than an error.
+
 - **Scan schemas come from the first batch**, not from converting the
   Iceberg schema. A C stream whose schema disagrees with its arrays is
   undefined behaviour in the consumer.
+
 - **Credentials are never function arguments.** They come from
   environment variables, are never printed, and never appear in error
   messages; only property *keys* do. `errors::config_err` exists to
   enforce that.
+
 - **Filters are translated in R, typed in Rust.** `iceberg-rust` has no
   expression parser, so `R/filter.R` emits a JSON predicate tree and
   `src/rust/src/predicate.rs` types each literal from the *column’s*
   declared Iceberg type. Literals bind against the snapshot’s schema,
   not the current one.
+
 - **The test fixture is generated, not committed.** Iceberg records
   absolute paths in metadata and in Avro manifests, so a committed table
   does not survive being installed elsewhere.
   [`icebergr_example_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_example_table.md)
   builds one on demand.
+
 - **`as_of` resolves against the snapshot *log*, not the snapshot
   list.** A rollback appends a log entry pointing back at an earlier
   snapshot while leaving the abandoned one in the list with its own,
   later, timestamp. Resolved against the list, a rolled-back table read
   as of *now* returns the one state it demonstrably was not in.
+
 - **Name resolution prefers an exact match, and refuses ambiguity.**
   Iceberg column names are case-sensitive, so a schema may hold both
   `id` and `ID`. `column_index()` in `R/utils.R` returns an exact match
@@ -368,6 +382,7 @@ Fill in the “Test environments” and “R CMD check results” sections of
   columns and neither exactly. `predicate.rs::reference` mirrors it,
   because the upstream case-insensitive index is a map keyed on the
   lowercased name and its winner is arbitrary.
+
 - **An append is refused *before* anything is written.** Both for a
   partitioned table and for a metadata file name Iceberg cannot derive a
   successor from. Iceberg discovers each only at the commit, by which
@@ -375,15 +390,18 @@ Fill in the “Test environments” and “R CMD check results” sections of
   with no maintenance operation here to remove it.
   `metadata_name_is_committable()` deliberately mirrors
   `MetadataLocation::parse_file_name` rather than being stricter.
+
 - **Row selection is disabled for a decimal predicate**, in
   `scan.rs::configure`. In `iceberg-rust` 0.10 that stage discards every
   row of an ordering comparison against a decimal while leaving equality
   alone, so `price > 2.25` silently returned nothing. File and row-group
   pruning still apply. Re-measure before assuming a newer upstream has
   fixed it.
+
 - **`type_label()` renders Iceberg types, not `Display`.** Upstream
   writes a struct as its children’s types run together with no names or
   separator (`struct<doubledouble>`), and a list or map as a bare word.
+
 - **Every per-column helper in `arrow-bridge.R` recurses into data frame
   columns**, because a data frame column is how a `struct` arrives. All
   three had to learn this separately, so treat it as the rule for any
@@ -396,6 +414,7 @@ Fill in the “Test environments” and “R CMD check results” sections of
   nested `timestamptz` otherwise keeps `"+00:00"` and warns
   `'tzone' attributes are inconsistent`). `list` and `map` are
   deliberately left alone, since their columns are not data frames.
+
 - **A filter is built in R’s three-valued logic, not Iceberg’s.**
   `predicate.rs` builds every node as a `Truth`, the pair of predicates
   for the rows where R says TRUE and the rows where it says FALSE,
@@ -408,19 +427,22 @@ Fill in the “Test environments” and “R CMD check results” sections of
   because the same total order puts -0.0 below 0.0. `test-pushdown.R`
   checks 150 random filters against R’s own evaluation. After touching
   this, run it with more seeds.
+
 - **Every comparison also requires `IS NOT NULL`**, in
   `predicate.rs::comparable`. It looks redundant and is not: for a data
-  file that predates a column, `iceberg-rust` 0.10’s row filter answers
-  each predicate from a table of constants, and answers TRUE for `<`,
-  `<=`, `NOT STARTS WITH`, `NOT IN` and `NOT NAN`, so without it
-  `b < 15` returned every row of every older file. `test-pushdown.R`
-  checks random filters over such a table against R.
+  file that predates a column, `iceberg-rust`’s row filter (0.10, and
+  still 0.11) answers each predicate from a table of constants, and
+  answers TRUE for `<`, `<=`, `NOT STARTS WITH`, `NOT IN` and `NOT NAN`,
+  so without it `b < 15` returned every row of every older file.
+  `test-pushdown.R` checks random filters over such a table against R.
+
 - **The scan is planned case-sensitively, always.**
   `case_sensitive = FALSE` is honoured by resolving every name to the
   table’s spelling first, in R and in `predicate::reference`. Passing it
   on to `iceberg-rust` made it bind the predicate again through its own
   case-insensitive index, which keeps one of `id` and `ID` and loses the
   other.
+
 - **A read resolves names against its snapshot’s schema, the current
   snapshot’s for a read of the current state** (`table_columns()` in R,
   `RTable::read_schema` in Rust), not against the table’s current
@@ -428,12 +450,56 @@ Fill in the “Test environments” and “R CMD check results” sections of
   after another engine changes the schema without writing.
   [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
   is the one place that reports the current schema.
+
 - **A `long` filter literal is range-checked, not cast.** `f as i64`
   *saturates* in Rust, so `id == 1e19` quietly became
   `id == 9223372036854775807` and returned whichever rows hold
   `i64::MAX`. `as_i64()` in `predicate.rs` bounds against 2^63 rather
   than against `i64::MAX as f64`, which rounds *up* to 2^63 and would
   let through the one value that cannot convert.
+
+- **`storage = "auto"` routes per file** (`storage.rs`). iceberg-rust
+  builds one `Storage` per table from a factory that is never told a
+  location, so the factory cannot choose; `FollowLocationStorage`
+  chooses per path instead, and builds each backend on first use. Every
+  catalog gets it. Returning no factory, as 0.2.0 did for a REST
+  warehouse given by name, made every table unloadable.
+
+- **The directory catalog’s commit is an exclusive create**
+  (`directory.rs`): the new metadata is written in full under a
+  temporary name, then hard-linked to `v<N+1>.metadata.json`, which
+  fails if another writer got there first; that failure is a retryable
+  `CatalogCommitConflicts`, so iceberg-rust’s `Transaction::commit`
+  reloads and re-applies. The current version is always the highest on
+  disk, across both naming conventions; `version-hint.text` is written
+  for other engines and never read here. Two files with one version are
+  a fork and are refused, never resolved by picking one. It replicates
+  `TableCommit::apply` (requirements, updates, build) because `apply`
+  derives the next name through `MetadataLocation`, which only knows
+  `<N>-<uuid>`.
+
+- **Appends stream and clean up** (`write.rs`). Name checks run on the
+  stream’s schema before any batch is read; each batch is aligned, split
+  by partition and written; the location generator is wrapped to record
+  every path it hands out, and any failure after the first file,
+  including the commit, deletes those paths. The table’s `write.*`
+  properties configure the Parquet writer, the target file size and the
+  location generator.
+
+- **Batches for R are converted in Rust** (`convert.rs`): uuid to
+  string, fixed to binary, run-end encoding decoded, extension metadata
+  dropped, at every depth. The raw stream for Arrow consumers keeps
+  FixedSizeBinary.
+
+- **`memory`-catalog appends check the metadata directory** before and
+  after committing (`check_no_newer_metadata()`, `check_no_fork()` in
+  `write.R`). They compare against the catalog’s own view after a
+  reload, so stale handles in one process, which the catalog serialises,
+  do not trip them.
+
+- **Handles carry a reconnect recipe**, never a secret. `live_catalog()`
+  and `live_table()` revive a dead pointer; a `memory` table
+  re-registers the metadata file it was reading.
 
 ## Verifying a claim before making it
 

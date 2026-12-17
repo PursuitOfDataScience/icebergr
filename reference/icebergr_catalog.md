@@ -15,7 +15,7 @@ connection.
 
 ``` r
 icebergr_catalog(
-  type = c("rest", "memory", "glue"),
+  type = c("rest", "memory", "directory", "glue"),
   uri = NULL,
   warehouse = NULL,
   ...,
@@ -28,13 +28,36 @@ icebergr_catalog(
 
 - type:
 
-  Catalog type. `"rest"` for an Iceberg REST catalog, `"memory"` for an
-  in-process catalog over a local warehouse directory, `"glue"` for AWS
-  Glue.
+  Catalog type:
 
-  There is deliberately no `"hadoop"` option: `iceberg-rust` does not
-  implement a Hadoop or filesystem catalog. Use `type = "memory"` with
-  `warehouse` for a table on local disk.
+  `"rest"`
+
+  :   An Iceberg REST catalog (Polaris, Lakekeeper, Unity, Nessie, S3
+      Tables, Glue's REST endpoint and others).
+
+  `"directory"`
+
+  :   A local warehouse directory that *is* the catalog: namespaces are
+      directories and every table under it is found by its path, so
+      nothing has to be registered, in this session or the next. It uses
+      the layout Spark's `HadoopCatalog` writes, so DuckDB's
+      `iceberg_scan()` and Spark read the same tables, and its commits
+      are atomic, so several processes can append to one table safely.
+      The right choice for local and shared-filesystem (HPC) warehouses.
+
+  `"memory"`
+
+  :   `iceberg-rust`'s in-process catalog over a warehouse directory. It
+      keeps its table registry in memory, so tables have to be
+      re-registered with
+      [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
+      in each session, and two processes appending to one table can each
+      commit the same version; see
+      [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md).
+
+  `"glue"`
+
+  :   AWS Glue.
 
 - uri:
 
@@ -42,8 +65,9 @@ icebergr_catalog(
 
 - warehouse:
 
-  Warehouse location. A directory for `type = "memory"`; for REST
-  catalogs, the warehouse name or location the server expects.
+  Warehouse location. A directory for `type = "memory"` and
+  `type = "directory"`; for REST catalogs, the warehouse name or
+  location the server expects.
 
 - ...:
 
@@ -57,9 +81,13 @@ icebergr_catalog(
 
 - storage:
 
-  Storage backend. `"auto"` infers it from `warehouse`, `"local"` forces
-  the local filesystem, `"s3"` forces object storage. S3 requires the
-  package to have been compiled with the `s3` Cargo feature.
+  Storage backend. `"auto"` follows each file's location, so a table on
+  a local path is read from disk and one in `s3://`, `gs://` or
+  `abfss://` from that object store, whatever the catalog. `"local"`
+  forces the local filesystem and `"s3"` forces S3 for every path.
+  Object storage needs a build with that backend: the r-universe
+  binaries have S3, Google Cloud Storage and Azure; see
+  [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
 
 - name:
 
@@ -67,16 +95,20 @@ icebergr_catalog(
 
 ## Value
 
-An `icebergr_catalog` object.
+An `icebergr_catalog` object. It remembers how it was made, minus any
+credential, so a catalog or table handle restored with
+[`readRDS()`](https://rdrr.io/r/base/readRDS.html) or sent to a parallel
+worker reconnects on first use, reading credentials from that session's
+environment.
 
 ## Details
 
 To find out straight away, ask the catalog something:
 `icebergr_list_namespaces(catalog)` is the cheapest round trip.
 
-`type = "memory"` is the exception, and is checked here: its `warehouse`
-has to be an existing directory, because there is no server to ask
-later.
+`type = "memory"` and `type = "directory"` are the exceptions, and are
+checked here: their `warehouse` has to be an existing directory, because
+there is no server to ask later.
 
 ## Credentials
 
@@ -101,7 +133,19 @@ Credentials are read from environment variables, never from arguments:
 - `ICEBERGR_S3_ACCESS_KEY_ID`, `ICEBERGR_S3_SECRET_ACCESS_KEY`,
   `ICEBERGR_S3_SESSION_TOKEN`:
 
-  Object storage credentials.
+  S3 credentials. `ICEBERGR_S3_REGION` and `ICEBERGR_S3_ENDPOINT` set
+  the region and a non-AWS endpoint.
+
+- `ICEBERGR_GCS_CREDENTIALS_JSON`, `ICEBERGR_GCS_TOKEN`,
+  `ICEBERGR_GCS_PROJECT_ID`:
+
+  Google Cloud Storage credentials.
+
+- `ICEBERGR_ADLS_ACCOUNT_NAME`, `ICEBERGR_ADLS_ACCOUNT_KEY`,
+  `ICEBERGR_ADLS_SAS_TOKEN`, `ICEBERGR_ADLS_CONNECTION_STRING`,
+  `ICEBERGR_ADLS_CLIENT_SECRET`:
+
+  Azure Data Lake Storage credentials.
 
 The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*`
 ones, but only for a connection that addresses object storage:
@@ -113,12 +157,12 @@ sign requests to a host it chose. Set `storage = "s3"` if a REST catalog
 identified by name needs them.
 
 A credential is never sent over an unencrypted connection: an `http://`
-`uri` or OAuth2 endpoint is an error whenever any credential property is
-populated. An `Authorization`, `Proxy-Authorization`, `Cookie` or
-`X-Api-Key` header passed as a `header.` property counts as one. A
-loopback address is exempt, since developing against a local catalog is
-ordinary, and `ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the
-check.
+`uri`, OAuth2 endpoint or `s3.endpoint` is an error whenever any
+credential property is populated. An `Authorization`,
+`Proxy-Authorization`, `Cookie` or `X-Api-Key` header passed as a
+`header.` property counts as one. A loopback address is exempt, since
+developing against a local catalog is ordinary, and
+`ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check.
 
 Catalog properties are never printed, logged or included in error
 messages, and `user:password@` in a `uri` is redacted when a catalog is
@@ -131,12 +175,12 @@ but warned about, since a script is the one place it should not be.
 # A local warehouse needs no catalog server and no credentials.
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 catalog
 #> <icebergr_catalog>
-#>   type:      memory
+#>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/RtmpALYjkS/warehouse293023630912
+#>   warehouse: /tmp/RtmpJXM8q6/warehouse275bd426038
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.

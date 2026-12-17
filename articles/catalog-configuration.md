@@ -117,31 +117,51 @@ catalog <- icebergr_catalog(
 ```
 
 A property it does not know is ignored without a word, so check the
-spelling. There is no SigV4 request signing in `iceberg-rust` 0.10, so a
+spelling. There is no SigV4 request signing in `iceberg-rust` 0.11, so a
 REST endpoint that requires it, such as AWS Glue’s, is out of reach with
 `type = "rest"`; use `type = "glue"`, which goes through the AWS SDK,
 instead.
 
+Storage follows each table’s location (`storage = "auto"`, the default):
+a table whose files are on a local or mounted path is read from disk,
+and one in object storage from that store, so a REST catalog that
+identifies its warehouse by name needs nothing more than its `uri`.
+
 ### Object storage
 
-REST catalogs usually serve tables that live in S3. That needs the
-optional `s3` Cargo feature, which is off by default because opendal is
-a substantial subtree:
-
-``` sh
-ICEBERGR_CARGO_FEATURES=s3 R CMD INSTALL --preclean .
-```
-
-That build needs network access. The crates vendored inside the CRAN
-tarball cover the default install only, so cargo fetches the `s3`
-subtree from crates.io.
-
-Check before relying on it:
+Tables in S3, Google Cloud Storage and Azure Data Lake Storage need an
+object storage backend compiled into the package. The **r-universe
+binaries have all three**, for Windows, macOS and Linux, with no Rust
+toolchain needed:
 
 ``` r
 
-"s3" %in% icebergr_spec_support()$cargo_features
+install.packages("icebergr", repos = c(
+  "https://pursuitofdatascience.r-universe.dev",
+  "https://cloud.r-project.org"
+))
 ```
+
+The CRAN package is built without them, because each pulls in a large
+dependency tree that does not fit CRAN’s size budget for vendored
+sources. From source, choose them with `ICEBERGR_CARGO_FEATURES` (`s3`,
+`gcs`, `azure`, `glue`); that build needs network access:
+
+``` sh
+ICEBERGR_CARGO_FEATURES=s3,gcs,azure R CMD INSTALL --preclean .
+```
+
+Check what your build has:
+
+``` r
+
+icebergr_spec_support()$storage
+```
+
+A table in a store your build lacks fails at the first file it needs,
+with a message naming the location and the build that has it.
+
+#### S3
 
 ``` r
 
@@ -156,6 +176,23 @@ catalog <- icebergr_catalog(
   uri = "https://catalog.example.com",
   storage = "s3"
 )
+```
+
+`storage = "s3"` also forwards the standard `AWS_*` variables, which are
+otherwise kept from a catalog with no object storage in sight. Leave it
+at `"auto"` when the server vends credentials with each table, which is
+the safer arrangement.
+
+#### Google Cloud Storage and Azure
+
+``` r
+
+Sys.setenv(ICEBERGR_GCS_CREDENTIALS_JSON = "...") # or ICEBERGR_GCS_TOKEN
+Sys.setenv(
+  ICEBERGR_ADLS_ACCOUNT_NAME = "myaccount",
+  ICEBERGR_ADLS_ACCOUNT_KEY = "..." # or ICEBERGR_ADLS_SAS_TOKEN
+)
+catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
 ```
 
 #### S3-compatible storage (MinIO, R2, Ceph)
@@ -208,50 +245,75 @@ rather than failing at link time.
 
 ### Local warehouses
 
-For local files, testing, or a warehouse on a mounted filesystem, use
-the in-process `memory` catalog. This needs no server and no
-credentials, and is what this package’s own tests run against.
+For local files, a warehouse on a mounted or shared filesystem, or an
+HPC cluster’s project space, use a `directory` catalog. It needs no
+server and no credentials, and keeps no registry: the warehouse
+directory *is* the catalog.
 
 ``` r
 
-warehouse <- "/data/warehouse"
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = "/data/warehouse")
 
 icebergr_create_namespace(catalog, "db")
-tbl <- icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
+tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:3))
 ```
 
-There is deliberately no `"hadoop"` catalog type: **`iceberg-rust` does
-not implement a Hadoop or filesystem catalog.** `memory` is the local
-equivalent.
+Next session, the same call finds the same tables:
 
-Its one real limitation is that the table registry lives in memory, so
-it does not persist between sessions. Tables already on disk are
-re-attached with
-[`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md):
+``` r
+
+catalog <- icebergr_catalog("directory", warehouse = "/data/warehouse")
+icebergr_list_tables(catalog, "db")
+tbl <- icebergr_table(catalog, "db.events")
+```
+
+It writes the layout Spark’s `HadoopCatalog` writes,
+`<table>/metadata/v<N>.metadata.json` beside a `version-hint.text`, so
+`duckdb`’s `iceberg_scan('/data/warehouse/db/events')` and Spark read
+the same tables. It also opens tables the `memory` catalog wrote. And
+because each commit is an exclusive create of the next metadata file,
+several processes can append to one table at once, on a local disk, NFS
+or GPFS: one wins each version and the others retry on top of it. That
+is what makes it the right catalog for a Slurm array or a PSOCK cluster
+writing to one table.
+
+A table’s directory is its identity here, so `location` cannot be
+chosen, dropping a table needs `purge = TRUE`, and renaming is refused,
+since its metadata records every file by absolute path.
+
+The in-process `memory` catalog is `iceberg-rust`’s, and keeps its
+registry in memory. Tables on disk are re-attached each session with
+[`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md),
+given the table’s directory:
 
 ``` r
 
 catalog <- icebergr_catalog("memory", warehouse = "/data/warehouse")
 icebergr_create_namespace(catalog, "db")
-
-tbl <- icebergr_register_table(
-  catalog, "db.events",
-  "/data/warehouse/db/events/metadata/00003-....metadata.json"
-)
+tbl <- icebergr_register_table(catalog, "db.events", "/data/warehouse/db/events")
 ```
 
-Point it at the *newest* metadata file: Iceberg writes a new one per
-commit, and the newest is the current state of the table.
+The newest metadata file is chosen by its version number. The file has
+to be inside the catalog’s own warehouse. That is `confine = TRUE`, the
+default, and it matters because a metadata file names absolute paths for
+its `location`, its manifests and every data file, so registering one
+from a shared drive or an issue attachment reads whatever its author
+nominated, and with object storage compiled in can make an outbound
+request from a catalog you opened offline. `confine = FALSE` lifts the
+restriction for a file you trust; it does not vet the paths *inside* the
+file, which nothing can.
 
-The file has to be inside the catalog’s own warehouse. That is
-`confine = TRUE`, the default, and it matters because a metadata file
-names absolute paths for its `location`, its manifests and every data
-file, so registering one from a shared drive or an issue attachment
-reads whatever its author nominated, and with the `s3` feature compiled
-in can make an outbound request from a catalog you opened offline.
-`confine = FALSE` lifts the restriction for a file you trust; it does
-not vet the paths *inside* the file, which nothing can.
+### Handles in saved objects and parallel workers
+
+A catalog or table handle holds a pointer into the Rust side, which does
+not survive [`saveRDS()`](https://rdrr.io/r/base/readRDS.html), a
+restored `.RData` or a worker that serialises its inputs. Each handle
+also remembers how it was made, minus any credential, so on first use
+after that it reconnects, reading credentials from that session’s
+environment. A `memory`-catalog table re-registers the metadata file it
+was reading, so it reads the same snapshot; any other catalog is asked
+for the table by name. A catalog given a credential through `...` stores
+no recipe and says so instead.
 
 ### Performance notes
 
@@ -295,22 +357,25 @@ not vet the paths *inside* the file, which nothing can.
   cl <- parallel::makeCluster(4)
   parallel::clusterEvalQ(cl, library(icebergr))
   parallel::parLapply(cl, shards, function(shard) {
-    catalog <- icebergr_catalog("memory", warehouse = "/data/warehouse")
+    catalog <- icebergr_catalog("directory", warehouse = "/data/warehouse")
     tbl <- icebergr_table(catalog, "db.events")
     icebergr_collect(icebergr_scan(tbl, filter = day == shard))
   })
   ```
 
-  Note that the handle is opened *in* the worker. A handle cannot be
-  sent to one: it holds a pointer into the Rust side, and serialising it
-  produces the “no longer usable” error rather than a wrong answer.
+  A handle sent to a worker reconnects there on first use, but opening
+  the catalog in the worker says what happens most plainly.
 
 - **Reads stream.** Batches are pulled one at a time rather than
   collected up front, so memory stays bounded by batch size, not table
   size, until
   [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
   materialises the result into a tibble, which is necessarily all of it.
-  To process a table larger than memory, scan it in filtered pieces.
+  To process a table larger than memory, use
+  [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
+  which hands `fun` one batch at a time, or pass the scan to Arrow or
+  DuckDB with
+  [`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html).
 
 ### Troubleshooting
 
@@ -362,6 +427,12 @@ only appends, which is always safe. It cannot delete or update rows, so
 a workflow needing that must do it elsewhere; see
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
 
+**`Another writer has committed version N of this table`.** Two
+processes appended through their own `memory` catalogs, which cannot see
+each other. Re-register the table’s directory and append again, or
+switch to a `directory` catalog, which commits atomically across
+processes.
+
 **`this process was forked from one that had already used icebergr`.**
 The async runtime’s worker threads do not survive a `fork()`, which is
 what [`parallel::mclapply()`](https://rdrr.io/r/parallel/mclapply.html)
@@ -374,22 +445,9 @@ parent has connected, use
 instead and open the catalog inside each worker. See *Performance notes*
 above.
 
-**`cannot append to "db.events": it is partitioned by …`.** Reading a
-partitioned table works, and
-[`icebergr_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_partitions.md)
-reports its spec, but appending to one would have to compute a partition
-value for every row, which this version does not do. The append is
-refused before any data file is written, so nothing is left behind in
-the warehouse. Write to such a table with an engine that supports
-partitioned writes.
-
-Writing to a partitioned table is one of several operations Iceberg’s
-spec defines (The Apache Software Foundation 2026) that `iceberg-rust`
-0.10 does not yet implement;
-[`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md)
-lists the rest and says which side each gap is on.
+**`more than N partitions at once`.** An append opens one file per
+partition it writes to, and a high-cardinality partition spec over
+unsorted data can ask for thousands. Append in smaller pieces, or raise
+`max_partitions` if that many is intended.
 
 ## References
-
-The Apache Software Foundation. 2026. *Apache Iceberg Table Spec*.
-Apache Iceberg documentation. <https://iceberg.apache.org/spec/>.
