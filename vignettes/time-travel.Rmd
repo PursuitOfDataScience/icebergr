@@ -142,22 +142,63 @@ locking. All three lakehouse formats get it the same way [@jain2023lakehouse].
 The practical consequence: two scans off the same handle are guaranteed to agree,
 which is what you want when a report runs several queries and has to add up.
 
+## Branches and tags
+
+Iceberg names snapshots with references: branches, which move as commits land on
+them, and tags, which name one snapshot for good. Every table with a snapshot
+has a `main` branch.
+
+```{r}
+icebergr_refs(tbl)
+```
+
+Any reference reads by name, and `as_of` with a reference follows that branch's
+own history rather than the table's log:
+
+```{r}
+nrow(icebergr_collect(icebergr_scan(tbl, ref = "main")))
+```
+
+Branches and tags that another engine created read the same way. Creating or
+moving one needs a transaction action `iceberg-rust` 0.11 does not have yet.
+
+## Expiring snapshots
+
+Every snapshot stays in the metadata until it is expired, so a table appended to
+every hour accumulates thousands. `icebergr_expire_snapshots()` removes them by
+age, keeping a minimum number, or by id:
+
+```{r}
+first <- history$snapshot_id[[1]]
+trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
+icebergr_snapshots(trimmed)$snapshot_id
+```
+
+It rewrites metadata only: the files only expired snapshots referenced stay on
+disk, and time travel to an expired snapshot stops working.
+
+```{r, error = TRUE}
+icebergr_scan(trimmed, snapshot_id = first)
+```
+
+The current snapshot and every branch and tag head are never expired.
+
 ## What is not here
 
-Snapshot expiry, which deletes old snapshots and the files only they reference,
-is a maintenance operation this version does not expose, and neither is rollback
-itself. `iceberg-rust` 0.10 has a transaction action for expiry and none for
-rollback, so the first is a gap in this package and the second is one upstream:
+Rollback, and removing the files expired snapshots leave behind, are not in this
+version. `iceberg-rust` 0.11 has no transaction action for rollback, so that gap
+is upstream's; orphan-file removal is possible with what it has, and is this
+package's to add:
 
 ```{r}
 features <- icebergr_spec_support()$features
 features[
-  grepl("snapshot|maintenance", features$feature, ignore.case = TRUE),
+  grepl("snapshot|orphan|branch", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
 ```
 
-Reading a table that another engine has rolled back or expired works normally:
-time travel is a read, and reading by snapshot id or by time is all here.
+Reading a table that another engine has rolled back works normally: time travel
+is a read, and reading by snapshot id, by time or by reference is all here.
 
 # References

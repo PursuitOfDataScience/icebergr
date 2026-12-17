@@ -129,7 +129,7 @@ included, even where Iceberg's rules differ: `NaN` matches no comparison,
 
 ## Three things that do not push down
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` 0.10 has no row limit
+**`limit` bounds decoding, not planning.** `iceberg-rust` 0.11 has no row limit
 in its scan API, so every file the predicate admits is still planned:
 
 ```{r}
@@ -144,7 +144,7 @@ inside a `struct`; read the parent column and subset it in R.
 
 **A `decimal` ordering comparison, at the row level only.** It is pushed down, but
 with `iceberg-rust`'s row-level selection turned off for that scan, because in
-0.10 that stage drops every row of an ordering comparison against a decimal.
+0.11 that stage drops every row of an ordering comparison against a decimal.
 File and row-group pruning still apply, so the scan is slightly less selective and
 still correct. `icebergr_spec_support()` records this as a known upstream
 limitation rather than leaving it to be discovered:
@@ -155,6 +155,40 @@ features[
   grepl("decimal|limit", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
+```
+
+## Naming what you mean: pronouns and injection
+
+A bare name in a filter is the column when the table has one of that name, and
+a local value otherwise. When a local variable shares a column's name, the rlang
+pronouns say which is meant, exactly as in dplyr: `.data$id` is always the
+column and `.env$id` always the variable. `!!` injects a value, or a whole
+condition built elsewhere:
+
+```{r}
+id <- 1195
+icebergr_collect(icebergr_scan(tbl, filter = .data$id > .env$id, select = "id"))
+
+cond <- rlang::quo(amount > 990)
+icebergr_collect(icebergr_scan(tbl, filter = id > 1000 & !!cond, select = c("id", "amount")))
+```
+
+A boolean column stands on its own, `filter = flag` or `!flag`, keeping the rows
+where it is `TRUE` or `FALSE`, as R's own subsetting does.
+
+If dplyr is installed, `filter()`, `select()`, `slice_head()`, `pull()` and
+`count()` build the same scan lazily, so a pipeline pushes down exactly what
+the equivalent `icebergr_scan()` call would.
+
+## Where each row came from
+
+`select` also takes Iceberg's metadata columns: `_file`, the data file each row
+was read from, `_pos`, its position there, `_spec_id` and `_partition`. They
+make a plan's pruning visible row by row:
+
+```{r}
+rows <- icebergr_collect(icebergr_scan(tbl, filter = id > 1195, select = c("id", "_pos")))
+rows
 ```
 
 ## Case sensitivity
@@ -184,5 +218,14 @@ sum(hot_files$file_size_in_bytes)
 On object storage that ratio is the one that matters, and it is available without
 a single `GET` against the data. Query engines built around this format use the
 same metadata for the same purpose [@behm2022photon].
+
+The statistics behind that pruning are in `icebergr_files()`, one row per data
+file with each column's bounds and null counts, read from the manifests:
+
+```{r}
+files <- icebergr_files(tbl)
+files[, c("record_count", "file_size_in_bytes")]
+files$column_stats[[1]][, c("column", "lower_bound", "upper_bound")]
+```
 
 # References

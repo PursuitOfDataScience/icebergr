@@ -2,100 +2,74 @@
 
 ## This is an update
 
-`icebergr` 0.1.0 has been on CRAN since 2026-09-10. This is 0.2.0.
+`icebergr` 0.2.0 has been on CRAN since 2026-10-12. This is 0.3.0.
 
-**It fixes the two problems CRAN's own checks record for 0.1.0**, faults that
-affect users of 0.1.0, and hardens credential handling. It adds no R
-dependency and no function was added or removed, so code written against 0.1.0
-needs no revision unless it relied on one of the faults.
+**It turns the package from a careful reader into a complete client**, and
+fixes faults a 0.2.0 user can hit today. It adds no hard dependency (`utils`,
+a base package, is now imported; `blob`, `hms`, `tidyselect` and `webfakes` are
+new in Suggests), and builds on `iceberg-rust` 0.11.0, released 2026-11-03.
 
-The two check results:
+New: partitioned tables (created from R, appended to with partition values
+computed per row), a `directory` catalog for local and shared-filesystem
+warehouses with atomic commits, catalog and namespace management, metadata-only
+table maintenance (properties, adding and dropping columns, snapshot expiry,
+sort order, format upgrade), branch and tag reads, metadata tables (files with
+column statistics, manifests, the metadata log), Arrow streams out, batch-wise
+processing, and lazy dplyr verbs. 18 exported functions are new; none was
+removed.
 
-* **r-oldrel-macos-arm64: ERROR, installation failed.** That machine carries
-  rustc 1.91.1 and `SystemRequirements` declared rustc >= 1.92, so `configure`
-  refused, correctly, by its own rule. The declaration was a measured floor, not
-  a need: the tree now builds and passes the test suite on rustc **1.88.0**, and
-  that is what `SystemRequirements` declares. 1.87 is the first release it does
-  not build on.
-* **Additional issues: musl.** The install failed with `tar: corrupted data`
-  while unpacking `vendor.tar.xz`. That archive was compressed with a 128 MiB
-  dictionary, and BusyBox's xz decoder, which is what `tar` is on Alpine,
-  refuses anything over 64 MiB. Reproduced with BusyBox's own binary, and fixed
-  by compressing with 64 MiB: the same BusyBox now unpacks it, and
-  `tools/vendor.R` checks the dictionary of the archive it writes.
+The faults fixed, each with a test that fails without its fix:
 
-The faults, each with a test that fails without its fix:
-
-* An append given a snapshot property named `operation` wrote table metadata
-  that no engine could parse again, after which the table could not be loaded
-  or appended to. The keys Iceberg writes into a snapshot summary itself are now
-  refused.
-* Filters returned the wrong rows without an error: a timestamp literal
-  truncated to the microsecond below, a `POSIXlt` read in the wrong zone, a
-  column on the value side of a comparison read as a local variable, and `NA`
-  and `NaN` handled by Iceberg's rules rather than R's, so that whether a `NaN`
-  row matched `x > 1` depended on which file it was in.
-* On a table whose schema another engine had changed, `x < 5` returned every
-  row of the data files written before `x` existed, a renamed column could not
-  be selected by either name, and `case_sensitive = FALSE` could bind a filter
-  to the wrong one of two columns differing only in case.
-* A forked worker, such as one from `parallel::mclapply()`, hung forever once
-  the parent had used the package. It now fails at once, naming the alternative.
-
-Three credential-handling changes, each with a documented escape hatch:
-
-* A credential is no longer sent to an `http://` endpoint. A loopback address is
-  exempt; `ICEBERGR_ALLOW_INSECURE_CREDENTIALS` overrides.
-* Ambient `AWS_*` credentials now reach only a connection that addresses object
-  storage, rather than every catalog regardless of type.
-* `icebergr_register_table()` gained `confine = TRUE`, requiring the metadata
-  file to sit inside the catalog's own warehouse.
-
-The Rust dependencies are at their latest compatible versions. `iceberg-rust`
-moves from 0.10.0 to 0.10.1, whose Rust code is identical, and among the rest
-`rustls` moves to 0.23.45 for RUSTSEC-2026-0285. The rest is documentation:
-five further vignettes (seven in total, each with a bibliography), a `pkgdown`
-site, and a package logo.
+* A REST catalog whose warehouse is a name, the common case, could list tables
+  but not open any of them with the default storage setting.
+* Decimals above 15 significant digits lost precision without a word; they can
+  now be read exactly, and the first rounding in a session says so.
+* Two processes appending to one local table each committed the same version,
+  and one append was lost although both reported success.
+* `uuid` and `fixed` columns could not be read at all, a `POSIXlt` column was
+  written as a struct of its components, and an `hms` column could not create a
+  table.
+* An append buffered its whole input and left its data files behind when it
+  failed part way; it now streams and removes what it wrote.
+* Several faults inherited from `iceberg-rust` 0.10 and fixed in 0.11, the
+  worst being rows with a null equality-delete key dropped from merge-on-read
+  tables, and `thrift` 0.17 (CVE-2026-43868) no longer in the build.
 
 ### On the timing of this submission
 
-CRAN policy asks that updates not be submitted more often than every one to two
-months, and 0.1.0 was published on 2026-09-10. Two things make the case for not
-waiting. The first fault above is a repair: from a call that reports success,
-it leaves a table's metadata unparseable, and a 0.1.0 user can reach it today.
-And this release is what clears the ERROR and the musl issue on 0.1.0's own
-check page. If the reviewer would rather this were held for the usual interval,
-it can be.
+0.2.0 was published on 2026-10-12, so this follows it by two months, at the
+interval CRAN policy asks for.
 
 ### Size
 
-The tarball is 11,722,495 bytes, against 11,170,566 for 0.1.0: **551,929
-bytes larger.** Of that, `vendor.tar.xz` accounts for 290,212 bytes: 80,492 for
-the smaller dictionary that musl needs, measured by recompressing the 0.1.0 tree
-alone, and the rest for routine version updates, the largest being
-`zerocopy-derive`; no new dependency subtree arrived. The five new vignettes
-account for 223,397 bytes, and this release's code, tests and documentation for
-the remainder.
+The tarball is 12,037,529 bytes, against 11,730,910 for 0.2.0 as CRAN has it: **306,619 bytes larger**. Of the
+difference, `vendor.tar.xz` accounts for 213,580 bytes (11,474,752 against
+11,261,172): `iceberg-rust` 0.11's own crate is larger than 0.10's (table
+encryption, the Variant type and more metadata tables arrived with it), and it
+brings one small proc-macro crate; no other dependency subtree arrived, and the
+compiled set grew from 270 to 273 crates. The remaining 93,039 bytes are this
+release's code, tests and vignettes.
 
 This remains above CRAN's 10 MB guideline, for the reasons accepted at 0.1.0 and
-restated under "The size request" below. Nothing further can be pruned without
-giving up function: the one feature-shaped lever left is Parquet's Brotli codec,
-worth roughly 0.6 MB, and dropping it would make a Brotli-compressed data file
-written by another engine unreadable. CI fails the build if the tarball grows
-past a ceiling, and reports the delta against 0.1.0 on every run, so this figure
-cannot drift unnoticed.
+restated under "The size request" below. Object storage (S3, Google Cloud
+Storage, Azure) was deliberately kept *out* of the CRAN build so as not to grow
+it further: those backends would add several MB of vendored sources, so they are
+compiled into the r-universe binaries instead, where the builders have network
+access, and are available from source with an environment variable. CI fails
+the build if the tarball grows past a ceiling.
 
 ## Test environments
 
 - Local: CentOS Linux 8 (x86_64), R 4.6.0, rustc 1.97.1: `R CMD build` and
   `R CMD check --as-cran` on a vendored, offline build, the same path a CRAN
-  build takes.
-- Local: the same machine and R with **rustc 1.88.0**, the declared floor: the
-  vendored tree installed offline, and the full test suite run against it.
-- Local: BusyBox 1.35.0's `tar` unpacks the new `vendor.tar.xz`, and fails on
-  0.1.0's with the `corrupted data` the musl check reported.
-- GitHub Actions: ubuntu-latest (R release and R oldrel-1), macos-latest
-  (R release), windows-latest (R release), building against crates.io.
+  build takes. 1,303 test expectations pass.
+- Local: every dependency type-checked with **rustc 1.88.0**, the declared
+  floor, and with 1.91.0, the oldest toolchain a CRAN builder reports.
+- GitHub Actions: ubuntu-latest (R release, R-devel and R oldrel-1),
+  macos-latest (R release), windows-latest (R release), building against
+  crates.io.
+- GitHub Actions: the r-universe feature build (S3, GCS and Azure compiled in)
+  on all three platforms, which CRAN never compiles.
 - GitHub Actions: one job vendors every dependency and publishes the resulting
   `vendor.tar.xz`, and a three-platform matrix (ubuntu-latest, macos-latest and
   windows-latest) then builds and checks **that same archive** with no network
@@ -161,7 +135,7 @@ The package follows "Using Rust in CRAN packages" in full:
 - Authorship, repository and licence for every vendored crate are recorded in
   `LICENSE.note`, generated from the vendor tree itself so the inventory
   describes exactly what ships.
-- Every one of those 441 crates is under a permissive licence, and none states no
+- Every one of those 471 crates is under a permissive licence, and none states no
   licence at all: MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, 0BSD, Unlicense,
   CC0-1.0, MIT-0, BSL-1.0, Unicode-3.0, Apache-2.0 WITH LLVM-exception, and
   CDLA-Permissive-2.0 for one crate that carries CA root *data* rather than code.
@@ -172,9 +146,9 @@ The package follows "Using Rust in CRAN packages" in full:
 
 #### The size request, as answered at 0.1.0
 
-Kept here because it is the basis on which 0.1.0 was accepted, and 0.2.0 does not
-change it: the same stages now prune 441 crates rather than 442, and the tarball
-is 551,929 bytes larger for the reasons given under "Size" above. The
+Kept here because it is the basis on which 0.1.0 was accepted, and 0.3.0 does not
+change it: the same stages now prune 471 crates, of which 273 are compiled, and
+the reasons the tarball has grown since are given under "Size" above. The
 figures below are 0.1.0's.
 
 At 0.1.0 you asked me to bring the tarball under 10 MB, and to explain the Rust
@@ -308,12 +282,13 @@ is the ERROR on 0.1.0's check page. 1.88 covers every toolchain the CRAN builder
 have reported.
 
 What went wrong at the first submission of 0.1.0 is worth restating, because the
-number declared then was not a compiler requirement at all. Four crates in the
-tree declare `rust-version = "1.94"` (`iceberg`, `iceberg-catalog-rest`,
-`iceberg-catalog-glue` and `fastnum`) under `iceberg-rust`'s rolling-MSRV
-policy, which bumps the declaration on most releases whether or not the code
-needs it, and the AWS crates behind the optional `glue` feature declare 1.94.1.
-None of them uses a language or library feature newer than 1.88. One dependency
+number declared then was not a compiler requirement at all. `iceberg-rust`
+declares its `rust-version` under a rolling-MSRV policy that bumps it on most
+releases whether or not the code needs it: 0.11.0 declares 1.95 (its changelog
+calls the bump policy, done at release time), `fastnum` declares 1.94, and the
+AWS crates behind the optional `glue` feature declare 1.94.1. None of them uses
+a language or library feature newer than 1.88: every dependency was
+type-checked on 1.88.0 and on 1.91.0 before this submission. One dependency
 does need more: `uuid` 1.27 uses a `const fn` that 1.88 does not have, so the
 package holds `uuid` below 1.27, and says why in `Cargo.toml`.
 
@@ -329,8 +304,8 @@ than a warning:
 
     error: rustc 1.92.0 is not supported by the following packages:
       fastnum@0.7.5 requires rustc 1.94
-      iceberg@0.10.0 requires rustc 1.94
-      iceberg-catalog-rest@0.10.0 requires rustc 1.94
+      iceberg@0.11.0 requires rustc 1.95
+      iceberg-catalog-rest@0.11.0 requires rustc 1.95
 
 so the build stops at resolution, before rustc ever sees the code. `src/Makevars`
 and `src/Makevars.win` therefore pass `--ignore-rust-version`, which is cargo's
@@ -346,17 +321,17 @@ truth, and fails early with a message naming both the required and the installed
 version rather than failing partway through a compile. `DEVELOPMENT.md` records
 that it may only be raised after building and testing on the new value.
 
-The optional backends were checked on the same floor, not just the default
-build: `cargo check --features glue`, which adds the AWS SDK and opendal, around
-360 crates in total, also succeeds on 1.88.0. So the declared floor holds for
-every configuration the package can be built in, not only the one CRAN compiles.
+The optional backends are compiled on every CI run with clippy, on the current
+stable toolchain; the floor is measured on the default build, which is the only
+one CRAN compiles.
 
 ### Examples, tests and vignettes are fully offline
 
 No example, test or vignette contacts a network service, a catalog server, or
 requires credentials. `icebergr_example_table()` builds a real Iceberg table in
-`tempdir()` using the in-process `memory` catalog on the local filesystem, and
-everything else runs against that.
+`tempdir()` on the local filesystem, and everything else runs against tables
+built the same way. The tests that serve a mock REST catalog on a loopback port,
+or start several R processes to append concurrently, are skipped on CRAN.
 
 The table is generated rather than shipped in `inst/` because Iceberg records
 absolute paths in its table metadata and inside its Avro manifests, so a
@@ -379,5 +354,5 @@ and writes.
 
 ## Downstream dependencies
 
-None. `icebergr` has been on CRAN since 2026-09-10 and nothing depends on it
-yet, so this update cannot break a reverse dependency.
+None. Nothing on CRAN depends on `icebergr`, so this update cannot break a
+reverse dependency.

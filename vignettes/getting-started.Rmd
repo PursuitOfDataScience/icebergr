@@ -187,7 +187,7 @@ icebergr_schema(tbl, snapshot_id = history$snapshot_id[[1]])
 
 ## Writing
 
-Writes are append-only. Nothing already in the table is rewritten or removed.
+Writes append. Nothing already in the table is rewritten or removed.
 
 ```{r}
 new_rows <- data.frame(
@@ -215,25 +215,31 @@ icebergr_append(tbl, transform(new_rows, unexpected = 1))
 
 ### Creating a table
 
-A data frame is enough to define a schema. Only the column names and types are
-used; no rows are written.
+A data frame is enough to define a schema. `icebergr_write()` creates the table
+from it when it does not exist yet, partitioned if you say how, and appends the
+rows:
 
 ```{r}
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
 
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
-icebergr_create_namespace(catalog, "analytics")
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 
 measurements <- data.frame(
-  sensor = character(),
-  reading = double(),
-  taken_at = as.POSIXct(character(), tz = "UTC")
+  sensor = c("a", "b", "a"),
+  reading = c(1.5, 2.25, 1.75),
+  taken_at = as.POSIXct(c("2024-07-01 09:00", "2024-07-01 10:00", "2024-07-02 09:00"), tz = "UTC")
 )
 
-sensors <- icebergr_create_table(catalog, "analytics.measurements", measurements)
-icebergr_schema(sensors)
+sensors <- icebergr_write(catalog, "analytics.measurements", measurements,
+  partition_by = "day(taken_at)"
+)
+icebergr_partitions(sensors)
 ```
+
+A `directory` catalog keeps everything in the warehouse directory, so the same
+call in a new session finds the table again. `vignette("writing")` covers
+partitioning, maintenance and the rest.
 
 ## Type fidelity
 
@@ -283,10 +289,11 @@ Six vignettes go deeper on one theme each:
 
 * `vignette("table-format")`: what Iceberg is, and what it fixes
 * `vignette("pushdown")`: how a filter prunes files and row groups
-* `vignette("time-travel")`: snapshots, timestamps and rollbacks
-* `vignette("writing")`: appends, table creation, and what is refused
+* `vignette("time-travel")`: snapshots, timestamps, branches and expiry
+* `vignette("writing")`: partitioned appends, table maintenance, and what is
+  refused
 * `vignette("types")`: the R, Arrow and Iceberg type correspondence
-* `vignette("catalog-configuration")`: REST, AWS Glue, object storage,
-  and how credentials are handled
+* `vignette("catalog-configuration")`: REST, AWS Glue, local and shared
+  warehouses, object storage, and how credentials are handled
 
 # References

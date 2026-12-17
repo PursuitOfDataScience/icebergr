@@ -8,7 +8,7 @@
 [![R-CMD-check](https://github.com/PursuitOfDataScience/icebergr/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/PursuitOfDataScience/icebergr/actions/workflows/R-CMD-check.yaml)
 <!-- badges: end -->
 
-**Read, time-travel and append to Apache Iceberg tables, straight from R.**\
+**Read, write, time-travel and maintain Apache Iceberg tables, straight from R.**\
 No Spark, no JVM, no SQL engine in the middle. 🧊
 
 ## 📦 Installation
@@ -17,7 +17,7 @@ No Spark, no JVM, no SQL engine in the middle. 🧊
 # the CRAN release
 install.packages("icebergr")
 
-# or the development version, from r-universe
+# or from r-universe, whose binaries also reach S3, Google Cloud Storage and Azure
 install.packages("icebergr", repos = c(
   "https://pursuitofdatascience.r-universe.dev",
   "https://cloud.r-project.org"
@@ -50,17 +50,23 @@ The filter runs inside Iceberg, which skips whole files before reading a byte:
 
 <img src="man/figures/data-path.png" width="100%" alt="A filter written in R is pushed down into iceberg-rust, which plans the scan, prunes files and row groups, reads two of six data files, and returns the result to R over the Arrow C stream." />
 
-## ⏳ Time travel and ✍️ appends
+## ✍️ Write, partition, travel back
 
 ```r
-first <- icebergr_snapshots(tbl)$snapshot_id[[1]]
-nrow(icebergr_collect(icebergr_scan(tbl, snapshot_id = first)))
+catalog <- icebergr_catalog("directory", warehouse = "~/warehouse") # persists across sessions
+tbl <- icebergr_write(catalog, "shop.events", icebergr_collect(tbl), partition_by = "month(day)")
+icebergr_count(icebergr_scan(tbl, filter = day >= as.Date("2024-06-01"))) # one partition read
 #> [1] 500
 
+first <- icebergr_snapshots(tbl)$snapshot_id[[1]]
 tbl <- icebergr_append(tbl, head(icebergr_collect(tbl), 2)) # a new snapshot, nothing rewritten
-nrow(icebergr_collect(tbl))
-#> [1] 1002
+c(now = icebergr_count(tbl), then = icebergr_count(icebergr_scan(tbl, snapshot_id = first)))
+#>  now then
+#> 1002 1000
 ```
+
+Tables are maintained in place too: properties, added and dropped columns, snapshot
+expiry and sort orders, each one commit.
 
 ## 🔌 Your own catalog
 
@@ -71,29 +77,30 @@ catalog <- icebergr_catalog("rest", uri = "https://your.catalog")
 tbl <- icebergr_table(catalog, "db.events")
 ```
 
-AWS Glue, S3 and every other setting:
+AWS Glue, object storage and every other setting:
 [catalog configuration](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.html).
 
 ## 🗺️ What works
 
 | | ✅ Works | 🚫 Not yet |
 | --- | --- | --- |
-| **Read** | filter and column pushdown · merge-on-read deletes · `struct`, `list`, `map` | 🦀 `limit` pushdown · 🦀 filters on nested fields |
-| **Time travel** | by snapshot id or time · the schema as of any snapshot | |
-| **Write** | append · create a table or namespace · register a table | 🚧 partitioned appends · 🦀 deletes, `MERGE`, overwrite |
-| **Catalogs** | REST · local `memory` · ⚙️ AWS Glue · ⚙️ S3 | 🦀 Hadoop (use `memory`) |
+| **Read** | filter and column pushdown · merge-on-read deletes · Arrow streams · dplyr verbs | 🦀 `limit` pushdown · 🦀 filters on nested fields |
+| **Time travel** | by snapshot id, time, branch or tag · the schema as of any snapshot | |
+| **Write** | partitioned appends · create, drop, rename · table write properties | 🦀 deletes, `MERGE`, overwrite |
+| **Maintain** | properties · add and drop columns · expire snapshots · sort order | 🦀 partition evolution · 🦀 column renames |
+| **Catalogs** | REST · local `directory` · `memory` · ⚙️ AWS Glue · ⚙️ S3, GCS, Azure | |
 
-⚙️ opt-in at build time · 🦀 missing in `iceberg-rust` itself · 🚧 not in this release ·
+⚙️ in the r-universe binaries, or opt-in from source · 🦀 missing in `iceberg-rust` itself ·
 `icebergr_spec_support()` lists everything for your build.
 
-## ⚠️ Good to know
+## 💡 Good to know
 
 | | |
 | --- | --- |
 | 🔑 | Credentials come from environment variables, never arguments, and never travel over plain `http://`. |
 | 🆔 | Snapshot ids are `character`: they are 64-bit integers, and a double holds 53 bits. |
-| 🔢 | Install `bit64` so `long` columns stay exact past 2^53. |
-| 🧵 | Parallel work: `parallel::makeCluster()`, not `mclapply()`, and connect inside each worker. |
+| 🔢 | Install `bit64` so `long` columns stay exact past 2^53; use `decimal = "character"` for exact decimals. |
+| 🧵 | Parallel writers: give them a `directory` or REST catalog, which commit atomically. |
 | 🐢 | `limit` applies after the scan. To read less, filter. |
 
 ## 📜 Licence

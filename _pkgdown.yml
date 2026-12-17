@@ -27,9 +27,9 @@ navbar:
       href: articles/table-format.html
     - text: Predicate and projection pushdown
       href: articles/pushdown.html
-    - text: 'Time travel: snapshots, timestamps and rollbacks'
+    - text: 'Time travel: snapshots, timestamps and branches'
       href: articles/time-travel.html
-    - text: 'Writing: appends, tables and what is refused'
+    - text: Writing and maintaining tables
       href: articles/writing.html
     - text: 'Types: the R, Arrow and Iceberg correspondence'
       href: articles/types.html
@@ -66,6 +66,9 @@ reference:
   - icebergr_list_namespaces
   - icebergr_list_tables
   - icebergr_create_namespace
+  - icebergr_drop_namespace
+  - icebergr_namespace_properties
+  - icebergr_update_namespace
 - title: Table handles
   desc: >
     A handle is bound to one snapshot, which is what makes two scans off it
@@ -74,30 +77,58 @@ reference:
   - icebergr_table
   - icebergr_table_exists
   - icebergr_reload
+  - icebergr_drop_table
+  - icebergr_rename_table
 - title: Reading
   desc: >
     `icebergr_scan()` pushes the filter and the column list down into
     `iceberg-rust`; `icebergr_scan_plan()` shows what survived before any
-    data file is opened.
+    data file is opened. A scan leaves as a tibble, batch by batch, or as an
+    Arrow stream for arrow, DuckDB and other engines.
   contents:
   - icebergr_scan
   - icebergr_scan_plan
   - icebergr_collect
-- title: Metadata
+  - icebergr_scan_batches
+  - as_nanoarrow_array_stream.icebergr_scan
+  - icebergr_count
+  - head.icebergr_scan
+- title: Inspecting
+  desc: >
+    Everything here comes from the table's metadata and manifests, without
+    opening a data file.
   contents:
   - icebergr_schema
   - icebergr_partitions
+  - icebergr_sort_order
   - icebergr_properties
   - icebergr_snapshots
+  - icebergr_refs
+  - icebergr_files
+  - icebergr_manifests
+  - icebergr_metadata_log
+  - summary.icebergr_table
 - title: Writing
   desc: >
-    Appends, table and namespace creation, and registering a table another
-    engine wrote. What this version will not write, it refuses before
-    anything reaches the warehouse.
+    Table and namespace creation, partitioned appends that honour the table's
+    own write properties, and registering a table another engine wrote. What
+    this version will not write, it refuses before anything reaches the
+    warehouse.
   contents:
+  - icebergr_write
   - icebergr_append
   - icebergr_create_table
   - icebergr_register_table
+- title: Maintaining
+  desc: >
+    Metadata-only changes, each one commit: properties, columns, snapshot
+    expiry, format version and sort order.
+  contents:
+  - icebergr_update_properties
+  - icebergr_update_schema
+  - icebergr_expire_snapshots
+  - icebergr_upgrade_format
+  - icebergr_update_sort_order
 - title: Knowing the boundary
   desc: >
     Which parts of the Iceberg spec this build supports, and for each gap,

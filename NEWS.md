@@ -1,3 +1,165 @@
+# icebergr 0.3.0
+
+icebergr becomes a complete everyday client. It writes partitioned tables,
+manages catalogs, namespaces and tables, maintains tables (properties, columns,
+snapshot expiry, sort order, format version), and hands data to Arrow and dplyr
+without a detour through a data frame. A new `directory` catalog makes local and
+shared-filesystem warehouses persistent and safe for several writers at once. A
+REST catalog now works out of the box, every Iceberg type reads back exactly or
+says why not, and the r-universe binaries reach S3, Google Cloud Storage and
+Azure. Built on `iceberg-rust` 0.11.
+
+## Breaking changes
+
+* **Partitioned tables are appended to** rather than refused. Each row's
+  partition values are computed with the table's own transforms.
+* **A `uuid` column reads as character, and a `fixed` or `binary` column as a
+  `blob`**, where collecting either used to fail.
+* **A `POSIXlt` column is written as a timestamp**, where a tibble holding one
+  created a `struct` of its components.
+* `icebergr_append(compression = NULL)` is the new default, and means the
+  table's `write.parquet.compression-codec` property, which is `"zstd"` unless
+  the table says otherwise. The table's other `write.*` properties now govern
+  the files too.
+* **A handle restored with `readRDS()`, or sent to a parallel worker,
+  reconnects** on first use, reading credentials from the environment, rather
+  than failing with `icebergr_dead_handle`. A catalog given a credential through
+  `...` keeps no recipe and still fails, saying why.
+* In a filter, `!!` is rlang's injection operator, as in dplyr. Write a double
+  negation as `!(!x)`.
+* `icebergr_partitions()` gains an `is_default` column and `all = TRUE` for
+  every spec; `icebergr_scan_plan()` gains `file_format`, `spec_id`,
+  `partition`, `delete_file_count` and `delete_files`.
+* nanoarrow 0.8.0 or later is required: earlier versions could not read a map
+  column, and mixed up rows and columns for a struct nested in a struct.
+
+## Bug fixes
+
+* **A REST catalog could not open any table with the default
+  `storage = "auto"`.** Listing worked, and then `icebergr_table()` failed with
+  "StorageFactory must be provided", for every REST catalog that names its
+  warehouse rather than giving a URL, which is the common case. Storage now
+  follows each file's location, so a table on a local path reads from disk and
+  one in object storage from that store; a store the build lacks is reported at
+  the first file that needs it, naming the location and the build that has it.
+* **Decimals lost digits without a word.** A `decimal(38, 2)` amount read as a
+  double, which keeps about 15 significant digits. `icebergr_collect(decimal =
+  "character")`, or `options(icebergr.decimal = "character")`, now reads it
+  exactly, and the first time a session rounds such a column, a message says so.
+* **Two processes appending through their own `memory` catalogs each committed
+  the same version, and one append was lost.** Both reported success. Such an
+  append now checks the metadata directory before and after committing and stops
+  with an error naming the files. The new `directory` catalog commits atomically
+  and prevents it.
+* **`icebergr_register_table()` chose a table's "newest" metadata file by
+  modification time** in its own example, which copying or restoring a warehouse
+  reorders; appending from an older file forks the table. It now takes the
+  table's directory and picks the highest version, refuses two files with the
+  same version, and warns when a file named explicitly is not the newest.
+* **An `hms` column could not create a table**, because nanoarrow infers
+  milliseconds and Iceberg's `time` is microseconds. It is written as `time`
+  now. A `difftime` that is not an `hms` is a duration, which Iceberg has no
+  type for, and is refused with the alternatives.
+* **An append buffered its whole input, and left its Parquet behind when it
+  failed part way.** It now streams, batch by batch, after checking the incoming
+  columns against the table, and a failure in a later batch or at the commit
+  removes every data file it had written.
+* **A filter on a `uuid` or `fixed` column failed the whole scan**, inside
+  `iceberg-rust`'s page index, and **`%in%` on a `binary` column returned no
+  rows** where `==` returned the right one. Both now return what R would.
+* Fixed upstream in `iceberg-rust` 0.11, and so fixed here: rows with a null
+  equality-delete key were dropped from merge-on-read tables, a positional
+  delete load could hang, a required field absent from an older data file read
+  as null, a table whose old partition spec names a since-dropped column could
+  fail to plan, and the date and time partition transforms now agree with
+  Java's.
+* `thrift` 0.17 (CVE-2026-43868, in every install through `parquet`) is gone:
+  parquet 58.4.2 depends on thrift 0.23.
+
+## New features
+
+### Catalogs and tables
+
+* **`icebergr_catalog("directory")`**: a local warehouse directory that is the
+  catalog. Every table under it is found by its path, in this session or the
+  next, with nothing to register. It writes Spark's `HadoopCatalog` layout
+  (`v<N>.metadata.json` and `version-hint.text`), which DuckDB's
+  `iceberg_scan()` reads, and opens tables the `memory` catalog wrote. Each
+  commit is an exclusive create of the next metadata file, so processes
+  appending to one table at once, on a local disk, NFS or GPFS, all land. The
+  right catalog for a Slurm array or a PSOCK cluster.
+* `icebergr_drop_table()` (with `purge = TRUE` to delete the files),
+  `icebergr_rename_table()`, `icebergr_drop_namespace()`,
+  `icebergr_namespace_properties()`, `icebergr_update_namespace()`, and
+  `properties` in `icebergr_create_namespace()`.
+
+### Writing
+
+* **Partitioned tables**: `icebergr_create_table(partition_by =)` takes
+  transforms in Spark SQL's spelling (`"day(at)"`, `"bucket(16, id)"`,
+  `"truncate(4, name)"`, a bare column for identity) and names partition fields
+  as Java does. Appends compute each row's values and write one set of files per
+  partition, with `max_partitions` as a guard. The transforms are checked
+  against the Iceberg specification's reference values, before 1970 included.
+* `icebergr_create_table()` also takes `sort_by`, `properties`, `types` (Iceberg
+  types R cannot infer, such as `uuid`, `decimal(38, 2)` and `fixed[16]`),
+  `required`, `doc` and `format_version`.
+* **`icebergr_write()`** creates a table when it does not exist and appends
+  either way.
+* `icebergr_append(evolve = TRUE)` adds new columns to the table first. A data
+  frame is sorted by the table's sort order before it is written. Each snapshot
+  records `engine-name` and `engine-version`. A character column bound for a
+  `uuid` column is parsed, and a malformed value names its row.
+
+### Maintaining
+
+* `icebergr_update_properties()`, `icebergr_update_schema()` (add optional
+  columns, drop columns), `icebergr_expire_snapshots()` (by age, keeping the
+  last few, or by id), `icebergr_upgrade_format()` and
+  `icebergr_update_sort_order()`. Each is one metadata-only commit.
+
+### Reading and inspecting
+
+* **Arrow out**: `nanoarrow::as_nanoarrow_array_stream()` on a scan or a table
+  hands it to arrow, DuckDB or any Arrow consumer, and
+  `icebergr_scan_batches()` processes a table larger than memory one batch at a
+  time.
+* **dplyr verbs**: `filter()`, `select()`, `slice_head()`, `pull()`, `count()`
+  and `collect()` build a lazy scan when dplyr is installed, pushed down as
+  `icebergr_scan()` would push it. `head()` works without dplyr.
+* **Filters** take rlang's `.data` and `.env` pronouns and `!!` injection, a
+  boolean column on its own, and raw vectors or blobs against `binary` and
+  `fixed` columns.
+* `icebergr_scan(ref =)` reads a branch or tag; `icebergr_refs()` lists them.
+* Metadata columns `_file`, `_pos`, `_spec_id` and `_partition` in `select`.
+* `icebergr_files()` (each live file, with its column statistics),
+  `icebergr_manifests()`, `icebergr_metadata_log()`, `icebergr_sort_order()`,
+  `icebergr_count()` (from metadata when that is exact), and `summary()` for a
+  table.
+* `icebergr_scan(concurrency =)` tunes how many files are read at once.
+
+## Installation and dependencies
+
+* Built on `iceberg-rust` 0.11.0, with arrow and parquet 58.4.2. The rustc floor
+  stays at 1.88: every dependency was checked on 1.88 and on 1.91, CRAN's
+  oldest builder.
+* **The r-universe binaries include S3, Google Cloud Storage and Azure.** From
+  source, choose them with `ICEBERGR_CARGO_FEATURES` (`s3`, `gcs`, `azure`,
+  `glue`). The CRAN package stays without them, within its size budget, and
+  `icebergr_spec_support()$storage` says what a build has. Credentials for GCS
+  and Azure come from `ICEBERGR_GCS_*` and `ICEBERGR_ADLS_*` variables.
+* An `http://` `s3.endpoint` that is not a loopback address is now refused when
+  credentials are set, as an `http://` catalog already was.
+* New in Suggests: blob, hms, tidyselect and webfakes. utils is imported.
+
+## Documentation
+
+* `vignette("writing")` covers partitioned tables, maintenance and concurrent
+  writers; `vignette("types")` the exact types; `vignette("catalog-configuration")`
+  the directory catalog, object storage on r-universe, and restored handles;
+  `vignette("time-travel")` branches, tags and expiry; `vignette("pushdown")`
+  pronouns, metadata columns and file statistics.
+
 # icebergr 0.2.0
 
 No function was gained or lost. This release fixes an append that could leave a

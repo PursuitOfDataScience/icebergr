@@ -1,5 +1,13 @@
 # `icebergr` for R: pre-implementation feasibility report
 
+> **Status at 0.3.0 (2026-12).** This document records the original feasibility
+> study and the 0.1.0 to 0.2.0 packaging work, at `iceberg-rust` 0.10. icebergr
+> 0.3.0 pins `iceberg-rust` 0.11.0 (MSRV declared 1.95; every dependency checked
+> on rustc 1.88 and 1.91), and implements several items listed below as gaps:
+> partitioned appends, snapshot expiry, table properties, schema evolution (add
+> and drop) and a filesystem catalog (`directory`). Overwrite, row-level deletes
+> and compaction remain upstream gaps in 0.11.
+
 **Date:** 2026-08-06
 **Author:** Youzhi Yu
 **Status:** CRAN remains the target. Two quantitative obstacles identified (vendored size, MSRV) with routes through both; naming changed for trademark reasons. Approach retained.
