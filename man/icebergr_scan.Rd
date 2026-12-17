@@ -122,8 +122,8 @@ apply, so such a scan is a little less selective and still correct.
 table's schema: \verb{_file} (the data file each row came from), \verb{_pos} (its
 position in that file), \verb{_spec_id} (the partition spec it was written
 under) and \verb{_partition} (its partition values, as a struct). They are
-resolved however \code{case_sensitive} is set, and a table column of the same
-name wins.
+matched exactly, whatever \code{case_sensitive} says, and a table column of the
+same name wins.
 }
 
 \section{Column names and time travel}{
