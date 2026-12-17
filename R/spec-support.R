@@ -7,44 +7,65 @@ feature_matrix <- function() {
   tibble::tribble(
     ~feature, ~supported, ~reason,
     "Read table (Arrow)", TRUE, NA_character_,
+    "Arrow stream out", TRUE, "nanoarrow::as_nanoarrow_array_stream() on a scan or table, and icebergr_scan_batches() for bounded memory",
     "Predicate pushdown", TRUE, NA_character_,
     "Projection pushdown", TRUE, NA_character_,
     "Row group pruning", TRUE, NA_character_,
+    "Metadata columns", TRUE, "_file, _pos, _spec_id and _partition can be selected",
     "Snapshot time travel", TRUE, NA_character_,
     "Timestamp time travel", TRUE, "Resolved in R against snapshot history; iceberg-rust takes only snapshot ids",
+    "Branch and tag reads", TRUE, "icebergr_scan(ref =) and icebergr_refs(); creating or moving a reference needs a transaction action iceberg-rust 0.11 does not have",
     "Snapshot history", TRUE, NA_character_,
+    "Metadata tables", TRUE, "Files with column statistics, manifests, references and the metadata log, read from the manifests without opening data files",
     "Append writes", TRUE, NA_character_,
-    "Create table", TRUE, "Unpartitioned only; sort order, initial table properties and format version are settable upstream but not exposed here",
-    "Create namespace", TRUE, NA_character_,
+    "Streaming appends", TRUE, "An Arrow stream is written batch by batch, and a failed append removes the files it wrote",
+    "Create table", TRUE, "With a partition spec, sort order, properties, Iceberg types R cannot infer, required columns and format version 1 or 2",
+    "Partitioned table creation", TRUE, NA_character_,
+    "Append to a partitioned table", TRUE, "Partition values come from iceberg-rust's transforms, which the package's tests check against the Iceberg specification's reference values",
+    "Table write properties", TRUE, "write.parquet.*, write.target-file-size-bytes, write.data.path and write.object-storage.enabled govern the files an append writes",
+    "Sorted writes", TRUE, "A data frame is sorted by the table's sort order before it is written; a stream is written as it arrives",
+    "Create and drop namespaces", TRUE, NA_character_,
+    "Namespace properties", TRUE, "Not in a directory catalog, where a namespace is only a directory",
+    "Drop and purge tables", TRUE, "A directory catalog drops a table only with purge = TRUE, since the table is its directory",
+    "Rename tables", TRUE, "Not in a directory catalog, whose tables record their files by absolute path",
     "Register existing table", TRUE, NA_character_,
     "REST catalog", TRUE, NA_character_,
     "In-process memory catalog", TRUE, NA_character_,
+    "Directory catalog", TRUE, "icebergr's own: Spark's Hadoop layout, atomic commits on local and POSIX shared filesystems",
     "AWS Glue catalog", NA, "Requires the optional 'glue' Cargo feature",
-    "Object storage (S3)", NA, "Requires the optional 's3' Cargo feature",
+    "Object storage (S3)", NA, "Requires the optional 's3' Cargo feature, which the r-universe binaries include",
+    "Google Cloud Storage", NA, "Requires the optional 'gcs' Cargo feature, which the r-universe binaries include",
+    "Azure Data Lake Storage", NA, "Requires the optional 'azure' Cargo feature, which the r-universe binaries include",
     "Read positional deletes", TRUE, "Applied by iceberg-rust during the scan",
     "Read equality deletes", TRUE, "Applied by iceberg-rust during the scan, except when the equality field is a list or a map column, which it refuses",
     "Nested types (read/write)", TRUE, "struct and list round trip; a struct arrives as a data frame column. A map column can be created, but writing map values needs the 'arrow' package: nanoarrow cannot build a map array on its own",
-    "Decimal predicates", TRUE, "Row-level selection is disabled for these scans; iceberg-rust 0.10 drops every row of an ordering comparison on a decimal. File and row group pruning still apply",
+    "uuid and fixed columns", TRUE, "A uuid reads as its canonical string and is written from one; fixed and binary read as blob",
+    "Exact decimals", TRUE, "decimal = \"character\" in icebergr_collect(); the default double holds about 15 digits",
+    "Decimal predicates", TRUE, "Row-level selection is disabled for these scans; iceberg-rust 0.11 drops every row of an ordering comparison on a decimal. File and row group pruning still apply",
     "Nanosecond timestamps", TRUE, "Read, written and filtered, but R's POSIXct is a double of seconds, so sub-microsecond precision is lost and nanoarrow warns on every such read",
+    "Time of day (hms)", TRUE, "Written as Iceberg time (microseconds) and read back as hms",
     "Nested field pushdown", FALSE, "iceberg-rust cannot plan a scan filtered or projected on a nested field; read the parent column and filter in R",
     "Table properties (read)", TRUE, NA_character_,
-    "Table properties (write)", FALSE, "Needs an update_properties transaction; out of scope for this version of icebergr",
-    "Hadoop/filesystem catalog", FALSE, "Not implemented in iceberg-rust; use type = 'memory'",
+    "Table properties (write)", TRUE, NA_character_,
+    "Add and drop columns", TRUE, "Added columns are optional; a required one needs format version 3 initial defaults",
+    "Rename, retype or reorder columns", FALSE, "iceberg-rust 0.11's schema action adds and drops columns only",
+    "Snapshot expiry", TRUE, "Rewrites metadata only; the expired snapshots' files stay on disk",
+    "Orphan file removal", FALSE, "Not in this version of icebergr: deleting files no snapshot references needs every retained manifest read and a margin for writes in flight",
+    "Format version upgrade", TRUE, "Version 1 to 2; iceberg-rust 0.11 cannot write version 3 tables",
+    "Sort order replacement", TRUE, NA_character_,
+    "dplyr verbs", TRUE, "filter(), select(), slice_head(), pull(), count() and collect(), lazily, when dplyr is installed",
+    "Handles survive serialisation", TRUE, "A handle restored by readRDS() or sent to a parallel worker reconnects, reading credentials from that session's environment",
+    "Hadoop/filesystem catalog", FALSE, "Not implemented in iceberg-rust; the directory catalog reads and writes Spark's Hadoop layout",
     "Row limit pushdown", FALSE, "iceberg-rust has no row limit in its scan API; limit is applied after the scan",
-    "Row-level deletes (write)", FALSE, "iceberg-rust 0.10 can write an equality delete file but its transaction API has no action that commits one, so there is no path to a snapshot",
-    "MERGE / upsert", FALSE, "Needs row-level deletes plus an overwrite, neither of which iceberg-rust 0.10 can commit",
-    "Overwrite writes", FALSE, "iceberg-rust 0.10 has no overwrite or rewrite transaction action; fast_append is the only way to add files",
-    "Schema evolution", FALSE, "Out of scope for this version of icebergr",
-    "Partitioned table creation", FALSE, "Out of scope for this version of icebergr",
-    "Read a partitioned table", TRUE, "The spec is reported by icebergr_partitions() and the data reads normally",
-    "Append to a partitioned table", FALSE, "An append would have to compute a partition value per row, which this version does not do; it is refused before anything is written",
-    "Partition evolution", FALSE, "Out of scope for this version of icebergr",
-    "Compaction / maintenance", FALSE, "Compaction needs a rewrite action iceberg-rust 0.10 does not have. Snapshot expiry it does have, and that one is out of scope for this version of icebergr",
-    "dbplyr lazy verbs", FALSE, "Out of scope for this version of icebergr",
+    "Row-level deletes (write)", FALSE, "iceberg-rust 0.11 can write an equality delete file but its transaction API has no action that commits one, so there is no path to a snapshot",
+    "MERGE / upsert", FALSE, "Needs row-level deletes plus an overwrite, neither of which iceberg-rust 0.11 can commit",
+    "Overwrite writes", FALSE, "iceberg-rust 0.11 has no overwrite or rewrite transaction action; fast_append is the only way to add files",
+    "Partition evolution", FALSE, "iceberg-rust 0.11 has no transaction action that adds a partition spec",
+    "Compaction / maintenance", FALSE, "Compaction needs a rewrite action iceberg-rust 0.11 does not have",
     "Table encryption", FALSE, "Not exposed by this version of icebergr",
     "Spec v1 tables", TRUE, NA_character_,
     "Spec v2 tables", TRUE, NA_character_,
-    "Spec v3 tables", NA, "Metadata is parsed, but v3 features (row lineage, deletion vectors) are not exposed"
+    "Spec v3 tables", NA, "Read, with deletion vectors applied by iceberg-rust 0.11; writing to one is not supported"
   )
 }
 
@@ -63,6 +84,8 @@ feature_matrix <- function() {
 #'     \item{`spec_versions`}{Iceberg table spec versions that can be read and
 #'       written.}
 #'     \item{`catalogs`}{Catalog types available in this build.}
+#'     \item{`storage`}{Storage backends available in this build: `"local"`,
+#'       and `"s3"`, `"gcs"` and `"azure"` when compiled in.}
 #'     \item{`cargo_features`}{Optional Cargo features compiled in.}
 #'     \item{`features`}{A tibble of `feature`, `supported` and `reason`.
 #'       `supported` is `TRUE`, `FALSE`, or `NA` for something this build
@@ -88,6 +111,8 @@ icebergr_spec_support <- function() {
   compiled <- info$features
   features$supported[features$feature == "AWS Glue catalog"] <- "glue" %in% compiled
   features$supported[features$feature == "Object storage (S3)"] <- "s3" %in% compiled
+  features$supported[features$feature == "Google Cloud Storage"] <- "gcs" %in% compiled
+  features$supported[features$feature == "Azure Data Lake Storage"] <- "azure" %in% compiled
 
   structure(
     list(
@@ -95,6 +120,7 @@ icebergr_spec_support <- function() {
       arrow_version = info$arrow_version,
       spec_versions = c(1L, 2L),
       catalogs = info$catalogs,
+      storage = info$storage,
       cargo_features = compiled,
       features = features
     ),
@@ -108,11 +134,11 @@ print.icebergr_spec_support <- function(x, ...) {
   cat("  iceberg-rust:   ", x$iceberg_rust_version, "\n", sep = "")
   cat("  arrow (Rust):   ", x$arrow_version, "\n", sep = "")
   cat("  spec versions:  ", paste0("v", x$spec_versions, collapse = ", "), "\n", sep = "")
-  cat("  catalogs:       ", paste(x$catalogs, collapse = ", "), "\n", sep = "")
-  cat("  cargo features: ",
-    if (length(x$cargo_features)) paste(x$cargo_features, collapse = ", ") else "<none>",
-    "\n",
-    sep = ""
+  cat_field("catalogs:", paste(x$catalogs, collapse = ", "))
+  cat_field("storage:", paste(x$storage, collapse = ", "))
+  cat_field(
+    "cargo features:",
+    if (length(x$cargo_features)) paste(x$cargo_features, collapse = ", ") else "<none>"
   )
 
   supported <- x$features[isTRUE_vec(x$features$supported), , drop = FALSE]
@@ -158,6 +184,18 @@ cat_feature <- function(marker, feature, reason) {
   # rather than one word per line.
   width <- max(40L, getOption("width", 80L))
   writeLines(strwrap(entry, width = width, initial = "    ", prefix = "        "))
+  invisible(NULL)
+}
+
+#' One header field, its value wrapped under itself at the terminal width
+#' @noRd
+cat_field <- function(label, value) {
+  width <- max(40L, getOption("width", 80L))
+  lead <- formatC(label, width = -16)
+  writeLines(strwrap(value,
+    width = width, initial = paste0("  ", lead),
+    prefix = strrep(" ", 18)
+  ))
   invisible(NULL)
 }
 

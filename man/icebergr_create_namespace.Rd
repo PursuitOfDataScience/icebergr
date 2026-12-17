@@ -4,12 +4,15 @@
 \alias{icebergr_create_namespace}
 \title{Create a namespace}
 \usage{
-icebergr_create_namespace(catalog, namespace)
+icebergr_create_namespace(catalog, namespace, properties = NULL)
 }
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
 \item{namespace}{The namespace to create. Accepts \code{"db"} or \code{c("a", "b")}.}
+
+\item{properties}{Optional named character vector of namespace properties,
+such as \code{c(owner = "analytics")}. A \code{directory} catalog stores none.}
 }
 \value{
 \code{catalog}, invisibly.
@@ -21,6 +24,7 @@ Create a namespace
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
 catalog <- icebergr_catalog("memory", warehouse = warehouse)
-icebergr_create_namespace(catalog, "db")
+icebergr_create_namespace(catalog, "db", properties = c(owner = "analytics"))
 icebergr_list_namespaces(catalog)
+icebergr_namespace_properties(catalog, "db")
 }

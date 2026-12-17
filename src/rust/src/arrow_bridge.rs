@@ -18,6 +18,7 @@ use extendr_api::Error as RError;
 use futures::StreamExt;
 use iceberg::scan::ArrowRecordBatchStream;
 
+use crate::convert::ForR;
 use crate::errors::{RResult, ctx};
 use crate::runtime::block_on;
 
@@ -50,12 +51,19 @@ pub struct BlockingBatchReader {
     /// The batch consumed by `new` while establishing the schema.
     pending: Option<RecordBatch>,
     stream: Option<ArrowRecordBatchStream>,
+    /// Decodes run-end encoding, and for R rewrites the types it cannot hold
+    /// (uuid, fixed) into ones it can.
+    for_r: Option<ForR>,
 }
 
 impl BlockingBatchReader {
     /// `fallback_schema` is used only when the scan yields no batches at all,
     /// in which case there is nothing to read a schema from.
-    pub fn new(stream: ArrowRecordBatchStream, fallback_schema: SchemaRef) -> RResult<Self> {
+    pub fn new(
+        stream: ArrowRecordBatchStream,
+        fallback_schema: SchemaRef,
+        for_r: Option<ForR>,
+    ) -> RResult<Self> {
         let mut stream = stream;
 
         // Pull one batch eagerly and take the schema from it. Reconstructing the
@@ -63,16 +71,29 @@ impl BlockingBatchReader {
         // batches over field order or metadata, and a C stream whose schema does
         // not match its arrays is undefined behaviour on the consumer side.
         match block_on(stream.next()) {
-            Some(Ok(batch)) => Ok(Self {
-                schema: batch.schema(),
-                pending: Some(batch),
-                stream: Some(stream),
-            }),
+            Some(Ok(batch)) => {
+                let batch = match &for_r {
+                    Some(conv) => conv
+                        .convert_batch(batch)
+                        .map_err(|e| ctx("could not convert the scan for R", e))?,
+                    None => batch,
+                };
+                Ok(Self {
+                    schema: batch.schema(),
+                    pending: Some(batch),
+                    stream: Some(stream),
+                    for_r,
+                })
+            }
             Some(Err(e)) => Err(ctx("scan failed", e)),
             None => Ok(Self {
-                schema: fallback_schema,
+                schema: match &for_r {
+                    Some(conv) => conv.convert_schema(&fallback_schema),
+                    None => fallback_schema,
+                },
                 pending: None,
                 stream: None,
+                for_r,
             }),
         }
     }
@@ -84,7 +105,10 @@ impl BlockingBatchReader {
         }
         let stream = self.stream.as_mut()?;
         match block_on(stream.next()) {
-            Some(Ok(batch)) => Some(Ok(batch)),
+            Some(Ok(batch)) => Some(match &self.for_r {
+                Some(conv) => conv.convert_batch(batch),
+                None => Ok(batch),
+            }),
             Some(Err(e)) => {
                 // Do not keep polling a stream that has already failed.
                 self.stream = None;

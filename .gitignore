@@ -1,6 +1,8 @@
 .Rproj.user
 # Local tooling state; nothing here belongs to the package or the tarball.
 .claude/
+# Local release-planning notes.
+next_version.md
 .Rhistory
 .RData
 .Ruserdata

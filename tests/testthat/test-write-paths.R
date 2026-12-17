@@ -1,0 +1,167 @@
+# The append path: icebergr_write(), table write properties, streaming, cleanup
+# after a failure, schema evolution on append, provenance, and the memory
+# catalog's concurrent-commit checks.
+
+test_that("icebergr_write creates, appends, and keeps the two apart on request", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:2), partition_by = "id")
+  # Creating commits metadata but no snapshot; the append is the snapshot.
+  expect_equal(nrow(icebergr_snapshots(tbl)), 1L)
+  expect_equal(nrow(icebergr_metadata_log(tbl)), 2L)
+  expect_equal(nrow(icebergr_partitions(tbl)), 1L)
+  tbl <- icebergr_write(catalog, "db.events", data.frame(id = 3L))
+  expect_equal(sort(icebergr_collect(tbl)$id), 1:3)
+  expect_error(icebergr_write(catalog, "db.events", data.frame(id = 4L), mode = "create"), "already exists")
+  expect_error(icebergr_write(catalog, "db.other", data.frame(id = 4L), mode = "append"), "does not exist")
+  expect_warning(icebergr_write(catalog, "db.events", data.frame(id = 5L), sort_by = "id"), "had no effect")
+})
+
+test_that("compression follows the table's property unless one is given", {
+  catalog <- local_directory_catalog()
+  # Repetitive enough that compression clearly matters.
+  data <- data.frame(s = rep(strrep("iceberg ", 50), 2000))
+  plain <- icebergr_write(catalog, "db.plain", data, properties = c("write.parquet.compression-codec" = "uncompressed"))
+  packed <- icebergr_write(catalog, "db.packed", data)
+  size <- function(tbl) sum(icebergr_files(tbl)$file_size_in_bytes)
+  expect_gt(size(plain), size(packed))
+  # An explicit argument wins for that append.
+  plain <- icebergr_append(plain, data, compression = "zstd")
+  sizes <- icebergr_files(plain)$file_size_in_bytes
+  expect_gt(max(sizes), min(sizes))
+  expect_error(icebergr_append(plain, data, compression = "brotli"), "must be NULL")
+})
+
+test_that("the table's data path is where its files go", {
+  catalog <- local_directory_catalog()
+  elsewhere <- file.path(withr::local_tempdir(), "data")
+  icebergr_create_namespace(catalog, "db")
+  tbl <- icebergr_create_table(catalog, "db.t", data.frame(id = 1L),
+    properties = c("write.data.path" = icebergr:::as_iceberg_location(elsewhere))
+  )
+  tbl <- icebergr_append(tbl, data.frame(id = 1:3))
+  expect_true(startsWith(icebergr_files(tbl)$file_path, icebergr:::as_iceberg_location(elsewhere)))
+})
+
+test_that("a stream of several batches is written as it arrives", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 0L))
+  batches <- lapply(1:5, function(i) nanoarrow::as_nanoarrow_array(data.frame(id = (i * 10L) + 1:3)))
+  stream <- nanoarrow::basic_array_stream(batches)
+  tbl <- icebergr_append(tbl, stream)
+  expect_equal(icebergr_count(tbl), 16)
+})
+
+test_that("a failure in a later batch leaves no data files behind", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 0L))
+  before <- parquet_files(catalog)
+  # Doubles bound for an int column: the first two batches cast cleanly and are
+  # written; 3e9 does not fit, and the third batch's cast refuses it.
+  batch <- function(x) nanoarrow::as_nanoarrow_array(data.frame(id = x))
+  stream <- nanoarrow::basic_array_stream(list(batch(c(1, 2, 3)), batch(c(4, 5, 6)), batch(3e9)))
+  expect_error(icebergr_append(tbl, stream), "cannot be reconciled")
+  expect_equal(parquet_files(catalog), before)
+  expect_equal(nrow(icebergr_snapshots(icebergr_reload(tbl))), 1L)
+})
+
+test_that("a commit that fails removes the data files it wrote", {
+  skip_on_os("windows")
+  skip_on_cran()
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 0L))
+  before <- parquet_files(catalog)
+  # The data directory stays writable and the metadata directory does not, so
+  # the data files are written and the commit, which writes its manifests and
+  # metadata there, fails after them.
+  meta <- file.path(catalog$warehouse, "db", "t", "metadata")
+  Sys.chmod(meta, "0555")
+  withr::defer(Sys.chmod(meta, "0755"))
+  if (file.access(meta, 2) == 0) skip("permissions are not enforced here (running as root?)")
+  expect_error(icebergr_append(tbl, data.frame(id = 1:3)))
+  expect_equal(parquet_files(catalog), before)
+})
+
+test_that("evolve adds new columns first, as optional", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))
+  expect_error(icebergr_append(tbl, data.frame(id = 2L, note = "x")), "evolve = TRUE")
+  tbl <- icebergr_append(tbl, data.frame(id = 2L, note = "x"), evolve = TRUE)
+  expect_equal(icebergr_schema(tbl)$name, c("id", "note"))
+  got <- icebergr_collect(tbl)
+  expect_equal(got$note[order(got$id)], c(NA, "x"))
+})
+
+test_that("each snapshot records which engine wrote it, unless told otherwise", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))
+  summary <- icebergr_snapshots(tbl)$summary[[1]]
+  expect_match(summary, '"engine-name":"icebergr"', fixed = TRUE)
+  expect_match(summary, paste0('"engine-version":"', packageVersion("icebergr"), '"'), fixed = TRUE)
+  tbl <- icebergr_append(tbl, data.frame(id = 2L), properties = c("engine-name" = "my-pipeline"))
+  expect_match(icebergr_snapshots(tbl)$summary[[2]], '"engine-name":"my-pipeline"', fixed = TRUE)
+})
+
+test_that("a memory catalog refuses to commit over another process's version", {
+  catalog <- local_namespace()
+  tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
+  meta <- dirname(tbl$metadata_location)
+  current <- icebergr:::metadata_file_version(tbl$metadata_location)
+  # What another process's commit looks like from here: a newer file this
+  # catalog has never loaded.
+  file.copy(tbl$metadata_location, file.path(meta, sprintf("%05d-%s.metadata.json", current + 1, "3f2504e0-4f89-41d3-9a0c-0305e82c3301")))
+  before <- parquet_files(list(warehouse = dirname(dirname(dirname(meta)))))
+  expect_error(icebergr_append(tbl, data.frame(id = 4L)), class = "icebergr_concurrent_commit")
+  expect_error(icebergr_append(tbl, data.frame(id = 4L)), "directory")
+})
+
+test_that("handles on one memory catalog do not trip the concurrent-commit check", {
+  catalog <- local_namespace()
+  tbl <- seed_table(catalog, "db.events", data.frame(id = 1L))
+  stale <- icebergr_table(catalog, "db.events")
+  tbl <- icebergr_append(tbl, data.frame(id = 2L))
+  stale <- icebergr_append(stale, data.frame(id = 3L))
+  expect_equal(sort(icebergr_collect(stale)$id), 1:3)
+})
+
+test_that("register_table picks the newest metadata file from a directory", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  # Modification times say nothing about versions; make them lie.
+  meta <- dirname(tbl$metadata_location)
+  files <- list.files(meta, "metadata[.]json$", full.names = TRUE)
+  Sys.setFileTime(files, Sys.time() - seq_along(files) * 3600)
+
+  reopened <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(reopened, "db")
+  again <- icebergr_register_table(reopened, "db.events", file.path(warehouse, "db", "events"))
+  expect_equal(icebergr_count(again), 4)
+  expect_equal(basename(again$metadata_location), basename(tbl$metadata_location))
+})
+
+test_that("registering an old version warns that an append would fork it", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
+  meta <- dirname(tbl$metadata_location)
+  oldest <- list.files(meta, "^00000-.*metadata[.]json$", full.names = TRUE)
+  reopened <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(reopened, "db")
+  expect_warning(icebergr_register_table(reopened, "db.events", oldest), "fork")
+})
+
+test_that("a forked metadata directory is refused on registration", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
+  meta <- dirname(tbl$metadata_location)
+  v <- icebergr:::metadata_file_version(tbl$metadata_location)
+  file.copy(tbl$metadata_location, file.path(meta, sprintf("%05d-3f2504e0-4f89-41d3-9a0c-0305e82c3301.metadata.json", v)))
+  reopened <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(reopened, "db")
+  expect_error(icebergr_register_table(reopened, "db.events", meta), "forked")
+})

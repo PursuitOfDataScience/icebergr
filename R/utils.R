@@ -130,8 +130,8 @@ check_count <- function(x, arg, max = NULL, call = rlang::caller_env()) {
 #' is caught in Rust, but the message describes the mechanism rather than the
 #' mistake.
 #' @noRd
-check_live_ptr <- function(x, what, call = rlang::caller_env()) {
-  if (!inherits(x, "externalptr") || rs_ptr_is_null(x)) {
+check_live_ptr <- function(x, what, call = rlang::caller_env(), revivable = FALSE) {
+  if (ptr_is_dead(x)) {
     abort(
       c(
         paste0("This ", what, " handle is no longer usable."),
@@ -140,7 +140,15 @@ check_live_ptr <- function(x, what, call = rlang::caller_env()) {
           "saveRDS(), a restored .RData, or a parallel worker that serialises",
           "its inputs."
         ),
-        i = "Open it again in this session with `icebergr_catalog()`."
+        i = if (revivable) {
+          "Reconnecting it failed; open it again with `icebergr_catalog()`."
+        } else {
+          paste(
+            "It cannot reconnect on its own because its catalog was given a",
+            "credential through `...`, which is never stored. Open it again",
+            "with `icebergr_catalog()`."
+          )
+        }
       ),
       class = "icebergr_dead_handle",
       call = call
@@ -149,8 +157,12 @@ check_live_ptr <- function(x, what, call = rlang::caller_env()) {
   invisible(NULL)
 }
 
-#' Build a tibble from the parallel vectors Rust returns
+#' Whether an external pointer no longer points at anything
 #' @noRd
+ptr_is_dead <- function(x) {
+  !inherits(x, "externalptr") || rs_ptr_is_null(x)
+}
+
 as_result_tbl <- function(x) {
   tibble::as_tibble(x)
 }

@@ -19,8 +19,7 @@ metadata (write defaults, compaction targets, engine-specific hints), as
 whichever engine created or last configured the table left them.
 }
 \details{
-These are read-only here. Setting them is an \code{update_properties} transaction,
-which is out of scope for this version; see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
+Set and remove them with \code{\link[=icebergr_update_properties]{icebergr_update_properties()}}.
 
 Not to be confused with the \code{properties} argument of \code{\link[=icebergr_append]{icebergr_append()}},
 which records provenance in a single snapshot's summary rather than on the

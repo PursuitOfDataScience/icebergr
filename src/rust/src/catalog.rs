@@ -1,12 +1,10 @@
 //! Catalog connections.
 //!
-//! Three catalog kinds are reachable from R: `rest`, `memory` and `glue`.
-//! `memory` is an in-process catalog over a warehouse directory, which is what
-//! makes fully offline use -- and the entire test suite -- possible.
-//!
-//! Note that iceberg-rust has no Hadoop or filesystem catalog, so there is
-//! deliberately no `hadoop` option here; `memory` is the local-warehouse
-//! equivalent.
+//! Four catalog kinds are reachable from R: `rest`, `memory`, `glue` and
+//! `directory`. `memory` is iceberg-rust's in-process catalog over a warehouse
+//! directory; `directory` is icebergr's own, in `directory.rs`, which needs no
+//! registry because the warehouse directory tree *is* the catalog, and which
+//! commits safely when several processes write to one table.
 //!
 //! Catalog properties are passed straight through as an opaque map. Their values
 //! frequently are credentials, so no code path here formats them into a
@@ -18,7 +16,7 @@ use std::sync::Arc;
 use extendr_api::prelude::*;
 use iceberg::io::{LocalFsStorageFactory, StorageFactory};
 use iceberg::memory::MemoryCatalogBuilder;
-use iceberg::{Catalog, CatalogBuilder, NamespaceIdent};
+use iceberg::{Catalog, CatalogBuilder, NamespaceIdent, TableIdent};
 use iceberg_catalog_rest::RestCatalogBuilder;
 
 // not_compiled_in is referenced by full path below: whether it is used at all
@@ -26,6 +24,7 @@ use iceberg_catalog_rest::RestCatalogBuilder;
 // under some feature combinations is a warning we would rather not have.
 use crate::errors::{RResult, config_err, ctx};
 use crate::runtime::{block_on, iceberg_runtime};
+use crate::storage::{FollowLocationFactory, backend_for, compiled_in};
 
 /// A live catalog connection, handed to R as an external pointer.
 ///
@@ -34,32 +33,6 @@ use crate::runtime::{block_on, iceberg_runtime};
 /// a second copy here that nothing reads is state that can only drift.
 pub struct RCatalog {
     pub inner: Arc<dyn Catalog>,
-}
-
-/// Whether `w` starts with `scheme://`, ignoring case.
-///
-/// A URI scheme is case-insensitive, and iceberg-rust's `FileIO` treats it so,
-/// since it parses locations as URLs: `S3://bucket` is an S3 location to it. The
-/// R side already matched `s3://` case-insensitively when deciding whether to
-/// forward AWS credentials, so a case-sensitive test here disagreed with it and
-/// put an `S3://` warehouse on the local filesystem.
-fn has_scheme(w: &str, scheme: &str) -> bool {
-    w.len() > scheme.len() + 3
-        && w.as_bytes()[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
-        && w.as_bytes()[scheme.len()..].starts_with(b"://")
-}
-
-fn looks_like_local_path(w: &str) -> bool {
-    let b = w.as_bytes();
-    has_scheme(w, "file")
-        || w.starts_with('/')
-        // Windows drive letter, e.g. C:\warehouse. The leading byte has to be a
-        // letter: without that check any string with a colon in second position
-        // is read as a local path.
-        || (b.len() > 2
-            && b[0].is_ascii_alphabetic()
-            && b[1] == b':'
-            && (b[2] == b'\\' || b[2] == b'/'))
 }
 
 #[cfg(feature = "s3")]
@@ -81,33 +54,43 @@ fn s3_factory() -> RResult<Arc<dyn StorageFactory>> {
 
 /// Choose the storage backend.
 ///
-/// `None` means "leave the builder's own default alone", which is the right
-/// answer for a REST catalog that reports its own storage configuration.
-fn storage_factory(
-    storage: &str,
-    warehouse: Option<&str>,
-) -> RResult<Option<Arc<dyn StorageFactory>>> {
-    match resolve_storage(storage, warehouse) {
-        "local" => Ok(Some(
-            Arc::new(LocalFsStorageFactory) as Arc<dyn StorageFactory>
-        )),
-        "s3" => s3_factory().map(Some),
-        "default" => Ok(None),
+/// `"auto"` follows each file's location (see `storage.rs`), which is the only
+/// answer that works for a REST catalog whose warehouse is a name: nothing about
+/// where its tables live is known until one is loaded. `"local"` and `"s3"` pin
+/// one backend for every path, as before.
+fn storage_factory(storage: &str) -> RResult<Arc<dyn StorageFactory>> {
+    match storage {
+        "auto" => Ok(Arc::new(FollowLocationFactory)),
+        "local" => Ok(Arc::new(LocalFsStorageFactory)),
+        "s3" => s3_factory(),
         other => Err(extendr_api::Error::Other(format!(
             "unknown storage backend {other:?}; expected \"auto\", \"local\" or \"s3\""
         ))),
     }
 }
 
-/// Which backend `storage` names, reading `"auto"` off the warehouse.
-fn resolve_storage<'a>(storage: &'a str, warehouse: Option<&str>) -> &'a str {
-    if storage != "auto" {
-        return storage;
+/// Refuse, at connection time, a warehouse this build can never reach.
+///
+/// A REST warehouse that is a name has no scheme and passes. A location whose
+/// backend is compiled out would otherwise connect and then fail at the first
+/// table, which for a `memory` catalog is a `create_table` with nothing to say
+/// about why.
+fn check_warehouse_reachable(storage: &str, warehouse: Option<&str>) -> RResult<()> {
+    let Some(w) = warehouse else { return Ok(()) };
+    if storage != "auto" || !w.contains("://") {
+        return Ok(());
     }
-    match warehouse {
-        Some(w) if has_scheme(w, "s3") || has_scheme(w, "s3a") => "s3",
-        Some(w) if looks_like_local_path(w) => "local",
-        _ => "default",
+    match backend_for(w) {
+        Ok(backend) if !compiled_in(backend) => {
+            // The same message a table would give, raised now.
+            let storage = crate::storage::FollowLocationStorage::new(HashMap::new());
+            use iceberg::io::Storage;
+            match storage.new_input(w) {
+                Err(e) => Err(ctx("could not use this warehouse", e)),
+                Ok(_) => Ok(()),
+            }
+        }
+        _ => Ok(()),
     }
 }
 
@@ -115,18 +98,12 @@ fn resolve_storage<'a>(storage: &'a str, warehouse: Option<&str>) -> &'a str {
 fn connect_glue(
     name: &str,
     props: HashMap<String, String>,
-    factory: Option<Arc<dyn StorageFactory>>,
+    factory: Arc<dyn StorageFactory>,
     keys: &[String],
 ) -> RResult<Arc<dyn Catalog>> {
-    let mut builder =
-        iceberg_catalog_glue::GlueCatalogBuilder::default().with_runtime(iceberg_runtime());
-    // Glue tables live in object storage, so default to S3 rather than to the
-    // local filesystem.
-    let factory = match factory {
-        Some(f) => f,
-        None => s3_factory()?,
-    };
-    builder = builder.with_storage_factory(factory);
+    let builder = iceberg_catalog_glue::GlueCatalogBuilder::default()
+        .with_runtime(iceberg_runtime())
+        .with_storage_factory(factory);
 
     let catalog = block_on(builder.load(name.to_string(), props))
         .map_err(|e| config_err("could not connect to the AWS Glue catalog", keys, e))?;
@@ -137,7 +114,7 @@ fn connect_glue(
 fn connect_glue(
     _name: &str,
     _props: HashMap<String, String>,
-    _factory: Option<Arc<dyn StorageFactory>>,
+    _factory: Arc<dyn StorageFactory>,
     _keys: &[String],
 ) -> RResult<Arc<dyn Catalog>> {
     Err(crate::errors::not_compiled_in(
@@ -160,13 +137,11 @@ fn rs_catalog_connect(
 
     let props: HashMap<String, String> = keys.iter().cloned().zip(values).collect();
     let warehouse = props.get("warehouse").cloned();
-    let factory = storage_factory(storage, warehouse.as_deref())?;
+    check_warehouse_reachable(storage, warehouse.as_deref())?;
+    let factory = storage_factory(storage)?;
 
     let inner: Arc<dyn Catalog> = match kind {
         "memory" => {
-            // MemoryCatalog defaults to *in-memory* storage, which would write a
-            // local warehouse into oblivion, so a factory is always set.
-            let factory = factory.unwrap_or_else(|| Arc::new(LocalFsStorageFactory));
             let builder = MemoryCatalogBuilder::default()
                 .with_runtime(iceberg_runtime())
                 .with_storage_factory(factory);
@@ -174,11 +149,27 @@ fn rs_catalog_connect(
                 .map_err(|e| config_err("could not open the memory catalog", &keys, e))?;
             Arc::new(catalog)
         }
+        "directory" => {
+            let warehouse = warehouse.ok_or_else(|| {
+                extendr_api::Error::Other(
+                    "a directory catalog needs a warehouse directory".to_string(),
+                )
+            })?;
+            let file_io = iceberg::io::FileIOBuilder::new(factory)
+                .with_props(props.clone())
+                .build();
+            let catalog =
+                crate::directory::DirectoryCatalog::new(&warehouse, file_io, iceberg_runtime())
+                    .map_err(|e| config_err("could not open the directory catalog", &keys, e))?;
+            Arc::new(catalog)
+        }
         "rest" => {
-            let mut builder = RestCatalogBuilder::default().with_runtime(iceberg_runtime());
-            if let Some(f) = factory {
-                builder = builder.with_storage_factory(f);
-            }
+            // Always given a factory: iceberg-catalog-rest refuses to load any
+            // table without one, and before `"auto"` followed locations a REST
+            // warehouse identified by name got none.
+            let builder = RestCatalogBuilder::default()
+                .with_runtime(iceberg_runtime())
+                .with_storage_factory(factory);
             let catalog = block_on(builder.load(name.to_string(), props))
                 .map_err(|e| config_err("could not connect to the REST catalog", &keys, e))?;
             Arc::new(catalog)
@@ -187,9 +178,7 @@ fn rs_catalog_connect(
         other => {
             return Err(extendr_api::Error::Other(format!(
                 "unknown catalog type {other:?}.\n\
-                 icebergr supports \"rest\", \"memory\" and \"glue\". Note that \
-                 iceberg-rust has no Hadoop or filesystem catalog; use \
-                 type = \"memory\" with a warehouse directory for a local table."
+                 icebergr supports \"rest\", \"memory\", \"directory\" and \"glue\"."
             )));
         }
     };
@@ -228,11 +217,106 @@ fn rs_namespace_exists(cat: ExternalPtr<RCatalog>, namespace: Vec<String>) -> RR
 }
 
 #[extendr]
-fn rs_create_namespace(cat: ExternalPtr<RCatalog>, namespace: Vec<String>) -> RResult<()> {
+fn rs_create_namespace(
+    cat: ExternalPtr<RCatalog>,
+    namespace: Vec<String>,
+    keys: Vec<String>,
+    values: Vec<String>,
+) -> RResult<()> {
     let ns = NamespaceIdent::from_vec(namespace).map_err(|e| ctx("invalid namespace", e))?;
-    block_on(cat.inner.create_namespace(&ns, HashMap::new()))
+    let props: HashMap<String, String> = keys.into_iter().zip(values).collect();
+    block_on(cat.inner.create_namespace(&ns, props))
         .map_err(|e| ctx("could not create namespace", e))?;
     Ok(())
+}
+
+#[extendr]
+fn rs_drop_namespace(cat: ExternalPtr<RCatalog>, namespace: Vec<String>) -> RResult<()> {
+    let ns = NamespaceIdent::from_vec(namespace).map_err(|e| ctx("invalid namespace", e))?;
+    block_on(cat.inner.drop_namespace(&ns))
+        .map_err(|e| ctx(&format!("could not drop namespace {}", ns.join(".")), e))
+}
+
+/// A namespace's properties, sorted by key.
+#[extendr]
+fn rs_namespace_properties(cat: ExternalPtr<RCatalog>, namespace: Vec<String>) -> RResult<List> {
+    let ns = NamespaceIdent::from_vec(namespace).map_err(|e| ctx("invalid namespace", e))?;
+    let found = block_on(cat.inner.get_namespace(&ns))
+        .map_err(|e| ctx(&format!("could not read namespace {}", ns.join(".")), e))?;
+    let mut pairs: Vec<(&String, &String)> = found.properties().iter().collect();
+    pairs.sort();
+    let names: Vec<String> = pairs.iter().map(|(k, _)| (*k).clone()).collect();
+    let values: Vec<String> = pairs.iter().map(|(_, v)| (*v).clone()).collect();
+    Ok(list!(name = names, value = values))
+}
+
+/// Set and remove namespace properties.
+///
+/// iceberg-rust's `update_namespace` *replaces* the property map, so the
+/// current one is read first and the change applied to it; sending only the
+/// keys being set would have dropped every other property.
+#[extendr]
+fn rs_update_namespace(
+    cat: ExternalPtr<RCatalog>,
+    namespace: Vec<String>,
+    set_keys: Vec<String>,
+    set_values: Vec<String>,
+    remove: Vec<String>,
+) -> RResult<()> {
+    let ns = NamespaceIdent::from_vec(namespace).map_err(|e| ctx("invalid namespace", e))?;
+    let current = block_on(cat.inner.get_namespace(&ns))
+        .map_err(|e| ctx(&format!("could not read namespace {}", ns.join(".")), e))?;
+    let mut props = current.properties().clone();
+    for key in &remove {
+        props.remove(key);
+    }
+    props.extend(set_keys.into_iter().zip(set_values));
+    block_on(cat.inner.update_namespace(&ns, props))
+        .map_err(|e| ctx(&format!("could not update namespace {}", ns.join(".")), e))
+}
+
+fn ident_of(namespace: Vec<String>, name: &str) -> RResult<TableIdent> {
+    let ns = NamespaceIdent::from_vec(namespace).map_err(|e| ctx("invalid namespace", e))?;
+    Ok(TableIdent::new(ns, name.to_string()))
+}
+
+fn label(ident: &TableIdent) -> String {
+    format!("{}.{}", ident.namespace().join("."), ident.name())
+}
+
+/// Drop a table; with `purge`, delete its data and metadata files too.
+#[extendr]
+fn rs_drop_table(
+    cat: ExternalPtr<RCatalog>,
+    namespace: Vec<String>,
+    name: &str,
+    purge: bool,
+) -> RResult<()> {
+    let ident = ident_of(namespace, name)?;
+    let result = if purge {
+        block_on(cat.inner.purge_table(&ident))
+    } else {
+        block_on(cat.inner.drop_table(&ident))
+    };
+    result.map_err(|e| ctx(&format!("could not drop table {}", label(&ident)), e))
+}
+
+#[extendr]
+fn rs_rename_table(
+    cat: ExternalPtr<RCatalog>,
+    from_namespace: Vec<String>,
+    from_name: &str,
+    to_namespace: Vec<String>,
+    to_name: &str,
+) -> RResult<()> {
+    let from = ident_of(from_namespace, from_name)?;
+    let to = ident_of(to_namespace, to_name)?;
+    block_on(cat.inner.rename_table(&from, &to)).map_err(|e| {
+        ctx(
+            &format!("could not rename table {} to {}", label(&from), label(&to)),
+            e,
+        )
+    })
 }
 
 extendr_module! {
@@ -242,6 +326,11 @@ extendr_module! {
     fn rs_list_tables;
     fn rs_namespace_exists;
     fn rs_create_namespace;
+    fn rs_drop_namespace;
+    fn rs_namespace_properties;
+    fn rs_update_namespace;
+    fn rs_drop_table;
+    fn rs_rename_table;
 }
 
 #[cfg(test)]
@@ -249,30 +338,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_scheme_matches_in_any_case_and_only_as_a_scheme() {
-        assert!(has_scheme("s3://bucket/wh", "s3"));
-        assert!(has_scheme("S3://bucket/wh", "s3"));
-        assert!(has_scheme("File:///data/wh", "file"));
-        // A prefix of the scheme, or the scheme with nothing after it, is not.
-        assert!(!has_scheme("s3a://bucket/wh", "s3"));
-        assert!(!has_scheme("s3://", "s3"));
-        assert!(!has_scheme("s3", "s3"));
-        assert!(!has_scheme("", "s3"));
-    }
-
-    #[test]
-    fn auto_reads_the_backend_off_the_warehouse() {
-        // The case that disagreed with the R side: an upper-case scheme was not
-        // object storage here, so a memory catalog put it on the local disk.
-        assert_eq!(resolve_storage("auto", Some("S3://bucket/wh")), "s3");
-        assert_eq!(resolve_storage("auto", Some("s3a://bucket/wh")), "s3");
-        assert_eq!(resolve_storage("auto", Some("/data/wh")), "local");
-        assert_eq!(resolve_storage("auto", Some("C:/data/wh")), "local");
-        assert_eq!(resolve_storage("auto", Some("FILE:///data/wh")), "local");
-        // A REST warehouse identified by name leaves the builder's default.
-        assert_eq!(resolve_storage("auto", Some("analytics")), "default");
-        assert_eq!(resolve_storage("auto", None), "default");
-        // An explicit choice is never second-guessed.
-        assert_eq!(resolve_storage("local", Some("s3://bucket/wh")), "local");
+    fn a_warehouse_this_build_cannot_reach_is_refused_at_connection() {
+        // Names and local paths always pass.
+        assert!(check_warehouse_reachable("auto", Some("analytics")).is_ok());
+        assert!(check_warehouse_reachable("auto", Some("/data/wh")).is_ok());
+        assert!(check_warehouse_reachable("auto", None).is_ok());
+        if !compiled_in(crate::storage::Backend::Gcs) {
+            let err = check_warehouse_reachable("auto", Some("gs://bucket/wh"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("gcs"), "{err}");
+        }
     }
 }

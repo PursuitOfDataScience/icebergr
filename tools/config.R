@@ -52,11 +52,43 @@ if (!is_not_cran) {
 # and the "not compiled in" error all tell users to set, so it has to reach
 # cargo from here -- nothing else in the build reads it.
 env_features <- trimws(Sys.getenv("ICEBERGR_CARGO_FEATURES"))
+
+# r-universe builds the binaries most people install outside CRAN, and its
+# builders have network access, so there the object-storage backends are
+# compiled in: a Windows or macOS user who needs S3, GCS or Azure gets a binary
+# that reaches them without a Rust toolchain. r-universe sets MY_UNIVERSE during
+# a build (its documentation's "How to know whether tests are run on
+# R-universe?"). Only when crates.io is actually reachable, so a build without
+# network still falls back to the vendored default rather than failing, and
+# never when the caller chose features themselves.
+crates_io_reachable <- function() {
+  old <- options(timeout = 10)
+  on.exit(options(old))
+  ok <- tryCatch(
+    {
+      con <- url("https://index.crates.io/config.json", open = "r")
+      close(con)
+      TRUE
+    },
+    error = function(e) FALSE,
+    warning = function(w) FALSE
+  )
+  isTRUE(ok)
+}
+if (!nzchar(env_features) && nzchar(Sys.getenv("MY_UNIVERSE")) &&
+  !as_flag("ICEBERGR_NO_UNIVERSE_FEATURES")) {
+  if (crates_io_reachable()) {
+    message("r-universe build with network access: compiling in s3, gcs and azure.")
+    env_features <- "s3,gcs,azure"
+  } else {
+    message("r-universe build without network access: building the default features.")
+  }
+}
 .features <- if (nzchar(env_features)) {
   # Accept "s3,glue" and "s3 glue" alike; cargo wants one comma-separated list.
   parts <- unique(trimws(unlist(strsplit(env_features, "[,[:space:]]+"))))
   parts <- parts[nzchar(parts)]
-  known <- c("s3", "glue")
+  known <- c("s3", "gcs", "azure", "glue")
   unknown <- setdiff(parts, known)
   if (length(unknown)) {
     stop(

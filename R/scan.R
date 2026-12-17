@@ -17,7 +17,10 @@
 #'   Resolved against the table's snapshot log to the snapshot that was current
 #'   at that moment, so a snapshot a rollback abandoned, or one that only ever
 #'   existed on another branch, is not selected even though it carries a matching
-#'   timestamp. Cannot be combined with `snapshot_id`.
+#'   timestamp. Cannot be combined with `snapshot_id`. With `ref`, resolved
+#'   along that branch's own history instead.
+#' @param ref Read a branch or tag rather than the table's current state, by
+#'   name; see [icebergr_refs()]. Cannot be combined with `snapshot_id`.
 #' @param batch_size Rows per Arrow batch, at least 1, or `NULL` for the
 #'   default. Affects memory use, not results.
 #' @param case_sensitive Whether column names in `filter` and `select` are
@@ -30,8 +33,16 @@
 #'   the two happen to be ordered. A name that matches no column exactly and more
 #'   than one case-insensitively is ambiguous, and is an error rather than a
 #'   silent choice between them.
+#' @param concurrency How many manifests and data files to read at once, or
+#'   `NULL` for `iceberg-rust`'s default (the number of CPU cores). A tuning
+#'   knob for large scans on fast storage; it affects speed, not results.
 #'
-#' @return An `icebergr_scan` object.
+#' @return An `icebergr_scan` object. Materialise it with [icebergr_collect()],
+#'   process it batch by batch with [icebergr_scan_batches()], or hand it to
+#'   Arrow, DuckDB or anything else that reads an Arrow stream with
+#'   `nanoarrow::as_nanoarrow_array_stream()`. If dplyr is installed, its
+#'   `filter()`, `select()`, `slice_head()`, `pull()`, `count()` and
+#'   `collect()` work on a scan, and on a table, lazily.
 #'
 #' @section Pushdown:
 #' `filter` and `select` are pushed down into scan planning, which is the whole
@@ -44,13 +55,21 @@
 #' It bounds how much is decoded and converted, not how much is planned.
 #'
 #' Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
-#' `is.na()`, `is.nan()` and `startsWith()`. A bare name is read as a column when
-#' the table has a column of that name, and otherwise evaluated in the calling
+#' `is.na()`, `is.nan()` and `startsWith()`, and a boolean column on its own
+#' (`filter = active` or `!active`). A bare name is read as a column when the
+#' table has a column of that name, and otherwise evaluated in the calling
 #' environment, so `filter = year == target` works with a local `target`. That
 #' holds wherever the name appears: an Iceberg predicate compares a column with a
 #' value, so a filter naming a column on both sides, such as `a > b`, is refused
 #' rather than reading `b` from the calling environment. Anything more elaborate
 #' should be applied in R after collecting.
+#'
+#' The rlang pronouns make the choice explicit: `.data$year` is always the
+#' column and `.env$year` always the local variable, so a variable may share a
+#' column's name. `!!` injects a value or a whole expression built elsewhere,
+#' and `.data[[name]]` takes a column name held in a string, which is how a
+#' function wrapping `icebergr_scan()` passes one through. As in dplyr, `!!x`
+#' is always injection; write a double negation as `!(!x)`.
 #'
 #' A filter keeps the rows R's own evaluation of it would keep, `NA` and `NaN`
 #' included, although Iceberg's rules for them differ: no comparison matches a
@@ -63,10 +82,18 @@
 #' defines a prefix comparison for no other type.
 #'
 #' A filter on a `decimal` column is pushed down, but with `iceberg-rust`'s
-#' row-level selection turned off for that scan: in 0.10 that stage drops every
-#' row of an ordering comparison against a decimal, so `price > 2.25` returned
-#' nothing at all. File and row-group pruning still apply, so such a scan is a
-#' little less selective and still correct.
+#' row-level selection turned off for that scan: in 0.10 and 0.11 that stage
+#' drops every row of an ordering comparison against a decimal, so
+#' `price > 2.25` returned nothing at all. File and row-group pruning still
+#' apply, so such a scan is a little less selective and still correct.
+#'
+#' @section Metadata columns:
+#' `select` may also name Iceberg's metadata columns, which are not part of the
+#' table's schema: `_file` (the data file each row came from), `_pos` (its
+#' position in that file), `_spec_id` (the partition spec it was written
+#' under) and `_partition` (its partition values, as a struct). They are
+#' matched exactly, whatever `case_sensitive` says, and a table column of the
+#' same name wins.
 #'
 #' @section Column names and time travel:
 #' Iceberg records a schema per snapshot, so `filter` and `select` are resolved
@@ -96,6 +123,15 @@
 #' cutoff <- 1005
 #' icebergr_collect(icebergr_scan(tbl, filter = id > cutoff, select = "id"))
 #'
+#' # The pronouns say which is meant when a local variable shares a column's
+#' # name, and !! injects a value.
+#' id <- 1005
+#' icebergr_collect(icebergr_scan(tbl, filter = .data$id > .env$id, select = "id"))
+#' icebergr_collect(icebergr_scan(tbl, filter = id > !!id, select = "id"))
+#'
+#' # Which file each row came from
+#' icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
+#'
 #' # Time travel, to the state before the second append
 #' history <- icebergr_snapshots(tbl)
 #' nrow(icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]])))
@@ -107,9 +143,11 @@ icebergr_scan <- function(tbl,
                           limit = NULL,
                           snapshot_id = NULL,
                           as_of = NULL,
+                          ref = NULL,
                           batch_size = NULL,
-                          case_sensitive = TRUE) {
-  check_table(tbl)
+                          case_sensitive = TRUE,
+                          concurrency = NULL) {
+  tbl <- live_table(tbl)
   check_count(limit, "limit")
   # batch_size crosses into Rust as a C int, so a larger one would arrive as NA
   # and fail there with "Must not be NA".
@@ -120,6 +158,11 @@ icebergr_scan <- function(tbl,
     abort("`batch_size` must be at least 1, or NULL for the default.")
   }
   check_bool(case_sensitive, "case_sensitive")
+  check_count(concurrency, "concurrency", max = .Machine$integer.max)
+  if (!is.null(concurrency) && concurrency < 1) {
+    abort("`concurrency` must be at least 1, or NULL for the default.")
+  }
+  check_string(ref, "ref")
 
   if (!is.null(snapshot_id) && !is.null(as_of)) {
     abort(c(
@@ -127,8 +170,28 @@ icebergr_scan <- function(tbl,
       i = "They are two ways of naming the same thing; pick one."
     ))
   }
+  if (!is.null(snapshot_id) && !is.null(ref)) {
+    abort(c(
+      "`snapshot_id` and `ref` cannot both be given.",
+      i = "A reference names a snapshot; pick one."
+    ))
+  }
 
-  snapshot <- if (!is.null(as_of)) {
+  snapshot <- if (!is.null(ref)) {
+    head <- rs_table_ref_snapshot(tbl$ptr, ref)
+    if (is.null(head)) {
+      known <- rs_table_refs(tbl$ptr)$name
+      abort(c(
+        paste0("The table has no branch or tag named ", encodeString(ref, quote = "\""), "."),
+        i = if (length(known)) {
+          paste0("References: ", paste(known, collapse = ", "), ".")
+        } else {
+          "It has none yet: a table gets its `main` branch with its first snapshot."
+        }
+      ))
+    }
+    if (is.null(as_of)) head else snapshot_as_of_on(tbl, head, as_of)
+  } else if (!is.null(as_of)) {
     snapshot_as_of(tbl, as_of)
   } else {
     as_snapshot_id(snapshot_id)
@@ -137,7 +200,7 @@ icebergr_scan <- function(tbl,
   # Checked here rather than left to scan planning, for the same reason `select`
   # is: a scan is cheap to build and the mistake is in the call, so reporting it
   # at the call beats reporting it from inside a later collect().
-  if (!is.null(snapshot) && is.null(as_of)) {
+  if (!is.null(snapshot) && is.null(as_of) && is.null(ref)) {
     # The raw ids, not icebergr_snapshots(): that builds the whole tibble, which
     # means converting every timestamp and running two regular expressions over
     # every snapshot summary to pull out row counts nothing here looks at. Same
@@ -156,7 +219,11 @@ icebergr_scan <- function(tbl,
     }
   }
 
-  filter_expr <- substitute(filter)
+  # A quosure, so the filter keeps the environment it was written in, and the
+  # rlang operators (`!!`, `.data`, `.env`) work as they do in dplyr.
+  filter_quo <- rlang::enquo(filter)
+  filter_expr <- rlang::quo_get_expr(filter_quo)
+  filter_env <- rlang::quo_get_env(filter_quo)
 
   # The schema *of the snapshot being read*, not the current one. Iceberg keeps a
   # schema per snapshot, so a table another engine has evolved has more than one,
@@ -168,9 +235,10 @@ icebergr_scan <- function(tbl,
   #
   # Read only when something needs it, so an unfiltered whole-table scan still
   # crosses into Rust exactly once, at collect().
-  available <- if (!is.null(select) || !is.null(filter_expr)) {
-    table_columns(tbl, snapshot)
+  schema <- if (!is.null(select) || !is.null(filter_expr)) {
+    snapshot_schema(tbl, snapshot)
   }
+  available <- schema$name
 
   if (!is.null(select)) {
     if (!is.character(select) || anyNA(select) || !all(nzchar(select))) {
@@ -196,8 +264,11 @@ icebergr_scan <- function(tbl,
       integer(1),
       USE.NAMES = FALSE
     )
-    if (anyNA(hits)) {
-      missing <- select[is.na(hits)]
+    # Metadata columns are not in the schema, so they pass by name alone; a
+    # table column of the same name has already matched above and wins.
+    meta <- is.na(hits) & select %in% metadata_columns
+    if (anyNA(hits[!meta])) {
+      missing <- select[is.na(hits) & !meta]
       # A dotted name whose first part *is* a column is someone reaching for a
       # nested field, which is a reasonable thing to try and a confusing thing to
       # be told is "not in the table". iceberg-rust refuses to project one
@@ -242,11 +313,12 @@ icebergr_scan <- function(tbl,
     # c("id", "ID") under case_sensitive = FALSE is caught too. Left to the
     # tibble constructor it surfaces as a `.name_repair` error naming a column
     # the caller never wrote.
-    if (anyDuplicated(hits)) {
+    resolved <- ifelse(meta, select, available[hits])
+    if (anyDuplicated(resolved)) {
       abort(c(
         paste0(
           "`select` names the same column more than once: ",
-          paste(unique(available[hits][duplicated(hits)]), collapse = ", "), "."
+          paste(unique(resolved[duplicated(resolved)]), collapse = ", "), "."
         ),
         i = "A scan result cannot have two columns of the same name."
       ))
@@ -255,32 +327,101 @@ icebergr_scan <- function(tbl,
     # column up case-sensitively whatever the scan's `case_sensitive` setting
     # says, so passing the caller's casing straight through would fail there
     # after being accepted here.
-    select <- available[hits]
+    select <- resolved
   }
 
-  filter_json <- NULL
+  filter_tree <- NULL
   if (!is.null(filter_expr)) {
-    filter_json <- filter_to_json(
-      translate_filter(
-        filter_expr, available, parent.frame(),
-        case_sensitive = case_sensitive
-      )
+    filter_tree <- translate_filter(
+      filter_expr, available, filter_env,
+      case_sensitive = case_sensitive,
+      booleans = schema$name[schema$field_type == "boolean"]
+    )
+    check_filter_types(filter_tree, schema)
+  }
+
+  new_scan(
+    tbl = tbl,
+    select = select,
+    filter_tree = filter_tree,
+    filter_expr = filter_expr,
+    snapshot_id = snapshot,
+    ref = ref,
+    limit = limit,
+    batch_size = batch_size,
+    case_sensitive = case_sensitive,
+    concurrency = concurrency
+  )
+}
+
+# Refuse, at the call, a filter on a column type iceberg-rust cannot evaluate,
+# rather than when the scan is collected.
+#' @noRd
+check_filter_types <- function(tree, schema, call = rlang::caller_env()) {
+  cols <- filter_tree_columns(tree)
+  time <- intersect(cols, schema$name[schema$field_type == "time"])
+  if (length(time)) {
+    abort(
+      c(
+        paste0(
+          "Cannot push a filter on the time column ", encodeString(time[[1L]], quote = "`"),
+          " down to Iceberg: iceberg-rust 0.11 cannot evaluate a time literal."
+        ),
+        i = "Select the column and filter it in R after icebergr_collect()."
+      ),
+      class = "icebergr_unsupported_filter",
+      call = call
     )
   }
+  invisible(NULL)
+}
 
+#' Every column a translated filter tree refers to
+#' @noRd
+filter_tree_columns <- function(node) {
+  if (is.null(node)) {
+    return(character())
+  }
+  unique(c(
+    node$col,
+    unlist(lapply(node$args, filter_tree_columns), use.names = FALSE),
+    if (!is.null(node$arg)) filter_tree_columns(node$arg)
+  ))
+}
+
+# The metadata columns a scan may select.
+metadata_columns <- c("_file", "_pos", "_spec_id", "_partition")
+
+#' A scan object; `filter_json` is derived, so a combined filter stays in step
+#' @noRd
+new_scan <- function(tbl, select, filter_tree, filter_expr, snapshot_id, ref,
+                     limit, batch_size, case_sensitive, concurrency) {
   structure(
     list(
       tbl = tbl,
       select = select,
-      filter_json = filter_json,
+      filter_tree = filter_tree,
+      filter_json = if (!is.null(filter_tree)) filter_to_json(filter_tree),
       filter_expr = filter_expr,
-      snapshot_id = snapshot,
+      snapshot_id = snapshot_id,
+      ref = ref,
       limit = limit,
       batch_size = batch_size,
-      case_sensitive = case_sensitive
+      case_sensitive = case_sensitive,
+      concurrency = concurrency
     ),
     class = "icebergr_scan"
   )
+}
+
+#' Names and types of the schema a read of `snapshot_id` resolves against
+#' @noRd
+snapshot_schema <- function(tbl, snapshot_id = NULL) {
+  if (is.null(snapshot_id)) {
+    snapshot_id <- rs_table_current_snapshot(tbl$ptr)
+  }
+  raw <- rs_table_schema(tbl$ptr, snapshot_id)
+  list(name = raw$name, field_type = raw$field_type)
 }
 
 #' @noRd
@@ -289,13 +430,17 @@ check_scan <- function(x, call = rlang::caller_env()) {
     abort("Expected a scan created by `icebergr_scan()`.", call = call)
   }
   # A scan carries the table handle it was built from, so it goes stale the same
-  # way one does.
-  check_table(x$tbl, "tbl", call = call)
-  invisible(NULL)
+  # way one does, and is revived the same way.
+  x$tbl <- live_table(x$tbl, "tbl", call = call)
+  x
 }
 
+#' The scan's Arrow stream
+#'
+#' `for_r` converts the types R cannot hold (uuid, fixed) as batches arrive;
+#' the stream handed to other Arrow consumers keeps Iceberg's own types.
 #' @noRd
-scan_stream <- function(scan) {
+scan_stream <- function(scan, for_r = TRUE) {
   holder <- new_stream()
   rs_scan_to_stream(
     tbl = scan$tbl$ptr,
@@ -308,6 +453,8 @@ scan_stream <- function(scan) {
     # future argument turns them off for debugging.
     row_group_filtering = TRUE,
     row_selection = TRUE,
+    concurrency = if (is.null(scan$concurrency)) NULL else as.integer(scan$concurrency),
+    for_r = for_r,
     stream_addr = holder$addr
   )
   holder$stream
@@ -318,12 +465,19 @@ scan_stream <- function(scan) {
 #' @param x An `icebergr_scan` from [icebergr_scan()], or an `icebergr_table`
 #'   (equivalent to scanning all of it).
 #' @param ... Unused, for S3 consistency.
+#' @param decimal How to return `decimal` columns: `"double"` (the default) or
+#'   `"character"`, which is exact. A double holds about 15 significant digits,
+#'   so a `decimal(38, 2)` amount past that comes back rounded as a double; the
+#'   first time a session does that to a column, a message names it. Set the
+#'   default for a session with `options(icebergr.decimal = "character")`.
 #'
 #' @return A tibble.
 #'
 #' @details
 #' Data crosses from Rust into R over the Arrow C stream interface, so batches
-#' are handed over by pointer rather than serialised.
+#' are handed over by pointer rather than serialised. Iceberg types map to R as
+#' `vignette("types", package = "icebergr")` describes; a `uuid` arrives as its
+#' canonical string and a `fixed` or `binary` column as a `blob`.
 #'
 #' If the dplyr package is installed, `dplyr::collect()` also works on these
 #' objects.
@@ -343,15 +497,24 @@ icebergr_collect <- function(x, ...) {
 
 #' @rdname icebergr_collect
 #' @export
-icebergr_collect.icebergr_scan <- function(x, ...) {
-  check_scan(x)
-  collect_stream(scan_stream(x), limit = x$limit)
+icebergr_collect.icebergr_scan <- function(x, ..., decimal = getOption("icebergr.decimal", "double")) {
+  x <- check_scan(x)
+  decimal <- check_decimal(decimal)
+  collect_stream(scan_stream(x), limit = x$limit, decimal = decimal)
 }
 
 #' @rdname icebergr_collect
 #' @export
-icebergr_collect.icebergr_table <- function(x, ...) {
-  icebergr_collect(icebergr_scan(x))
+icebergr_collect.icebergr_table <- function(x, ..., decimal = getOption("icebergr.decimal", "double")) {
+  icebergr_collect(icebergr_scan(x), decimal = decimal)
+}
+
+#' @noRd
+check_decimal <- function(decimal, call = rlang::caller_env()) {
+  if (!is.character(decimal) || length(decimal) != 1L || !decimal %in% c("double", "character")) {
+    abort("`decimal` must be \"double\" or \"character\".", call = call)
+  }
+  decimal
 }
 
 #' @rdname icebergr_collect
@@ -359,13 +522,124 @@ icebergr_collect.icebergr_table <- function(x, ...) {
 #' @param optional Unused, for consistency with [base::as.data.frame()].
 #' @export
 as.data.frame.icebergr_scan <- function(x, row.names = NULL, optional = FALSE, ...) {
-  as.data.frame(icebergr_collect(x))
+  as.data.frame(icebergr_collect(x, ...))
 }
 
 #' @rdname icebergr_collect
 #' @export
 as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, ...) {
-  as.data.frame(icebergr_collect(x))
+  as.data.frame(icebergr_collect(x, ...))
+}
+
+#' A scan as an Arrow array stream
+#'
+#' Hands a scan, or a whole table, to anything that reads an Arrow C stream:
+#' the arrow package, DuckDB, polars, or nanoarrow itself. Batches flow straight
+#' from Iceberg to the consumer without becoming an R data frame, so a table
+#' larger than memory can be processed by a consumer that streams.
+#'
+#' @param x An `icebergr_scan` from [icebergr_scan()], or an `icebergr_table`.
+#' @param ... Unused.
+#' @param schema Unused; the stream's schema is the table's.
+#'
+#' @return A `nanoarrow_array_stream`.
+#'
+#' @details
+#' The stream carries Iceberg's own Arrow types: a `uuid` column stays
+#' `fixed_size_binary(16)`, which Arrow and DuckDB read natively and nanoarrow's
+#' R conversion does not. [icebergr_collect()] converts it for R.
+#'
+#' A scan's `limit` is not applied to the stream, which has no row limit of its
+#' own; stop reading when you have enough.
+#'
+#' @examples
+#' tbl <- icebergr_example_table(rows = 10)
+#' stream <- nanoarrow::as_nanoarrow_array_stream(icebergr_scan(tbl, filter = id > 1000))
+#' stream$get_schema()
+#'
+#' \dontrun{
+#' # Into arrow, or DuckDB, without a detour through a data frame
+#' arrow::as_arrow_table(stream)
+#' }
+#' @name as_nanoarrow_array_stream.icebergr_scan
+#' @exportS3Method nanoarrow::as_nanoarrow_array_stream
+as_nanoarrow_array_stream.icebergr_scan <- function(x, ..., schema = NULL) {
+  x <- check_scan(x)
+  scan_stream(x, for_r = FALSE)
+}
+
+#' @rdname as_nanoarrow_array_stream.icebergr_scan
+#' @exportS3Method nanoarrow::as_nanoarrow_array_stream
+as_nanoarrow_array_stream.icebergr_table <- function(x, ..., schema = NULL) {
+  as_nanoarrow_array_stream.icebergr_scan(icebergr_scan(x))
+}
+
+#' Process a scan one batch at a time
+#'
+#' Reads a scan batch by batch and calls `fun` on each, never holding more than
+#' one batch in R. This is how to aggregate, filter further or write out a table
+#' larger than memory.
+#'
+#' @param x An `icebergr_scan` from [icebergr_scan()], or an `icebergr_table`.
+#' @param fun A function called once per batch with the batch as its first
+#'   argument, followed by `...`.
+#' @param ... Further arguments to `fun`.
+#' @param as What each batch is: `"tibble"` (the default), converted exactly as
+#'   [icebergr_collect()] converts, or `"arrow"`, a `nanoarrow_array` with
+#'   Iceberg's own Arrow types.
+#' @param decimal As for [icebergr_collect()]; only used with `as = "tibble"`.
+#'
+#' @return A list of what `fun` returned, one element per batch, invisibly when
+#'   every element is `NULL`.
+#'
+#' @details
+#' Batch boundaries follow the data files and `batch_size`, so do not rely on
+#' them for anything but memory: aggregate per batch and combine at the end.
+#'
+#' @examples
+#' tbl <- icebergr_example_table(rows = 100)
+#'
+#' # Total amount per event, without materialising the table
+#' parts <- icebergr_scan_batches(
+#'   icebergr_scan(tbl, select = c("event", "amount"), batch_size = 50),
+#'   function(batch) tapply(batch$amount, batch$event, sum)
+#' )
+#' length(parts)
+#' @export
+icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
+                                  decimal = getOption("icebergr.decimal", "double")) {
+  if (inherits(x, "icebergr_table")) {
+    x <- icebergr_scan(x)
+  }
+  x <- check_scan(x)
+  fun <- match.fun(fun)
+  as <- match.arg(as)
+  decimal <- check_decimal(decimal)
+
+  stream <- scan_stream(x, for_r = as == "tibble")
+  schema <- stream$get_schema()
+  ptype <- if (as == "tibble") collect_ptype(schema, decimal = decimal)
+  out <- list()
+  seen <- 0
+  repeat {
+    array <- stream$get_next()
+    if (is.null(array)) break
+    if (!is.null(x$limit) && seen >= x$limit) break
+    batch <- if (as == "tibble") {
+      piece <- convert_batch(array, ptype)
+      if (!is.null(x$limit) && seen + nrow(piece) > x$limit) {
+        piece <- piece[seq_len(x$limit - seen), , drop = FALSE]
+      }
+      seen <- seen + nrow(piece)
+      tibble::as_tibble(canonicalise_utc(piece))
+    } else {
+      seen <- seen + array$length
+      array
+    }
+    # list() so that a NULL result still takes its place.
+    out[length(out) + 1L] <- list(fun(batch, ...))
+  }
+  if (all(vapply(out, is.null, logical(1)))) invisible(out) else out
 }
 
 #' Inspect the file plan for a scan
@@ -377,7 +651,11 @@ as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, 
 #' @param scan An `icebergr_scan` from [icebergr_scan()].
 #'
 #' @return A tibble with one row per planned file task: `data_file_path`,
-#'   `record_count`, `file_size_in_bytes`, `start` and `length`.
+#'   `record_count`, `file_size_in_bytes`, `start`, `length`, `file_format`,
+#'   `spec_id`, `partition` (the partition values as a path, `NA` when
+#'   unpartitioned), `delete_file_count`, and `delete_files`, a list of tibbles
+#'   of the delete files the task applies (`file_path`, `content`,
+#'   `record_count`).
 #'
 #'   `record_count` is `NA` for a task covering part of a file, since a partial
 #'   read has no meaningful record count from the manifest.
@@ -393,19 +671,27 @@ as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, 
 #' sum(hot_files$record_count) < sum(all_files$record_count)
 #' @export
 icebergr_scan_plan <- function(scan) {
-  check_scan(scan)
-  as_result_tbl(rs_scan_plan(
+  scan <- check_scan(scan)
+  raw <- rs_scan_plan(
     tbl = scan$tbl$ptr,
     select = scan$select,
     filter_json = scan$filter_json,
     snapshot_id = scan$snapshot_id,
     case_sensitive = scan$case_sensitive
-  ))
+  )
+  tasks <- as_result_tbl(raw$tasks)
+  deletes <- tibble::as_tibble(raw$deletes)
+  by_row <- split(
+    deletes[setdiff(names(deletes), "row")],
+    factor(deletes$row, levels = seq_len(nrow(tasks)))
+  )
+  tasks$delete_files <- unname(lapply(by_row, tibble::as_tibble))
+  tasks
 }
 
 #' @export
 print.icebergr_scan <- function(x, ...) {
-  check_scan(x)
+  x <- check_scan(x)
   ident <- rs_table_identifier(x$tbl$ptr)
   cat("<icebergr_scan>\n")
   cat("  table:    ", paste(ident, collapse = "."), "\n", sep = "")
@@ -416,6 +702,9 @@ print.icebergr_scan <- function(x, ...) {
   )
   if (!is.null(x$filter_expr)) {
     cat("  filter:   ", deparse1(x$filter_expr), " (pushed down)\n", sep = "")
+  }
+  if (!is.null(x$ref)) {
+    cat("  ref:      ", x$ref, "\n", sep = "")
   }
   if (!is.null(x$snapshot_id)) {
     cat("  snapshot: ", x$snapshot_id, "\n", sep = "")

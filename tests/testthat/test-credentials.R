@@ -175,11 +175,40 @@ test_that("a credential passed through ... gets advice it can follow", {
     ),
     "ICEBERGR_REST_TOKEN"
   )
+  # Azure and GCS credentials have variables of their own now.
   expect_warning(
     icebergr_catalog(
       "rest",
       uri = "https://catalog.example.com", `adls.sas-token` = "x"
     ),
+    "ICEBERGR_ADLS_SAS_TOKEN"
+  )
+  expect_warning(
+    icebergr_catalog(
+      "rest",
+      uri = "https://catalog.example.com", `header.Cookie` = "x"
+    ),
     "Sys.getenv"
   )
+})
+
+test_that("an http S3 endpoint carrying credentials is refused, loopback excepted", {
+  props <- list(`s3.access-key-id` = "AKIA", `s3.secret-access-key` = "x")
+  expect_error(
+    check_credential_transport(c(props, `s3.endpoint` = "http://minio.internal:9000")),
+    "unencrypted"
+  )
+  expect_null(check_credential_transport(c(props, `s3.endpoint` = "http://127.0.0.1:9000")))
+  expect_null(check_credential_transport(c(props, `s3.endpoint` = "https://minio.internal:9000")))
+})
+
+test_that("GCS and Azure credentials come from their own variables", {
+  withr::local_envvar(
+    ICEBERGR_GCS_TOKEN = "gcs-token", ICEBERGR_ADLS_ACCOUNT_KEY = "adls-key",
+    ICEBERGR_REST_TOKEN = NA, ICEBERGR_REST_CREDENTIAL = NA
+  )
+  props <- properties_from_env("rest", "auto", NULL)
+  expect_equal(props[["gcs.oauth2.token"]], "gcs-token")
+  expect_equal(props[["adls.account-key"]], "adls-key")
+  expect_true(all(is_secret_prop(c("gcs.oauth2.token", "adls.account-key", "gcs.credentials-json"))))
 })

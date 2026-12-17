@@ -4,26 +4,36 @@
 \alias{icebergr_partitions}
 \title{The partition specification of an Iceberg table}
 \usage{
-icebergr_partitions(tbl)
+icebergr_partitions(tbl, all = FALSE)
 }
 \arguments{
 \item{tbl}{An \code{icebergr_table} from \code{\link[=icebergr_table]{icebergr_table()}}.}
+
+\item{all}{Report every partition spec the table has had, not only the
+current one. A table whose partitioning was changed by another engine keeps
+its old specs, and the files written under them.}
 }
 \value{
 A tibble with one row per partition field: \code{spec_id}, \code{field_id},
-\code{name}, \code{transform}, \code{source_id} and \code{source_name}. An unpartitioned table
-returns zero rows.
+\code{name}, \code{transform}, \code{source_id}, \code{source_name} and \code{is_default}. An
+unpartitioned table returns zero rows.
 }
 \description{
 The partition specification of an Iceberg table
 }
-\details{
-Only the table's \emph{default} (current) partition spec is reported. Reading
-historical specs would be part of partition evolution, which is out of scope
-for this version.
-}
 \examples{
-# The example table is unpartitioned, so this has zero rows.
-tbl <- icebergr_example_table(rows = 10)
+warehouse <- tempfile("warehouse")
+dir.create(warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
+icebergr_create_namespace(catalog, "db")
+tbl <- icebergr_create_table(
+  catalog, "db.events",
+  data.frame(id = integer(), day = as.Date(character())),
+  partition_by = c("day(day)", "bucket(4, id)")
+)
 icebergr_partitions(tbl)
+}
+\seealso{
+\code{\link[=icebergr_create_table]{icebergr_create_table()}}'s \code{partition_by} to create a partitioned
+table.
 }

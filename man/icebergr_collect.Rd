@@ -10,9 +10,9 @@
 \usage{
 icebergr_collect(x, ...)
 
-\method{icebergr_collect}{icebergr_scan}(x, ...)
+\method{icebergr_collect}{icebergr_scan}(x, ..., decimal = getOption("icebergr.decimal", "double"))
 
-\method{icebergr_collect}{icebergr_table}(x, ...)
+\method{icebergr_collect}{icebergr_table}(x, ..., decimal = getOption("icebergr.decimal", "double"))
 
 \method{as.data.frame}{icebergr_scan}(x, row.names = NULL, optional = FALSE, ...)
 
@@ -23,6 +23,12 @@ icebergr_collect(x, ...)
 (equivalent to scanning all of it).}
 
 \item{...}{Unused, for S3 consistency.}
+
+\item{decimal}{How to return \code{decimal} columns: \code{"double"} (the default) or
+\code{"character"}, which is exact. A double holds about 15 significant digits,
+so a \code{decimal(38, 2)} amount past that comes back rounded as a double; the
+first time a session does that to a column, a message names it. Set the
+default for a session with \code{options(icebergr.decimal = "character")}.}
 
 \item{row.names}{Unused, for consistency with \code{\link[base:as.data.frame]{base::as.data.frame()}}.}
 
@@ -36,7 +42,9 @@ Materialise a scan or a table
 }
 \details{
 Data crosses from Rust into R over the Arrow C stream interface, so batches
-are handed over by pointer rather than serialised.
+are handed over by pointer rather than serialised. Iceberg types map to R as
+\code{vignette("types", package = "icebergr")} describes; a \code{uuid} arrives as its
+canonical string and a \code{fixed} or \code{binary} column as a \code{blob}.
 
 If the dplyr package is installed, \code{dplyr::collect()} also works on these
 objects.

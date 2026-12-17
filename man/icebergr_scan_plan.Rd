@@ -11,7 +11,11 @@ icebergr_scan_plan(scan)
 }
 \value{
 A tibble with one row per planned file task: \code{data_file_path},
-\code{record_count}, \code{file_size_in_bytes}, \code{start} and \code{length}.
+\code{record_count}, \code{file_size_in_bytes}, \code{start}, \code{length}, \code{file_format},
+\code{spec_id}, \code{partition} (the partition values as a path, \code{NA} when
+unpartitioned), \code{delete_file_count}, and \code{delete_files}, a list of tibbles
+of the delete files the task applies (\code{file_path}, \code{content},
+\code{record_count}).
 
 \code{record_count} is \code{NA} for a task covering part of a file, since a partial
 read has no meaningful record count from the manifest.

@@ -197,12 +197,24 @@ pub fn config_err<E: std::fmt::Display>(what: &str, keys: &[String], e: E) -> RE
 /// a mistake, and it should not warn.
 #[allow(dead_code)]
 pub fn not_compiled_in(what: &str, feature: &str) -> RError {
+    let universe = if feature == "glue" {
+        String::new()
+    } else {
+        "The r-universe binaries include it: install.packages(\"icebergr\", \
+         repos = c(\"https://pursuitofdatascience.r-universe.dev\", \
+         \"https://cloud.r-project.org\")).\nOr reinstall from source with:\n  "
+            .to_string()
+    };
+    let lead = if universe.is_empty() {
+        "Reinstall from source with:\n  "
+    } else {
+        ""
+    };
     RError::Other(format!(
         "{what} is not available in this build of icebergr.\n\
          It requires the optional Cargo feature \"{feature}\", which is off by \
          default because it substantially enlarges the dependency tree.\n\
-         Reinstall from source with:\n  \
-         ICEBERGR_CARGO_FEATURES={feature} R CMD INSTALL --preclean .\n\
+         {universe}{lead}ICEBERGR_CARGO_FEATURES={feature} R CMD INSTALL --preclean .\n\
          See vignette(\"catalog-configuration\", package = \"icebergr\")."
     ))
 }

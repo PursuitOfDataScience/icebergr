@@ -11,8 +11,10 @@ icebergr_scan(
   limit = NULL,
   snapshot_id = NULL,
   as_of = NULL,
+  ref = NULL,
   batch_size = NULL,
-  case_sensitive = TRUE
+  case_sensitive = TRUE,
+  concurrency = NULL
 )
 }
 \arguments{
@@ -33,7 +35,11 @@ id from \code{\link[=icebergr_snapshots]{icebergr_snapshots()}}.}
 Resolved against the table's snapshot log to the snapshot that was current
 at that moment, so a snapshot a rollback abandoned, or one that only ever
 existed on another branch, is not selected even though it carries a matching
-timestamp. Cannot be combined with \code{snapshot_id}.}
+timestamp. Cannot be combined with \code{snapshot_id}. With \code{ref}, resolved
+along that branch's own history instead.}
+
+\item{ref}{Read a branch or tag rather than the table's current state, by
+name; see \code{\link[=icebergr_refs]{icebergr_refs()}}. Cannot be combined with \code{snapshot_id}.}
 
 \item{batch_size}{Rows per Arrow batch, at least 1, or \code{NULL} for the
 default. Affects memory use, not results.}
@@ -48,9 +54,18 @@ table may hold both \code{id} and \code{ID}; asking for \code{ID} reads \code{ID
 the two happen to be ordered. A name that matches no column exactly and more
 than one case-insensitively is ambiguous, and is an error rather than a
 silent choice between them.}
+
+\item{concurrency}{How many manifests and data files to read at once, or
+\code{NULL} for \code{iceberg-rust}'s default (the number of CPU cores). A tuning
+knob for large scans on fast storage; it affects speed, not results.}
 }
 \value{
-An \code{icebergr_scan} object.
+An \code{icebergr_scan} object. Materialise it with \code{\link[=icebergr_collect]{icebergr_collect()}},
+process it batch by batch with \code{\link[=icebergr_scan_batches]{icebergr_scan_batches()}}, or hand it to
+Arrow, DuckDB or anything else that reads an Arrow stream with
+\code{nanoarrow::as_nanoarrow_array_stream()}. If dplyr is installed, its
+\code{filter()}, \code{select()}, \code{slice_head()}, \code{pull()}, \code{count()} and
+\code{collect()} work on a scan, and on a table, lazily.
 }
 \description{
 Describes a read without performing it. Pass the result to
@@ -68,13 +83,21 @@ API, so the same files are planned and rows are counted as batches arrive.
 It bounds how much is decoded and converted, not how much is planned.
 
 Filters may use \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>}, \code{>=}, \code{&}, \code{|}, \code{!}, \code{\%in\%},
-\code{is.na()}, \code{is.nan()} and \code{startsWith()}. A bare name is read as a column when
-the table has a column of that name, and otherwise evaluated in the calling
+\code{is.na()}, \code{is.nan()} and \code{startsWith()}, and a boolean column on its own
+(\code{filter = active} or \code{!active}). A bare name is read as a column when the
+table has a column of that name, and otherwise evaluated in the calling
 environment, so \code{filter = year == target} works with a local \code{target}. That
 holds wherever the name appears: an Iceberg predicate compares a column with a
 value, so a filter naming a column on both sides, such as \code{a > b}, is refused
 rather than reading \code{b} from the calling environment. Anything more elaborate
 should be applied in R after collecting.
+
+The rlang pronouns make the choice explicit: \code{.data$year} is always the
+column and \code{.env$year} always the local variable, so a variable may share a
+column's name. \verb{!!} injects a value or a whole expression built elsewhere,
+and \code{.data[[name]]} takes a column name held in a string, which is how a
+function wrapping \code{icebergr_scan()} passes one through. As in dplyr, \code{!!x}
+is always injection; write a double negation as \code{!(!x)}.
 
 A filter keeps the rows R's own evaluation of it would keep, \code{NA} and \code{NaN}
 included, although Iceberg's rules for them differ: no comparison matches a
@@ -87,10 +110,20 @@ follows Iceberg's byte order; that agrees with R only in the C locale.
 defines a prefix comparison for no other type.
 
 A filter on a \code{decimal} column is pushed down, but with \code{iceberg-rust}'s
-row-level selection turned off for that scan: in 0.10 that stage drops every
-row of an ordering comparison against a decimal, so \code{price > 2.25} returned
-nothing at all. File and row-group pruning still apply, so such a scan is a
-little less selective and still correct.
+row-level selection turned off for that scan: in 0.10 and 0.11 that stage
+drops every row of an ordering comparison against a decimal, so
+\code{price > 2.25} returned nothing at all. File and row-group pruning still
+apply, so such a scan is a little less selective and still correct.
+}
+
+\section{Metadata columns}{
+
+\code{select} may also name Iceberg's metadata columns, which are not part of the
+table's schema: \verb{_file} (the data file each row came from), \verb{_pos} (its
+position in that file), \verb{_spec_id} (the partition spec it was written
+under) and \verb{_partition} (its partition values, as a struct). They are
+resolved however \code{case_sensitive} is set, and a table column of the same
+name wins.
 }
 
 \section{Column names and time travel}{
@@ -122,6 +155,15 @@ icebergr_collect(scan)
 # only when the table has one of that name.
 cutoff <- 1005
 icebergr_collect(icebergr_scan(tbl, filter = id > cutoff, select = "id"))
+
+# The pronouns say which is meant when a local variable shares a column's
+# name, and !! injects a value.
+id <- 1005
+icebergr_collect(icebergr_scan(tbl, filter = .data$id > .env$id, select = "id"))
+icebergr_collect(icebergr_scan(tbl, filter = id > !!id, select = "id"))
+
+# Which file each row came from
+icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

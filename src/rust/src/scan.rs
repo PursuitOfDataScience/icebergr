@@ -12,13 +12,18 @@
 
 use std::sync::Arc;
 
-use arrow_schema::{Schema as ArrowSchema, SchemaRef};
+use arrow_schema::{Field, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::TryStreamExt;
-use iceberg::arrow::schema_to_arrow_schema;
+use iceberg::arrow::{schema_to_arrow_schema, type_to_arrow_type};
+use iceberg::metadata_columns::{
+    RESERVED_COL_NAME_PARTITION, get_metadata_field, get_metadata_field_id, is_metadata_column_name,
+};
 use iceberg::scan::TableScan;
+use iceberg::spec::Type;
 
 use crate::arrow_bridge::{BlockingBatchReader, export_reader};
+use crate::convert::ForR;
 use crate::errors::{RResult, ctx};
 use crate::predicate::build_predicate;
 use crate::runtime::block_on;
@@ -34,6 +39,7 @@ fn configure(
     case_sensitive: bool,
     row_group_filtering: bool,
     mut row_selection: bool,
+    concurrency: Option<i32>,
 ) -> RResult<TableScan> {
     // Always case-sensitive upstream, whatever the caller asked for. Every name
     // that reaches the builder has already been resolved to the table's own
@@ -76,6 +82,12 @@ fn configure(
         builder = builder.with_batch_size(Some(n as usize));
     }
 
+    if let Some(n) = concurrency
+        && n > 0
+    {
+        builder = builder.with_concurrency_limit(n as usize);
+    }
+
     builder = builder
         .with_row_group_filtering_enabled(row_group_filtering)
         .with_row_selection_enabled(row_selection);
@@ -96,13 +108,36 @@ fn fallback_schema(
     select: &Option<Vec<String>>,
     snapshot: Option<i64>,
 ) -> RResult<SchemaRef> {
-    let full = schema_to_arrow_schema(tbl.read_schema(snapshot)?.as_ref())
+    let iceberg_schema = tbl.read_schema(snapshot)?;
+    let full = schema_to_arrow_schema(iceberg_schema.as_ref())
         .map_err(|e| ctx("could not convert the Iceberg schema to Arrow", e))?;
 
     match select {
         Some(cols) if !cols.is_empty() => {
             let mut fields = Vec::with_capacity(cols.len());
             for c in cols {
+                // A metadata column is not in the table schema; its type comes
+                // from Iceberg's reserved fields, and `_partition`'s from the
+                // partition spec.
+                if is_metadata_column_name(c) && full.field_with_name(c).is_err() {
+                    let data_type = if c == RESERVED_COL_NAME_PARTITION {
+                        let ptype = tbl
+                            .metadata()
+                            .default_partition_spec()
+                            .partition_type(&iceberg_schema)
+                            .map_err(|e| ctx("could not type the _partition column", e))?;
+                        type_to_arrow_type(&Type::Struct(ptype))
+                    } else {
+                        let id = get_metadata_field_id(c)
+                            .map_err(|e| ctx("unknown metadata column", e))?;
+                        let field = get_metadata_field(id)
+                            .map_err(|e| ctx("unknown metadata column", e))?;
+                        type_to_arrow_type(&field.field_type)
+                    }
+                    .map_err(|e| ctx("could not type a metadata column", e))?;
+                    fields.push(Arc::new(Field::new(c.clone(), data_type, true)));
+                    continue;
+                }
                 // Matched the way the scan itself matches, so that an empty
                 // result does not fail where a non-empty one would have
                 // succeeded, nor succeed with a different column: exactly, since
@@ -131,6 +166,11 @@ fn fallback_schema(
     }
 }
 
+/// Start a scan and export it as an Arrow C stream at `stream_addr`.
+///
+/// `for_r` converts the types nanoarrow cannot turn into R vectors (uuid,
+/// fixed) as batches arrive; the raw stream handed to arrow or DuckDB keeps
+/// Iceberg's own Arrow types.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rs_scan_to_stream(
@@ -142,6 +182,8 @@ fn rs_scan_to_stream(
     case_sensitive: bool,
     row_group_filtering: bool,
     row_selection: bool,
+    concurrency: Nullable<i32>,
+    for_r: bool,
     stream_addr: &str,
 ) -> RResult<()> {
     let select = select.into_option();
@@ -157,11 +199,13 @@ fn rs_scan_to_stream(
         case_sensitive,
         row_group_filtering,
         row_selection,
+        concurrency.into_option(),
     )?;
 
     let stream = block_on(scan.to_arrow()).map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, snapshot)?;
-    let reader = BlockingBatchReader::new(stream, fallback)?;
+    let converter = ForR::new(tbl.read_schema(snapshot)?.as_ref(), for_r);
+    let reader = BlockingBatchReader::new(stream, fallback, Some(converter))?;
 
     export_reader(stream_addr, Box::new(reader))
 }
@@ -169,7 +213,9 @@ fn rs_scan_to_stream(
 /// The planned file list for a scan, without reading any data.
 ///
 /// This is what makes pushdown observable: compare `sum(record_count)` between a
-/// filtered and an unfiltered plan.
+/// filtered and an unfiltered plan. The delete files each task applies are
+/// returned as a second, long table keyed by the task's row, because a
+/// merge-on-read table's cost and correctness both turn on them.
 #[extendr]
 fn rs_scan_plan(
     tbl: ExternalPtr<RTable>,
@@ -188,45 +234,98 @@ fn rs_scan_plan(
         case_sensitive,
         true,
         true,
+        None,
     )?;
+    let schema = tbl.read_schema(snapshot)?;
 
-    // Drained into the five output columns as it arrives, rather than collected
-    // into a Vec<FileScanTask> that is then walked five times. R needs one row
-    // per task either way, so the row count is inherent -- but a FileScanTask
-    // carries its schema, its predicate and its delete-file list, all of which
-    // this function throws away, so holding every one of them alongside the
-    // columns was the avoidable half of the peak. Each task is dropped as soon
-    // as its five scalars are copied out.
-    let (paths, records, sizes, starts, lengths) = block_on(async {
+    // Drained into the output columns as it arrives, rather than collected into
+    // a Vec<FileScanTask> first: a task carries its schema, its predicate and
+    // its delete-file list, and holding every one of them alongside the columns
+    // was the avoidable half of the peak.
+    let mut paths: Vec<String> = Vec::new();
+    let mut records: Vec<Rfloat> = Vec::new();
+    let mut sizes: Vec<f64> = Vec::new();
+    let mut starts: Vec<f64> = Vec::new();
+    let mut lengths: Vec<f64> = Vec::new();
+    let mut formats: Vec<String> = Vec::new();
+    let mut spec_ids: Vec<Rint> = Vec::new();
+    let mut partitions: Vec<Rstr> = Vec::new();
+    let mut delete_counts: Vec<i32> = Vec::new();
+    let mut del_row: Vec<i32> = Vec::new();
+    let mut del_path: Vec<String> = Vec::new();
+    let mut del_type: Vec<String> = Vec::new();
+    let mut del_records: Vec<Rfloat> = Vec::new();
+
+    block_on(async {
         let mut stream = scan.plan_files().await?;
-        let mut paths: Vec<String> = Vec::new();
-        let mut records: Vec<Rfloat> = Vec::new();
-        let mut sizes: Vec<f64> = Vec::new();
-        let mut starts: Vec<f64> = Vec::new();
-        let mut lengths: Vec<f64> = Vec::new();
         while let Some(task) = stream.try_next().await? {
+            let row = paths.len() as i32 + 1;
             // Only populated when the whole file is being read; a split task
             // legitimately has no record count, and NA says so honestly rather
             // than pretending it is zero.
-            records.push(match task.record_count {
+            records.push(match task.record_count() {
                 Some(n) => Rfloat::from(n as f64),
                 None => Rfloat::na(),
             });
-            sizes.push(task.file_size_in_bytes as f64);
-            starts.push(task.start as f64);
-            lengths.push(task.length as f64);
-            paths.push(task.data_file_path);
+            sizes.push(task.file_size_in_bytes() as f64);
+            starts.push(task.start() as f64);
+            lengths.push(task.length() as f64);
+            formats.push(task.data_file_format().to_string().to_ascii_lowercase());
+            match (task.partition_spec(), task.partition()) {
+                (Some(spec), Some(values)) if !spec.is_unpartitioned() => {
+                    spec_ids.push(Rint::from(spec.spec_id()));
+                    partitions.push(Rstr::from(spec.partition_to_path(values, schema.clone())));
+                }
+                (Some(spec), _) => {
+                    spec_ids.push(Rint::from(spec.spec_id()));
+                    partitions.push(Rstr::na());
+                }
+                _ => {
+                    spec_ids.push(Rint::na());
+                    partitions.push(Rstr::na());
+                }
+            }
+            delete_counts.push(task.deletes().len() as i32);
+            for d in task.deletes() {
+                del_row.push(row);
+                del_path.push(d.file_path.clone());
+                del_type.push(
+                    match d.file_type {
+                        iceberg::spec::DataContentType::Data => "data",
+                        iceberg::spec::DataContentType::PositionDeletes => "position_deletes",
+                        iceberg::spec::DataContentType::EqualityDeletes => "equality_deletes",
+                    }
+                    .to_string(),
+                );
+                del_records.push(match d.record_count {
+                    Some(n) => Rfloat::from(n as f64),
+                    None => Rfloat::na(),
+                });
+            }
+            paths.push(task.data_file_path().to_string());
         }
-        Ok::<_, iceberg::Error>((paths, records, sizes, starts, lengths))
+        Ok::<_, iceberg::Error>(())
     })
     .map_err(|e| ctx("could not plan the scan", e))?;
 
     Ok(list!(
-        data_file_path = paths,
-        record_count = records,
-        file_size_in_bytes = sizes,
-        start = starts,
-        length = lengths
+        tasks = list!(
+            data_file_path = paths,
+            record_count = records,
+            file_size_in_bytes = sizes,
+            start = starts,
+            length = lengths,
+            file_format = formats,
+            spec_id = spec_ids,
+            partition = partitions,
+            delete_file_count = delete_counts
+        ),
+        deletes = list!(
+            row = del_row,
+            file_path = del_path,
+            content = del_type,
+            record_count = del_records
+        )
     ))
 }
 

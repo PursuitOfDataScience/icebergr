@@ -15,7 +15,15 @@ credential_vars <- c(
   ICEBERGR_S3_SECRET_ACCESS_KEY = "s3.secret-access-key",
   ICEBERGR_S3_SESSION_TOKEN = "s3.session-token",
   ICEBERGR_S3_REGION = "s3.region",
-  ICEBERGR_S3_ENDPOINT = "s3.endpoint"
+  ICEBERGR_S3_ENDPOINT = "s3.endpoint",
+  ICEBERGR_GCS_CREDENTIALS_JSON = "gcs.credentials-json",
+  ICEBERGR_GCS_TOKEN = "gcs.oauth2.token",
+  ICEBERGR_GCS_PROJECT_ID = "gcs.project-id",
+  ICEBERGR_ADLS_ACCOUNT_NAME = "adls.account-name",
+  ICEBERGR_ADLS_ACCOUNT_KEY = "adls.account-key",
+  ICEBERGR_ADLS_SAS_TOKEN = "adls.sas-token",
+  ICEBERGR_ADLS_CONNECTION_STRING = "adls.connection-string",
+  ICEBERGR_ADLS_CLIENT_SECRET = "adls.client-secret"
 )
 
 # Standard AWS variables, consulted when the icebergr-specific ones are unset so
@@ -31,8 +39,9 @@ aws_fallbacks <- c(
 # Property names that should never be typed into a script.
 secret_props <- c(
   "token", "credential", "s3.access-key-id", "s3.secret-access-key",
-  "s3.session-token", "gcs.oauth2.token", "adls.sas-token",
-  "adls.connection-string"
+  "s3.session-token", "gcs.oauth2.token", "gcs.credentials-json",
+  "adls.sas-token", "adls.connection-string", "adls.account-key",
+  "adls.client-secret"
 )
 
 # Whether a property carries a credential.
@@ -165,7 +174,13 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
     return(invisible(NULL))
   }
 
-  endpoints <- c(uri = props[["uri"]], `oauth2-server-uri` = props[["oauth2-server-uri"]])
+  endpoints <- c(
+    uri = props[["uri"]],
+    `oauth2-server-uri` = props[["oauth2-server-uri"]],
+    # A non-loopback http:// S3 endpoint carries the request signature and any
+    # session token in the clear, exactly as an http:// catalog would.
+    `s3.endpoint` = props[["s3.endpoint"]]
+  )
   bad <- endpoints[vapply(endpoints, sends_in_cleartext, logical(1))]
   if (!length(bad)) {
     return(invisible(NULL))
@@ -203,28 +218,44 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' To find out straight away, ask the catalog something:
 #' `icebergr_list_namespaces(catalog)` is the cheapest round trip.
 #'
-#' `type = "memory"` is the exception, and is checked here: its `warehouse` has
-#' to be an existing directory, because there is no server to ask later.
+#' `type = "memory"` and `type = "directory"` are the exceptions, and are checked
+#' here: their `warehouse` has to be an existing directory, because there is no
+#' server to ask later.
 #'
-#' @param type Catalog type. `"rest"` for an Iceberg REST catalog, `"memory"` for
-#'   an in-process catalog over a local warehouse directory, `"glue"` for AWS
-#'   Glue.
-#'
-#'   There is deliberately no `"hadoop"` option: `iceberg-rust` does not
-#'   implement a Hadoop or filesystem catalog. Use `type = "memory"` with
-#'   `warehouse` for a table on local disk.
+#' @param type Catalog type:
+#'   \describe{
+#'     \item{`"rest"`}{An Iceberg REST catalog (Polaris, Lakekeeper, Unity,
+#'       Nessie, S3 Tables, Glue's REST endpoint and others).}
+#'     \item{`"directory"`}{A local warehouse directory that *is* the catalog:
+#'       namespaces are directories and every table under it is found by its
+#'       path, so nothing has to be registered, in this session or the next. It
+#'       uses the layout Spark's `HadoopCatalog` writes, so DuckDB's
+#'       `iceberg_scan()` and Spark read the same tables, and its commits are
+#'       atomic, so several processes can append to one table safely. The right
+#'       choice for local and shared-filesystem (HPC) warehouses.}
+#'     \item{`"memory"`}{`iceberg-rust`'s in-process catalog over a warehouse
+#'       directory. It keeps its table registry in memory, so tables have to be
+#'       re-registered with [icebergr_register_table()] in each session, and two
+#'       processes appending to one table can each commit the same version; see
+#'       [icebergr_append()].}
+#'     \item{`"glue"`}{AWS Glue.}
+#'   }
 #' @param uri Catalog URI. Required for `type = "rest"`, ignored otherwise.
-#' @param warehouse Warehouse location. A directory for `type = "memory"`; for
-#'   REST catalogs, the warehouse name or location the server expects.
+#' @param warehouse Warehouse location. A directory for `type = "memory"` and
+#'   `type = "directory"`; for REST catalogs, the warehouse name or location the
+#'   server expects.
 #' @param ... Further catalog properties, passed through to `iceberg-rust` as
 #'   name-value pairs. Use this for non-secret configuration such as
 #'   `"s3.path-style-access"` or `"prefix"`. `TRUE` and `FALSE` are sent as
 #'   `"true"` and `"false"`, and a number is written out in full rather than in
 #'   scientific notation. A property `iceberg-rust` does not know is ignored
 #'   without a word, so check the spelling against its documentation.
-#' @param storage Storage backend. `"auto"` infers it from `warehouse`,
-#'   `"local"` forces the local filesystem, `"s3"` forces object storage. S3
-#'   requires the package to have been compiled with the `s3` Cargo feature.
+#' @param storage Storage backend. `"auto"` follows each file's location, so a
+#'   table on a local path is read from disk and one in `s3://`, `gs://` or
+#'   `abfss://` from that object store, whatever the catalog. `"local"` forces
+#'   the local filesystem and `"s3"` forces S3 for every path. Object storage
+#'   needs a build with that backend: the r-universe binaries have S3, Google
+#'   Cloud Storage and Azure; see [icebergr_spec_support()].
 #' @param name A label for the connection, used in error messages.
 #'
 #' @section Credentials:
@@ -236,7 +267,13 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #'   \item{`ICEBERGR_REST_OAUTH2_SERVER_URI`}{OAuth2 token endpoint.}
 #'   \item{`ICEBERGR_REST_SCOPE`}{OAuth2 scope.}
 #'   \item{`ICEBERGR_S3_ACCESS_KEY_ID`, `ICEBERGR_S3_SECRET_ACCESS_KEY`,
-#'     `ICEBERGR_S3_SESSION_TOKEN`}{Object storage credentials.}
+#'     `ICEBERGR_S3_SESSION_TOKEN`}{S3 credentials. `ICEBERGR_S3_REGION` and
+#'     `ICEBERGR_S3_ENDPOINT` set the region and a non-AWS endpoint.}
+#'   \item{`ICEBERGR_GCS_CREDENTIALS_JSON`, `ICEBERGR_GCS_TOKEN`,
+#'     `ICEBERGR_GCS_PROJECT_ID`}{Google Cloud Storage credentials.}
+#'   \item{`ICEBERGR_ADLS_ACCOUNT_NAME`, `ICEBERGR_ADLS_ACCOUNT_KEY`,
+#'     `ICEBERGR_ADLS_SAS_TOKEN`, `ICEBERGR_ADLS_CONNECTION_STRING`,
+#'     `ICEBERGR_ADLS_CLIENT_SECRET`}{Azure Data Lake Storage credentials.}
 #' }
 #'
 #' The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*` ones,
@@ -248,8 +285,8 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' chose. Set `storage = "s3"` if a REST catalog identified by name needs them.
 #'
 #' A credential is never sent over an unencrypted connection: an `http://`
-#' `uri` or OAuth2 endpoint is an error whenever any credential property is
-#' populated. An `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key`
+#' `uri`, OAuth2 endpoint or `s3.endpoint` is an error whenever any credential
+#' property is populated. An `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key`
 #' header passed as a `header.` property counts as one. A loopback address is
 #' exempt, since developing against a local catalog is ordinary, and
 #' `ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check.
@@ -259,13 +296,16 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' credential property passed through `...` anyway is accepted but warned about,
 #' since a script is the one place it should not be.
 #'
-#' @return An `icebergr_catalog` object.
+#' @return An `icebergr_catalog` object. It remembers how it was made, minus any
+#'   credential, so a catalog or table handle restored with `readRDS()` or sent
+#'   to a parallel worker reconnects on first use, reading credentials from that
+#'   session's environment.
 #'
 #' @examples
 #' # A local warehouse needs no catalog server and no credentials.
 #' warehouse <- tempfile("warehouse")
 #' dir.create(warehouse)
-#' catalog <- icebergr_catalog("memory", warehouse = warehouse)
+#' catalog <- icebergr_catalog("directory", warehouse = warehouse)
 #' catalog
 #'
 #' \dontrun{
@@ -274,7 +314,7 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
 #' }
 #' @export
-icebergr_catalog <- function(type = c("rest", "memory", "glue"),
+icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
                              uri = NULL,
                              warehouse = NULL,
                              ...,
@@ -313,10 +353,10 @@ icebergr_catalog <- function(type = c("rest", "memory", "glue"),
     ))
   }
 
-  if (type == "memory") {
+  if (type %in% c("memory", "directory")) {
     if (is.null(warehouse)) {
       abort(c(
-        "`warehouse` is required for a memory catalog.",
+        paste0("`warehouse` is required for a ", type, " catalog."),
         i = "It is the directory the table data lives in."
       ))
     }
@@ -337,6 +377,12 @@ icebergr_catalog <- function(type = c("rest", "memory", "glue"),
   props <- properties_from_env(type, storage, warehouse)
   if (!is.null(uri)) props[["uri"]] <- uri
   if (!is.null(warehouse)) props[["warehouse"]] <- warehouse
+
+  # What a restored handle needs to reconnect: everything but a credential.
+  # A credential passed through `...` is warned about below and makes the
+  # catalog impossible to revive, rather than writing it into the recipe.
+  public <- list()
+  revivable <- TRUE
 
   for (key in names(extra)) {
     value <- extra[[key]]
@@ -360,6 +406,11 @@ icebergr_catalog <- function(type = c("rest", "memory", "glue"),
       ))
     }
     props[[key]] <- property_value(value)
+    if (is_secret_prop(key)) {
+      revivable <- FALSE
+    } else {
+      public[[key]] <- props[[key]]
+    }
   }
 
   # After `...`, so that a credential passed there is covered too.
@@ -377,9 +428,35 @@ icebergr_catalog <- function(type = c("rest", "memory", "glue"),
   )
 
   structure(
-    list(ptr = ptr, type = type, name = name, uri = uri, warehouse = warehouse),
+    list(
+      ptr = ptr, type = type, name = name, uri = uri, warehouse = warehouse,
+      recipe = if (revivable) {
+        list(
+          type = type, uri = uri, warehouse = warehouse, props = public,
+          storage = storage, name = name
+        )
+      }
+    ),
     class = "icebergr_catalog"
   )
+}
+
+# Rebuild a catalog whose pointer did not survive serialisation.
+#
+# Credentials come from this session's environment, as they did when the
+# catalog was first made; nothing secret was ever stored in the recipe.
+#' @noRd
+revive_catalog <- function(x, call = rlang::caller_env()) {
+  recipe <- x$recipe
+  if (is.null(recipe)) {
+    return(NULL)
+  }
+  args <- c(
+    list(type = recipe$type, uri = recipe$uri, warehouse = recipe$warehouse),
+    recipe$props,
+    list(storage = recipe$storage, name = recipe$name)
+  )
+  tryCatch(do.call(icebergr_catalog, args), error = function(e) NULL)
 }
 
 #' @noRd
@@ -389,6 +466,23 @@ check_catalog <- function(x, call = rlang::caller_env()) {
   }
   check_live_ptr(x$ptr, "catalog", call = call)
   invisible(NULL)
+}
+
+# The catalog to use: `x` itself, or a reconnected copy when its pointer did
+# not survive `saveRDS()`, a restored `.RData` or a parallel worker.
+#' @noRd
+live_catalog <- function(x, call = rlang::caller_env()) {
+  if (!inherits(x, "icebergr_catalog")) {
+    abort("`catalog` must be an object created by `icebergr_catalog()`.", call = call)
+  }
+  if (ptr_is_dead(x$ptr)) {
+    revived <- revive_catalog(x, call = call)
+    if (!is.null(revived)) {
+      return(revived)
+    }
+  }
+  check_live_ptr(x$ptr, "catalog", call = call, revivable = !is.null(x$recipe))
+  x
 }
 
 #' @noRd
@@ -446,7 +540,7 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
 #' icebergr_list_namespaces(catalog)
 #' @export
 icebergr_list_namespaces <- function(catalog, parent = NULL) {
-  check_catalog(catalog)
+  catalog <- live_catalog(catalog)
   rs_list_namespaces(catalog$ptr, as_namespace(parent, "parent", allow_null = TRUE))
 }
 
@@ -466,7 +560,7 @@ icebergr_list_namespaces <- function(catalog, parent = NULL) {
 #' icebergr_list_tables(catalog, "db")
 #' @export
 icebergr_list_tables <- function(catalog, namespace) {
-  check_catalog(catalog)
+  catalog <- live_catalog(catalog)
   rs_list_tables(catalog$ptr, as_namespace(namespace))
 }
 

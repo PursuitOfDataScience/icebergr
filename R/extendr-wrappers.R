@@ -27,8 +27,26 @@ rs_namespace_exists <- function(cat, namespace) {
   .Call(wrap__rs_namespace_exists, cat, namespace)
 }
 
-rs_create_namespace <- function(cat, namespace) {
-  .Call(wrap__rs_create_namespace, cat, namespace)
+rs_create_namespace <- function(cat, namespace, keys, values) {
+  .Call(wrap__rs_create_namespace, cat, namespace, keys, values)
+}
+
+rs_drop_namespace <- function(cat, namespace) .Call(wrap__rs_drop_namespace, cat, namespace)
+
+rs_namespace_properties <- function(cat, namespace) {
+  .Call(wrap__rs_namespace_properties, cat, namespace)
+}
+
+rs_update_namespace <- function(cat, namespace, set_keys, set_values, remove) {
+  .Call(wrap__rs_update_namespace, cat, namespace, set_keys, set_values, remove)
+}
+
+rs_drop_table <- function(cat, namespace, name, purge) {
+  .Call(wrap__rs_drop_table, cat, namespace, name, purge)
+}
+
+rs_rename_table <- function(cat, from_namespace, from_name, to_namespace, to_name) {
+  .Call(wrap__rs_rename_table, cat, from_namespace, from_name, to_namespace, to_name)
 }
 
 rs_table_open <- function(cat, namespace, name) {
@@ -41,8 +59,14 @@ rs_table_exists <- function(cat, namespace, name) {
 
 rs_table_reload <- function(tbl) .Call(wrap__rs_table_reload, tbl)
 
-rs_create_table <- function(cat, namespace, name, schema_addr, location) {
-  .Call(wrap__rs_create_table, cat, namespace, name, schema_addr, location)
+rs_create_table <- function(cat, namespace, name, schema_addr, location,
+                            partition_json, sort_json, overrides_json,
+                            property_keys, property_values, version) {
+  .Call(
+    wrap__rs_create_table, cat, namespace, name, schema_addr, location,
+    partition_json, sort_json, overrides_json, property_keys, property_values,
+    version
+  )
 }
 
 rs_register_table <- function(cat, namespace, name, metadata_location) {
@@ -59,7 +83,9 @@ rs_table_schema <- function(tbl, snapshot_id) {
   .Call(wrap__rs_table_schema, tbl, snapshot_id)
 }
 
-rs_table_partitions <- function(tbl) .Call(wrap__rs_table_partitions, tbl)
+rs_table_partitions <- function(tbl, all) .Call(wrap__rs_table_partitions, tbl, all)
+
+rs_table_sort_order <- function(tbl) .Call(wrap__rs_table_sort_order, tbl)
 
 rs_table_snapshots <- function(tbl) .Call(wrap__rs_table_snapshots, tbl)
 
@@ -67,14 +93,51 @@ rs_table_history <- function(tbl) .Call(wrap__rs_table_history, tbl)
 
 rs_table_current_snapshot <- function(tbl) .Call(wrap__rs_table_current_snapshot, tbl)
 
+rs_table_metadata_location <- function(tbl) .Call(wrap__rs_table_metadata_location, tbl)
+
+rs_table_metadata_log <- function(tbl) .Call(wrap__rs_table_metadata_log, tbl)
+
+rs_table_refs <- function(tbl) .Call(wrap__rs_table_refs, tbl)
+
+rs_table_ref_snapshot <- function(tbl, name) .Call(wrap__rs_table_ref_snapshot, tbl, name)
+
 rs_table_properties <- function(tbl) .Call(wrap__rs_table_properties, tbl)
+
+rs_table_files <- function(tbl, snapshot_id) .Call(wrap__rs_table_files, tbl, snapshot_id)
+
+rs_table_manifests <- function(tbl, snapshot_id) {
+  .Call(wrap__rs_table_manifests, tbl, snapshot_id)
+}
+
+rs_update_properties <- function(tbl, set_keys, set_values, remove) {
+  .Call(wrap__rs_update_properties, tbl, set_keys, set_values, remove)
+}
+
+rs_update_schema <- function(tbl, add_schema_addr, overrides_json, parent, drop_columns) {
+  .Call(wrap__rs_update_schema, tbl, add_schema_addr, overrides_json, parent, drop_columns)
+}
+
+rs_expire_snapshots <- function(tbl, older_than_ms, table_default, retain_last,
+                                snapshot_ids) {
+  .Call(
+    wrap__rs_expire_snapshots, tbl, older_than_ms, table_default, retain_last,
+    snapshot_ids
+  )
+}
+
+rs_upgrade_format <- function(tbl, version) .Call(wrap__rs_upgrade_format, tbl, version)
+
+rs_replace_sort_order <- function(tbl, sort_json) {
+  .Call(wrap__rs_replace_sort_order, tbl, sort_json)
+}
 
 rs_scan_to_stream <- function(tbl, select, filter_json, snapshot_id, batch_size,
                               case_sensitive, row_group_filtering, row_selection,
-                              stream_addr) {
+                              concurrency, for_r, stream_addr) {
   .Call(
     wrap__rs_scan_to_stream, tbl, select, filter_json, snapshot_id, batch_size,
-    case_sensitive, row_group_filtering, row_selection, stream_addr
+    case_sensitive, row_group_filtering, row_selection, concurrency, for_r,
+    stream_addr
   )
 }
 
@@ -83,9 +146,9 @@ rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, case_sensitive) 
 }
 
 rs_table_append <- function(tbl, stream_addr, compression, property_keys,
-                            property_values, catalog_kind) {
+                            property_values, catalog_kind, max_partitions) {
   .Call(
     wrap__rs_table_append, tbl, stream_addr, compression, property_keys,
-    property_values, catalog_kind
+    property_values, catalog_kind, max_partitions
   )
 }

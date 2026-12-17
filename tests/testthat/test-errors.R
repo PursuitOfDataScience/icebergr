@@ -66,19 +66,49 @@ test_that("an NA snapshot property name is refused in R, not in Rust", {
   expect_error(icebergr_append(tbl, events, properties = named_na), "named")
 })
 
-test_that("a handle that lost its Rust object says so instead of leaking extendr", {
+test_that("a handle restored from disk reconnects and reads the same state", {
   catalog <- local_namespace()
   tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
 
   # saveRDS() writes the external pointer's box, never the Rust value behind it,
-  # so a restored handle points at nothing. The bare extendr message
-  # ("expected non-null pointer in externalptr") reads like a package bug.
+  # so a restored handle points at nothing. It reconnects from the recipe the
+  # catalog kept, and a memory catalog re-registers the metadata file the
+  # handle was reading, so it reads the state it was saved at.
+  path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(list(catalog = catalog, tbl = tbl), path)
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  restored <- readRDS(path)
+
+  expect_equal(icebergr_collect(restored$tbl)$id, 1:3)
+  # A memory catalog keeps nothing between connections, so a revived one is
+  # empty but usable.
+  expect_type(icebergr_list_namespaces(restored$catalog), "character")
+
+  # A directory catalog keeps everything on disk, so a revived one has it all.
+  warehouse <- withr::local_tempdir()
+  dir_catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  dir_tbl <- icebergr_write(dir_catalog, "db.events", data.frame(id = 1:3L))
+  saveRDS(list(catalog = dir_catalog, tbl = dir_tbl), path)
+  again <- readRDS(path)
+  expect_equal(icebergr_list_namespaces(again$catalog), "db")
+  expect_equal(sort(icebergr_collect(again$tbl)$id), 1:3)
+})
+
+test_that("a handle that cannot reconnect says so instead of leaking extendr", {
+  warehouse <- withr::local_tempdir()
+  # A credential passed through `...` is never stored, so this catalog has no
+  # recipe to reconnect from. The bare extendr message ("expected non-null
+  # pointer in externalptr") would read like a package bug.
+  catalog <- suppressWarnings(icebergr_catalog("memory", warehouse = warehouse, token = "x"))
+  icebergr_create_namespace(catalog, "db")
+  tbl <- icebergr_create_table(catalog, "db.events", data.frame(id = 1:3L))
+
   path <- withr::local_tempfile(fileext = ".rds")
   saveRDS(list(catalog = catalog, tbl = tbl), path)
   restored <- readRDS(path)
 
   expect_error(icebergr_schema(restored$tbl), class = "icebergr_dead_handle")
-  expect_error(icebergr_schema(restored$tbl), "no longer usable")
+  expect_error(icebergr_schema(restored$tbl), "credential")
   expect_error(
     icebergr_list_namespaces(restored$catalog),
     class = "icebergr_dead_handle"

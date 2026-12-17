@@ -246,3 +246,14 @@ with_schema <- function(warehouse, table, fields, last_column_id) {
 schema_field <- function(id, name, type) {
   sprintf('{"id":%d,"name":"%s","required":false,"type":"%s"}', id, name, type)
 }
+
+# A fresh directory catalog over a temporary warehouse.
+local_directory_catalog <- function(env = parent.frame()) {
+  warehouse <- withr::local_tempdir("dirwh", .local_envir = env)
+  icebergr_catalog("directory", warehouse = warehouse)
+}
+
+# The data files a table's warehouse holds, relative to it.
+parquet_files <- function(catalog) {
+  list.files(catalog$warehouse, pattern = "\\.parquet$", recursive = TRUE)
+}

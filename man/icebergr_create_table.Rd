@@ -4,7 +4,19 @@
 \alias{icebergr_create_table}
 \title{Create an Iceberg table}
 \usage{
-icebergr_create_table(catalog, table, data, location = NULL)
+icebergr_create_table(
+  catalog,
+  table,
+  data,
+  location = NULL,
+  partition_by = NULL,
+  sort_by = NULL,
+  properties = NULL,
+  types = NULL,
+  required = NULL,
+  doc = NULL,
+  format_version = 2L
+)
 }
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
@@ -13,11 +25,39 @@ icebergr_create_table(catalog, table, data, location = NULL)
 already exist; see \code{\link[=icebergr_create_namespace]{icebergr_create_namespace()}}.}
 
 \item{data}{A data frame whose columns define the schema. No rows are written;
-only the column names and types are used. An Arrow schema is also accepted.}
+only the column names and types are used (see \code{\link[=icebergr_write]{icebergr_write()}} to create
+and fill a table in one call). An Arrow schema is also accepted.}
 
 \item{location}{Where to store the table. \code{NULL} lets the catalog decide,
 which is almost always what you want. A local path is expanded and made
 absolute first, since it is recorded in the table's metadata as written.}
+
+\item{partition_by}{Partition fields, as a character vector of Iceberg
+transforms in the spelling Spark SQL uses: a bare column for identity,
+\code{"year(col)"}, \code{"month(col)"}, \code{"day(col)"}, \code{"hour(col)"},
+\code{"bucket(n, col)"}, \code{"truncate(width, col)"} or \code{"void(col)"}. Each
+partition field is named as Java names it (\code{col_day}, \code{col_bucket}, ...)
+unless the element is named: \code{c(signup = "day(created_at)")}.}
+
+\item{sort_by}{The table's sort order, as a character vector of columns,
+each optionally wrapped as \code{"desc(col)"} or \code{"asc(col)"}, with
+\code{nulls = "first"} or \code{"last"} inside to override the default (first for
+ascending, last for descending): \code{c("day", "desc(amount, nulls = 'first')")}.}
+
+\item{properties}{A named character vector of table properties, such as
+\code{c("write.parquet.compression-codec" = "snappy")}.}
+
+\item{types}{A named character vector of Iceberg types for columns whose type
+R cannot express, overriding what is inferred from \code{data}:
+\code{c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")}.}
+
+\item{required}{Names of columns that may never be \code{NA}. An append with an
+\code{NA} there is refused before anything is written.}
+
+\item{doc}{A named character vector of column documentation.}
+
+\item{format_version}{The Iceberg table format version, \code{2} (the default) or
+\code{1} for older readers.}
 }
 \value{
 An \code{icebergr_table} handle for the new, empty table.
@@ -27,19 +67,31 @@ The table's schema is taken from \code{data}, so an existing data frame is enoug
 to define one. Iceberg field ids are assigned automatically, since a data
 frame has no concept of them.
 }
-\details{
-The table is created unpartitioned. Partitioned table creation, like partition
-evolution, is out of scope for this version; see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
+\section{Partitioning}{
+
+A partitioned table stores rows with the same partition values together, so
+a filter on the partition source column skips every other partition without
+opening its files. \code{\link[=icebergr_append]{icebergr_append()}} computes each row's partition values
+with the table's transforms; they agree with the values Java, Spark and
+PyIceberg compute, including for dates before 1970 and negative numbers,
+which the package's own tests check against the Iceberg specification.
 }
+
 \examples{
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "db")
 
 tbl <- icebergr_create_table(
   catalog, "db.events",
-  data.frame(id = integer(), amount = double(), label = character())
+  data.frame(id = integer(), amount = double(), at = Sys.time()[0]),
+  partition_by = c("day(at)", "bucket(8, id)"),
+  sort_by = "at",
+  types = c(amount = "decimal(12, 2)"),
+  required = "id",
+  properties = c("write.parquet.compression-codec" = "zstd")
 )
 icebergr_schema(tbl)
+icebergr_partitions(tbl)
 }

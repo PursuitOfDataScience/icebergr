@@ -5,7 +5,7 @@
 \title{Connect to an Iceberg catalog}
 \usage{
 icebergr_catalog(
-  type = c("rest", "memory", "glue"),
+  type = c("rest", "memory", "directory", "glue"),
   uri = NULL,
   warehouse = NULL,
   ...,
@@ -14,18 +14,30 @@ icebergr_catalog(
 )
 }
 \arguments{
-\item{type}{Catalog type. \code{"rest"} for an Iceberg REST catalog, \code{"memory"} for
-an in-process catalog over a local warehouse directory, \code{"glue"} for AWS
-Glue.
-
-There is deliberately no \code{"hadoop"} option: \code{iceberg-rust} does not
-implement a Hadoop or filesystem catalog. Use \code{type = "memory"} with
-\code{warehouse} for a table on local disk.}
+\item{type}{Catalog type:
+\describe{
+\item{\code{"rest"}}{An Iceberg REST catalog (Polaris, Lakekeeper, Unity,
+Nessie, S3 Tables, Glue's REST endpoint and others).}
+\item{\code{"directory"}}{A local warehouse directory that \emph{is} the catalog:
+namespaces are directories and every table under it is found by its
+path, so nothing has to be registered, in this session or the next. It
+uses the layout Spark's \code{HadoopCatalog} writes, so DuckDB's
+\code{iceberg_scan()} and Spark read the same tables, and its commits are
+atomic, so several processes can append to one table safely. The right
+choice for local and shared-filesystem (HPC) warehouses.}
+\item{\code{"memory"}}{\code{iceberg-rust}'s in-process catalog over a warehouse
+directory. It keeps its table registry in memory, so tables have to be
+re-registered with \code{\link[=icebergr_register_table]{icebergr_register_table()}} in each session, and two
+processes appending to one table can each commit the same version; see
+\code{\link[=icebergr_append]{icebergr_append()}}.}
+\item{\code{"glue"}}{AWS Glue.}
+}}
 
 \item{uri}{Catalog URI. Required for \code{type = "rest"}, ignored otherwise.}
 
-\item{warehouse}{Warehouse location. A directory for \code{type = "memory"}; for
-REST catalogs, the warehouse name or location the server expects.}
+\item{warehouse}{Warehouse location. A directory for \code{type = "memory"} and
+\code{type = "directory"}; for REST catalogs, the warehouse name or location the
+server expects.}
 
 \item{...}{Further catalog properties, passed through to \code{iceberg-rust} as
 name-value pairs. Use this for non-secret configuration such as
@@ -34,14 +46,20 @@ name-value pairs. Use this for non-secret configuration such as
 scientific notation. A property \code{iceberg-rust} does not know is ignored
 without a word, so check the spelling against its documentation.}
 
-\item{storage}{Storage backend. \code{"auto"} infers it from \code{warehouse},
-\code{"local"} forces the local filesystem, \code{"s3"} forces object storage. S3
-requires the package to have been compiled with the \code{s3} Cargo feature.}
+\item{storage}{Storage backend. \code{"auto"} follows each file's location, so a
+table on a local path is read from disk and one in \verb{s3://}, \verb{gs://} or
+\verb{abfss://} from that object store, whatever the catalog. \code{"local"} forces
+the local filesystem and \code{"s3"} forces S3 for every path. Object storage
+needs a build with that backend: the r-universe binaries have S3, Google
+Cloud Storage and Azure; see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.}
 
 \item{name}{A label for the connection, used in error messages.}
 }
 \value{
-An \code{icebergr_catalog} object.
+An \code{icebergr_catalog} object. It remembers how it was made, minus any
+credential, so a catalog or table handle restored with \code{readRDS()} or sent
+to a parallel worker reconnects on first use, reading credentials from that
+session's environment.
 }
 \description{
 Builds a catalog handle. For \code{type = "rest"} and \code{type = "glue"} this does
@@ -55,8 +73,9 @@ fault in those functions rather than in the connection.
 To find out straight away, ask the catalog something:
 \code{icebergr_list_namespaces(catalog)} is the cheapest round trip.
 
-\code{type = "memory"} is the exception, and is checked here: its \code{warehouse} has
-to be an existing directory, because there is no server to ask later.
+\code{type = "memory"} and \code{type = "directory"} are the exceptions, and are checked
+here: their \code{warehouse} has to be an existing directory, because there is no
+server to ask later.
 }
 \section{Credentials}{
 
@@ -68,7 +87,13 @@ Credentials are read from environment variables, never from arguments:
 \item{\code{ICEBERGR_REST_OAUTH2_SERVER_URI}}{OAuth2 token endpoint.}
 \item{\code{ICEBERGR_REST_SCOPE}}{OAuth2 scope.}
 \item{\code{ICEBERGR_S3_ACCESS_KEY_ID}, \code{ICEBERGR_S3_SECRET_ACCESS_KEY},
-\code{ICEBERGR_S3_SESSION_TOKEN}}{Object storage credentials.}
+\code{ICEBERGR_S3_SESSION_TOKEN}}{S3 credentials. \code{ICEBERGR_S3_REGION} and
+\code{ICEBERGR_S3_ENDPOINT} set the region and a non-AWS endpoint.}
+\item{\code{ICEBERGR_GCS_CREDENTIALS_JSON}, \code{ICEBERGR_GCS_TOKEN},
+\code{ICEBERGR_GCS_PROJECT_ID}}{Google Cloud Storage credentials.}
+\item{\code{ICEBERGR_ADLS_ACCOUNT_NAME}, \code{ICEBERGR_ADLS_ACCOUNT_KEY},
+\code{ICEBERGR_ADLS_SAS_TOKEN}, \code{ICEBERGR_ADLS_CONNECTION_STRING},
+\code{ICEBERGR_ADLS_CLIENT_SECRET}}{Azure Data Lake Storage credentials.}
 }
 
 The standard \verb{AWS_*} variables are a fallback for the \verb{ICEBERGR_S3_*} ones,
@@ -80,8 +105,8 @@ catalog controls each table's \code{location} and may answer with its own
 chose. Set \code{storage = "s3"} if a REST catalog identified by name needs them.
 
 A credential is never sent over an unencrypted connection: an \verb{http://}
-\code{uri} or OAuth2 endpoint is an error whenever any credential property is
-populated. An \code{Authorization}, \code{Proxy-Authorization}, \code{Cookie} or \code{X-Api-Key}
+\code{uri}, OAuth2 endpoint or \code{s3.endpoint} is an error whenever any credential
+property is populated. An \code{Authorization}, \code{Proxy-Authorization}, \code{Cookie} or \code{X-Api-Key}
 header passed as a \code{header.} property counts as one. A loopback address is
 exempt, since developing against a local catalog is ordinary, and
 \code{ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true} overrides the check.
@@ -96,7 +121,7 @@ since a script is the one place it should not be.
 # A local warehouse needs no catalog server and no credentials.
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 catalog
 
 \dontrun{

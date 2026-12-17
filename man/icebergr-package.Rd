@@ -20,12 +20,16 @@ Connect to a catalog with \code{\link[=icebergr_catalog]{icebergr_catalog()}}, o
 
 \section{What is supported}{
 
-A deliberately narrow subset: catalog discovery, schema and partition
-inspection, reads with predicate and projection pushdown, snapshot time
-travel, and append-only writes. Row-level deletes, MERGE, schema evolution
-and partition evolution are not supported, and several of those are absent
-from \code{iceberg-rust} too. \code{\link[=icebergr_spec_support]{icebergr_spec_support()}} reports the full matrix for
-your specific build.
+Catalog and namespace management (REST, AWS Glue, \code{memory}, and a
+\code{directory} catalog for local and shared-filesystem warehouses), schema,
+partition, sort order, reference and file inspection, reads with predicate
+and projection pushdown, snapshot and branch time travel, Arrow streams out,
+partitioned appends that honour the table's write properties, and
+metadata-only maintenance: properties, adding and dropping columns, snapshot
+expiry, format upgrades and sort orders. Overwrites, row-level deletes,
+MERGE and partition evolution need transaction actions \code{iceberg-rust} does
+not have yet. \code{\link[=icebergr_spec_support]{icebergr_spec_support()}} reports the full matrix for your
+specific build.
 }
 
 \section{Credentials}{

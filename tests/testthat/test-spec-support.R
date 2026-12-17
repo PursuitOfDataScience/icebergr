@@ -6,11 +6,12 @@ test_that("spec support reports versions, catalogs and features", {
 
   expect_s3_class(support, "icebergr_spec_support")
   expect_equal(support$spec_versions, c(1L, 2L))
-  expect_equal(support$iceberg_rust_version, "0.10.1")
+  expect_equal(support$iceberg_rust_version, "0.11.0")
   # Both are read out of Cargo.lock by build.rs, so each is a real version and
   # never the "unknown" it falls back to.
   expect_match(support$arrow_version, "^[0-9]+[.][0-9]+[.][0-9]+$")
-  expect_true(all(c("rest", "memory") %in% support$catalogs))
+  expect_true(all(c("rest", "memory", "directory") %in% support$catalogs))
+  expect_true("local" %in% support$storage)
   expect_s3_class(support$features, "tbl_df")
   expect_setequal(names(support$features), c("feature", "supported", "reason"))
 })
@@ -30,10 +31,10 @@ test_that("the things this version deliberately omits are marked unsupported", {
 
   expect_true("MERGE / upsert" %in% unsupported)
   expect_true("Row-level deletes (write)" %in% unsupported)
-  expect_true("Schema evolution" %in% unsupported)
+  expect_true("Rename, retype or reorder columns" %in% unsupported)
   expect_true("Partition evolution" %in% unsupported)
   expect_true("Compaction / maintenance" %in% unsupported)
-  expect_true("dbplyr lazy verbs" %in% unsupported)
+  expect_true("Orphan file removal" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
   expect_true("Hadoop/filesystem catalog" %in% unsupported)
   expect_true("Row limit pushdown" %in% unsupported)
@@ -51,17 +52,15 @@ test_that("an upstream gap is not reported as our scope choice", {
   # have helped.
   expect_match(reason_for("Overwrite writes"), "iceberg-rust")
   expect_match(reason_for("Compaction / maintenance"), "rewrite action")
+  expect_match(reason_for("Partition evolution"), "iceberg-rust")
 
-  # And the converse: partitioned creation *is* available upstream, so that one
-  # really is our scope.
+  # And the converse: orphan file removal is possible with what upstream has,
+  # so that one really is our scope.
   #
-  # Matched on "this version of icebergr" rather than on a version number. This
-  # assertion used to read "icebergr 0.1.0", which made it a tripwire on the
-  # release rather than on the distinction it exists to protect: the reasons said
-  # 0.1.0 all through 0.2.0, and correcting them broke this test. A reason must
-  # still name *us* as the owner of the gap; it must not do so by naming a
-  # version that cannot update itself.
-  expect_match(reason_for("Partitioned table creation"), "this version of icebergr")
+  # Matched on "this version of icebergr" rather than on a version number: a
+  # reason must name *us* as the owner of the gap without naming a version that
+  # cannot update itself.
+  expect_match(reason_for("Orphan file removal"), "this version of icebergr")
   expect_false(any(grepl("icebergr [0-9]+\\.[0-9]+", features$reason)))
 
   # "Not implemented in iceberg-rust" was too blunt for the delete writes: the
@@ -80,20 +79,25 @@ test_that("the core reads and writes are marked supported", {
   expect_true("Projection pushdown" %in% supported)
   expect_true("Snapshot time travel" %in% supported)
   expect_true("Append writes" %in% supported)
+  expect_true("Append to a partitioned table" %in% supported)
+  expect_true("Directory catalog" %in% supported)
+  expect_true("Snapshot expiry" %in% supported)
 })
 
 test_that("build-dependent features resolve to TRUE or FALSE, never NA", {
   support <- icebergr_spec_support()
   features <- support$features
 
-  glue <- features$supported[features$feature == "AWS Glue catalog"]
-  s3 <- features$supported[features$feature == "Object storage (S3)"]
-
-  # These start as NA in the table and must be resolved against the real build.
-  expect_false(is.na(glue))
-  expect_false(is.na(s3))
-  expect_equal(glue, "glue" %in% support$cargo_features)
-  expect_equal(s3, "s3" %in% support$cargo_features)
+  rows <- c(
+    glue = "AWS Glue catalog", s3 = "Object storage (S3)",
+    gcs = "Google Cloud Storage", azure = "Azure Data Lake Storage"
+  )
+  for (feature in names(rows)) {
+    got <- features$supported[features$feature == rows[[feature]]]
+    # These start as NA in the table and must be resolved against the real build.
+    expect_false(is.na(got))
+    expect_equal(got, feature %in% support$cargo_features)
+  }
 })
 
 test_that("spec support prints without error", {

@@ -15,6 +15,8 @@ interchange layer was built against.}
 \item{\code{spec_versions}}{Iceberg table spec versions that can be read and
 written.}
 \item{\code{catalogs}}{Catalog types available in this build.}
+\item{\code{storage}}{Storage backends available in this build: \code{"local"},
+and \code{"s3"}, \code{"gcs"} and \code{"azure"} when compiled in.}
 \item{\code{cargo_features}}{Optional Cargo features compiled in.}
 \item{\code{features}}{A tibble of \code{feature}, \code{supported} and \code{reason}.
 \code{supported} is \code{TRUE}, \code{FALSE}, or \code{NA} for something this build

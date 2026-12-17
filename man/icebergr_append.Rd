@@ -7,25 +7,41 @@
 icebergr_append(
   tbl,
   data,
-  compression = c("zstd", "snappy", "gzip", "lz4", "uncompressed"),
-  properties = NULL
+  compression = NULL,
+  properties = NULL,
+  max_partitions = 1000L,
+  evolve = FALSE
 )
 }
 \arguments{
 \item{tbl}{An \code{icebergr_table} from \code{\link[=icebergr_table]{icebergr_table()}}.}
 
 \item{data}{A data frame, or anything \code{\link[nanoarrow:as_nanoarrow_array_stream]{nanoarrow::as_nanoarrow_array_stream()}}
-accepts, such as an Arrow Table.}
+accepts, such as an Arrow Table, a DuckDB result or another table's scan.
+A stream is written batch by batch, so it need not fit in memory.}
 
-\item{compression}{Parquet compression: \code{"zstd"} (the default), \code{"snappy"},
-\code{"gzip"}, \code{"lz4"} or \code{"uncompressed"}.}
+\item{compression}{Parquet compression: \code{NULL} (the default) uses the table's
+\code{write.parquet.compression-codec} property, which is \code{"zstd"} unless the
+table says otherwise; or one of \code{"zstd"}, \code{"snappy"}, \code{"gzip"}, \code{"lz4"} and
+\code{"uncompressed"} for this append only.}
 
 \item{properties}{Optional named character vector recorded in the new
 snapshot's summary, for provenance. Do not put credentials here: snapshot
 summaries are stored in table metadata and are readable by anyone who can
 read the table. The keys Iceberg writes into a summary itself, such as
 \code{"operation"} and \code{"added-records"}, are refused, since a value for one
-would corrupt the record of what the commit did.}
+would corrupt the record of what the commit did. \code{engine-name} and
+\code{engine-version} are recorded as \code{"icebergr"} and the package version
+unless given here.}
+
+\item{max_partitions}{The most partitions one append may write to, each of
+which holds an open file while the append runs. An append that would exceed
+it is refused before it commits, and its files are removed.}
+
+\item{evolve}{Whether \code{data} may bring columns the table does not have. With
+\code{TRUE}, they are first added to the table as optional columns with
+\code{\link[=icebergr_update_schema]{icebergr_update_schema()}}, in a commit of their own, and the append
+follows. With \code{FALSE} (the default), an unknown column is an error.}
 }
 \value{
 An updated \code{icebergr_table} handle that sees the new snapshot. The
@@ -37,39 +53,62 @@ snapshot. Nothing already in the table is rewritten or removed.
 }
 \details{
 Columns are matched to the table by \emph{name}, not position, so column order in
-\code{data} does not matter. Types are cast where they differ from the table's, and
+\code{data} does not matter. Types are cast where they differ from the table's, a
+value the table's type cannot hold is an error rather than a silent \code{NA}, and
 a column the table does not have is an error rather than being dropped
-silently.
+silently. A character column bound for a \code{uuid} column is parsed, and a
+malformed value is reported with its row.
+
+A partitioned table gets each row's partition values computed with the
+table's transforms, and one set of files per partition.
+
+The table's own \verb{write.*} properties govern the files: the Parquet codec,
+row-group and page sizes, the target file size, and \code{write.data.path} and
+\code{write.object-storage.enabled} for where they go. They are the settings every
+other engine writing the table uses.
 
 Appending zero rows is a no-op: it warns, and returns the table unchanged
 rather than committing an empty snapshot that records that nothing happened.
 
-The table must be unpartitioned. An append to a partitioned table would have
-to compute a partition value for every row, which this version does not do, so
-it is refused before any data is written rather than failing at the commit with
-files already left in the warehouse. Partitioned tables can still be read; see
-\code{\link[=icebergr_partitions]{icebergr_partitions()}} and \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
-
-A table registered with \code{\link[=icebergr_register_table]{icebergr_register_table()}} must also have been
-registered from a metadata file named the way Iceberg names them,
-\verb{<version>-<uuid>.metadata.json}, inside the table's own \code{metadata}
-directory, because a \code{memory} or \code{glue} catalog writes the next one beside it
-and derives its name from that one. Every engine writes files like that; a
-renamed, moved or hand-made one reads fine and is refused here, again before
-anything is written. A REST catalog's server chooses the next location
-itself, so its tables are not held to this.
-
-This is an append. Row-level deletes, overwrites and MERGE are not supported;
-see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
+A failed append leaves nothing behind. Every check that can be made before
+writing is made then; a failure part way, such as a value in a later batch
+that does not fit its column or a commit another writer won, removes the data
+files the append had written.
 }
+\section{Several writers at once}{
+
+A REST catalog's server and a \code{directory} catalog both commit atomically:
+of two appends racing for the same version, one wins and the other is
+retried on top of it, so every row lands. A \code{memory} catalog lives inside one
+R process, so two processes appending through their own \code{memory} catalogs
+cannot see each other's commits. icebergr checks the table's metadata
+directory before and after committing and stops with an error when another
+writer got there first, but cannot close that window completely: give
+parallel jobs on a shared filesystem a \code{directory} catalog.
+
+A table registered with \code{\link[=icebergr_register_table]{icebergr_register_table()}} on a \code{memory} or \code{glue}
+catalog must also have been registered from a metadata file named the way
+Iceberg names them, \verb{<version>-<uuid>.metadata.json}, inside the table's own
+\code{metadata} directory, because those catalogs write the next one beside it and
+derive its name from that one. A renamed, moved or hand-made one reads fine
+and is refused here, before anything is written.
+
+This is an append. Overwrites, row-level deletes and MERGE need transaction
+actions \code{iceberg-rust} does not have yet; see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
+}
+
 \examples{
 warehouse <- tempfile("warehouse")
 dir.create(warehouse)
-catalog <- icebergr_catalog("memory", warehouse = warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "db")
 
 events <- data.frame(id = 1:3, amount = c(1.5, 2.5, 3.5))
 tbl <- icebergr_create_table(catalog, "db.events", events)
 tbl <- icebergr_append(tbl, events)
 icebergr_collect(tbl)
+
+# New columns join the table as optional ones.
+tbl <- icebergr_append(tbl, data.frame(id = 4L, amount = 4.5, note = "late"), evolve = TRUE)
+icebergr_schema(tbl)
 }

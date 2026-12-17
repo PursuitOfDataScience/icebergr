@@ -1,15 +1,15 @@
 [package]
 name = "icebergr"
 publish = false
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 # The floor this package is actually built and tested against. Keep this in sync
 # with SystemRequirements in ../../DESCRIPTION; tools/msrv.R reads that field and
 # is what turns too old a toolchain into a readable error.
 #
-# It sits deliberately *below* what the tree declares. `iceberg`,
-# `iceberg-catalog-rest`, `iceberg-catalog-glue` and `fastnum` each set
-# rust-version = "1.94" under upstream's rolling-MSRV policy, and a few AWS
+# It sits deliberately *below* what the tree declares. iceberg-rust 0.11 sets
+# rust-version = "1.95" under upstream's rolling-MSRV policy (its #3083 says the
+# bump is policy, not a new language feature), `fastnum` 1.94, and a few AWS
 # crates more, but nothing the default build compiles uses a language or library
 # feature newer than this: the whole tree compiles, and the test suite passes,
 # on 1.88. CRAN's oldest macOS builder carries 1.91.1 and its Windows farm 1.92,
@@ -32,10 +32,14 @@ name = "icebergr"
 
 [features]
 default = []
-# Object storage support. Pulls in opendal, which is a substantial subtree, so
-# it is opt-in: a local-filesystem warehouse and a REST catalog serving local
-# paths work without it.
-s3 = ["dep:iceberg-storage-opendal"]
+# Object storage support. Each pulls in opendal, which is a substantial
+# subtree, so they are opt-in: a local-filesystem warehouse and a REST catalog
+# serving local paths work without them. tools/config.R turns all three on for
+# r-universe builds, which have network access, so its binaries reach object
+# storage while the CRAN source package stays within its size budget.
+s3 = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-s3"]
+gcs = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-gcs"]
+azure = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-azdls"]
 # AWS Glue support. Adds the AWS SDK on top of opendal, roughly doubling the
 # dependency count, so it is opt-in too. Without it,
 # icebergr_catalog(type = "glue") returns an informative error rather than
@@ -47,10 +51,12 @@ extendr-api = "0.9"
 
 # Pinned deliberately. iceberg-rust is under active development with breaking
 # changes between minor versions; see ../../FEASIBILITY.md.
-iceberg = "=0.10.1"
-iceberg-catalog-rest = "=0.10.1"
-iceberg-catalog-glue = { version = "=0.10.1", optional = true }
-iceberg-storage-opendal = { version = "=0.10.1", optional = true }
+iceberg = "=0.11.0"
+iceberg-catalog-rest = "=0.11.0"
+iceberg-catalog-glue = { version = "=0.11.0", optional = true }
+# default-features = false so that each storage feature above selects only its
+# own opendal service.
+iceberg-storage-opendal = { version = "=0.11.0", optional = true, default-features = false }
 
 # Must match the arrow version iceberg-rust builds against, or the Arrow types
 # are distinct at the type level and nothing lines up. The "ffi" feature is what
@@ -64,6 +70,15 @@ arrow-cast = "58.4"
 parquet = "58.4"
 
 futures = "0.3"
+# storage.rs and directory.rs implement iceberg-rust's async, typetag-serialised
+# Storage, StorageFactory and Catalog traits. All three crates are already in
+# the tree through iceberg itself.
+async-trait = "0.1"
+bytes = "1"
+typetag = "0.2"
+# Gzipped metadata (write.metadata.compression-codec = gzip) in the directory
+# catalog, whose metadata files icebergr names itself.
+flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 chrono = "0.4"
 # Held below 1.27, which calls `eq_ignore_ascii_case` in a const fn and so needs
@@ -84,6 +99,12 @@ reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "rustls-tls-native-roots",
 ] }
+
+[lints.rust]
+# typetag's registration macro, expanded in storage.rs, tests a `target_os =
+# "qnx"` that rustc's list of known values does not include; the cfg is
+# typetag's, not ours.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
 
 [profile.release]
 lto = true

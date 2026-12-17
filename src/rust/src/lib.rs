@@ -7,11 +7,16 @@
 
 mod arrow_bridge;
 mod catalog;
+mod convert;
+mod directory;
 mod errors;
+mod maintain;
+mod meta;
 mod panic;
 mod predicate;
 mod runtime;
 mod scan;
+mod storage;
 mod table;
 mod write;
 
@@ -29,6 +34,10 @@ fn enabled_features() -> Vec<String> {
     let mut features: Vec<String> = Vec::new();
     #[cfg(feature = "s3")]
     features.push("s3".to_string());
+    #[cfg(feature = "gcs")]
+    features.push("gcs".to_string());
+    #[cfg(feature = "azure")]
+    features.push("azure".to_string());
     #[cfg(feature = "glue")]
     features.push("glue".to_string());
     features
@@ -48,12 +57,27 @@ fn rs_build_info() -> List {
         catalogs = {
             // As above: the only push is cfg-gated behind the glue feature.
             #[allow(unused_mut)]
-            let mut c = vec!["rest".to_string(), "memory".to_string()];
+            let mut c = vec![
+                "rest".to_string(),
+                "memory".to_string(),
+                "directory".to_string(),
+            ];
             #[cfg(feature = "glue")]
             c.push("glue".to_string());
             c
         },
-        object_storage = cfg!(feature = "s3")
+        object_storage = cfg!(feature = "s3"),
+        storage = {
+            #[allow(unused_mut)]
+            let mut s = vec!["local".to_string()];
+            #[cfg(feature = "s3")]
+            s.push("s3".to_string());
+            #[cfg(feature = "gcs")]
+            s.push("gcs".to_string());
+            #[cfg(feature = "azure")]
+            s.push("azure".to_string());
+            s
+        }
     )
 }
 
@@ -82,6 +106,8 @@ extendr_module! {
     use panic;
     use catalog;
     use table;
+    use meta;
+    use maintain;
     use scan;
     use write;
 }

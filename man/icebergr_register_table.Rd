@@ -11,9 +11,11 @@ icebergr_register_table(catalog, table, metadata_location, confine = TRUE)
 
 \item{table}{A table identifier, \code{"namespace.table"}, to register it under.}
 
-\item{metadata_location}{Path to the table's \code{metadata.json}, or its location
-in object storage, such as \code{"s3://bucket/db/events/metadata/..."}. A local
-path has to exist; a remote one is left to the catalog to find.}
+\item{metadata_location}{The table's directory, its \code{metadata} directory, or
+one metadata file in it. Given a directory, the metadata file with the
+highest version is used, which is the table's current state. A location in
+object storage, such as \code{"s3://bucket/db/events/metadata/..."}, has to name
+the file. A local path has to exist.}
 
 \item{confine}{Whether to require \code{metadata_location} to sit inside the
 catalog's own \code{warehouse}. \code{TRUE} (the default) refuses anything outside
@@ -25,17 +27,32 @@ one whose warehouse is in object storage.}
 An \code{icebergr_table} handle.
 }
 \description{
-Points a catalog at a table that already exists on disk, by giving it the
-table's metadata file. This is how a warehouse directory becomes visible to an
-in-process \code{memory} catalog, which keeps no persistent registry of its own.
+Points a catalog at a table that already exists, by giving it the table's
+metadata file or its directory. This is how a warehouse directory becomes
+visible to an in-process \code{memory} catalog, which keeps no persistent registry
+of its own. A \code{directory} catalog needs none of this: it finds every table
+under its warehouse by path.
 }
+\section{Choosing the metadata file}{
+
+Every commit writes a new metadata file, and only the newest describes the
+table as it is. Registering an older one reads an older state, and
+\strong{appending from it forks the table}: the commit derives the next version
+from the old file, and every later commit is lost from the new history. So
+give the directory and let icebergr pick: it chooses by the version number in
+each file's name, never by modification time, which copying, syncing or
+restoring a warehouse reorders. Two files with the same highest version are
+a fork that has already happened, and are refused, naming both. A file that
+is not the newest in its directory is registered with a warning.
+}
+
 \section{Registering a metadata file you did not write}{
 
 A metadata file names its table's \code{location}, its manifest list and every
 data file, all as absolute paths, and registering it makes this package read
 them. Those paths are not constrained by where the metadata file itself sits,
 so a file from a shared drive or an issue attachment can point anywhere on
-disk. With the \code{s3} feature compiled in it can also point at an \verb{s3://} or
+disk. With object storage compiled in it can also point at an \verb{s3://} or
 \verb{https://} location, which turns opening a nominally offline \code{memory}-catalog
 table into an outbound request to a host of its author's choosing.
 
@@ -55,16 +72,9 @@ icebergr_create_namespace(catalog, "db")
 tbl <- icebergr_create_table(catalog, "db.events", data.frame(id = 1:3))
 tbl <- icebergr_append(tbl, data.frame(id = 1:3))
 
-# Iceberg writes one metadata file per commit; the newest is the current
-# state of the table.
-files <- list.files(warehouse,
-  pattern = "metadata\\\\.json$", recursive = TRUE,
-  full.names = TRUE
-)
-newest <- files[order(file.mtime(files))][length(files)]
-
+# The table's directory is enough: the newest metadata file is used.
 reopened <- icebergr_catalog("memory", warehouse = warehouse)
 icebergr_create_namespace(reopened, "db")
-again <- icebergr_register_table(reopened, "db.events", newest)
+again <- icebergr_register_table(reopened, "db.events", file.path(warehouse, "db", "events"))
 icebergr_collect(again)
 }

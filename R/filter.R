@@ -7,7 +7,10 @@
 #
 # A symbol is treated as a column when it names one in the table schema, and
 # otherwise evaluated in the calling environment. That is what lets
-# `filter = year == target_year` work with a local `target_year`.
+# `filter = year == target_year` work with a local `target_year`. The rlang
+# pronouns settle the question explicitly when a name could be either:
+# `.data$year` is always the column and `.env$year` always the local value, and
+# `!!` injects a value or a whole expression built elsewhere.
 
 comparison_ops <- c(
   "==" = "eq", "!=" = "ne",
@@ -18,7 +21,34 @@ comparison_ops <- c(
 # Reversing the operands of an inequality reverses the operator.
 flipped_ops <- c(lt = "gt", lte = "gte", gt = "lt", gte = "lte", eq = "eq", ne = "ne")
 
-#' The table column a symbol names, or NULL
+#' Whether `e` is `.data$name` or `.data[[name]]`
+#' @noRd
+is_data_pronoun <- function(e) {
+  is.call(e) && length(e) == 3L &&
+    (identical(e[[1L]], as.name("$")) || identical(e[[1L]], as.name("[["))) &&
+    identical(e[[2L]], as.name(".data"))
+}
+
+#' The column name a `.data` pronoun names
+#'
+#' `.data[[var]]` evaluates `var` in the caller's environment, which is how a
+#' function takes a column name as a string.
+#' @noRd
+data_pronoun_name <- function(e, env, call) {
+  key <- e[[3L]]
+  if (identical(e[[1L]], as.name("$"))) {
+    return(as.character(key))
+  }
+  if (!is.character(key)) {
+    key <- eval_literal(key, env, call)
+  }
+  if (!is.character(key) || length(key) != 1L || is.na(key)) {
+    abort("`.data[[...]]` must name one column as a string.", call = call)
+  }
+  key
+}
+
+#' The table column a symbol or `.data` pronoun names, or NULL
 #'
 #' Returns the column's spelling *as the table has it*, which is what makes
 #' `case_sensitive = FALSE` work: `iceberg-rust` binds the snapshot-level
@@ -26,7 +56,19 @@ flipped_ops <- c(lt = "gt", lte = "gte", gt = "lt", gte = "lte", eq = "eq", ne =
 #' differently-cased name has to be resolved here rather than left to it.
 #' @noRd
 column_ref <- function(e, columns, case_sensitive = TRUE,
-                       call = rlang::caller_env()) {
+                       call = rlang::caller_env(), env = emptyenv()) {
+  if (is_data_pronoun(e)) {
+    name <- data_pronoun_name(e, env, call)
+    hit <- column_index(name, columns, case_sensitive, call = call)
+    if (is.na(hit)) {
+      unsupported_filter(
+        paste0(encodeString(paste0(".data$", name), quote = "`"), " names no column of the table"),
+        call,
+        hint = paste0("Columns are: ", paste(columns, collapse = ", "), ".")
+      )
+    }
+    return(columns[[hit]])
+  }
   if (!is.symbol(e)) {
     return(NULL)
   }
@@ -41,8 +83,8 @@ unsupported_filter <- function(what, call, hint = NULL) {
       paste0("Cannot push this filter down to Iceberg: ", what, "."),
       i = hint,
       i = paste(
-        "Supported: ==, !=, <, <=, >, >=, &, |, !, %in%, is.na(), is.nan()",
-        "and startsWith()."
+        "Supported: ==, !=, <, <=, >, >=, &, |, !, %in%, is.na(), is.nan(),",
+        "startsWith(), a boolean column on its own, and the .data and .env pronouns."
       ),
       i = "Anything else can be applied in R after icebergr_collect()."
     ),
@@ -68,6 +110,18 @@ expression_vars <- function(e) {
   parts <- as.list(e)
   fn <- parts[[1L]]
   args <- parts[-1L]
+  # `.env$x` and `.data$x` are pronouns, not variables: `.env` says the name is
+  # a local value, and `.data` is handled as a column by data_pronoun_columns().
+  pronoun <- (identical(fn, as.name("$")) || identical(fn, as.name("[["))) &&
+    length(args) >= 1L &&
+    (identical(args[[1L]], as.name(".env")) || identical(args[[1L]], as.name(".data")))
+  if (pronoun) {
+    return(if (identical(fn, as.name("[["))) {
+      unique(unlist(lapply(args[-1L], expression_vars), use.names = FALSE))
+    } else {
+      character()
+    })
+  }
   if (identical(fn, as.name("$")) || identical(fn, as.name("@"))) {
     args <- args[1L]
   }
@@ -87,23 +141,41 @@ expression_vars <- function(e) {
 #' no such variable it failed with "object not found" beside advice saying the
 #' name was not a column when it was one.
 #' @noRd
-value_columns <- function(e, columns, case_sensitive = TRUE) {
+value_columns <- function(e, columns, case_sensitive = TRUE, env = emptyenv(),
+                          call = rlang::caller_env()) {
+  pronouns <- data_pronoun_columns(e, env, call)
   vars <- expression_vars(e)
   if (!length(vars)) {
-    return(character())
+    return(pronouns)
   }
   hit <- if (case_sensitive) {
     vars %in% columns
   } else {
     tolower(vars) %in% tolower(columns)
   }
-  vars[hit]
+  unique(c(pronouns, vars[hit]))
+}
+
+#' Every column a `.data` pronoun names anywhere in `e`
+#' @noRd
+data_pronoun_columns <- function(e, env, call) {
+  if (is_data_pronoun(e)) {
+    return(data_pronoun_name(e, env, call))
+  }
+  if (!is.call(e)) {
+    return(character())
+  }
+  unique(unlist(lapply(as.list(e), data_pronoun_columns, env = env, call = call), use.names = FALSE))
 }
 
 #' @noRd
 eval_literal <- function(e, env, call) {
   value <- tryCatch(
-    eval(e, envir = env),
+    # eval_tidy over an empty data mask rather than eval, so the `.env` pronoun
+    # and an injected quosure resolve the way they do anywhere else in the
+    # tidyverse. The mask holds no columns: a column on the value side has
+    # already been refused by value_columns().
+    rlang::eval_tidy(e, data = list(), env = env),
     error = function(err) {
       abort(
         c(
@@ -123,15 +195,24 @@ eval_literal <- function(e, env, call) {
 
 #' @noRd
 translate_filter <- function(e, columns, env, case_sensitive = TRUE,
-                             call = rlang::caller_env()) {
-  recurse <- function(x) translate_filter(x, columns, env, case_sensitive, call)
-  as_column <- function(x) column_ref(x, columns, case_sensitive, call = call)
+                             call = rlang::caller_env(), booleans = character()) {
+  recurse <- function(x) translate_filter(x, columns, env, case_sensitive, call, booleans)
+  as_column <- function(x) column_ref(x, columns, case_sensitive, call = call, env = env)
+
+  # An injected quosure (`!!q` where q came from enquo() elsewhere) carries its
+  # own environment, which is where its names have to be looked up.
+  if (rlang::is_quosure(e)) {
+    return(translate_filter(
+      rlang::quo_get_expr(e), columns, rlang::quo_get_env(e),
+      case_sensitive, call, booleans
+    ))
+  }
 
   # The value side of a comparison, evaluated in the caller's environment
   # unless it names a column, which no evaluation can turn into a value. See
   # value_columns() for what reading such a name as a local variable did.
   literal <- function(x, whole) {
-    named <- value_columns(x, columns, case_sensitive)
+    named <- value_columns(x, columns, case_sensitive, env = env, call = call)
     if (length(named)) {
       unsupported_filter(
         paste0(
@@ -155,16 +236,26 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
     return(list(op = if (e) "always_true" else "always_false"))
   }
 
-  if (is.symbol(e)) {
-    name <- encodeString(as.character(e), quote = "`")
-    if (!is.null(as_column(e))) {
+  if (is.symbol(e) || is_data_pronoun(e)) {
+    column <- as_column(e)
+    # A boolean column on its own means "where it is TRUE", as it does in R,
+    # where filtering on a logical vector keeps the TRUE rows and drops both
+    # the FALSE and the NA ones; `x == TRUE` keeps exactly those.
+    if (!is.null(column) && column %in% booleans) {
+      return(list(op = "eq", col = column, value = TRUE))
+    }
+    name <- encodeString(if (is.symbol(e)) as.character(e) else deparse1(e), quote = "`")
+    if (!is.null(column)) {
       unsupported_filter(
         paste0(
-          name, " is not a comparison. Iceberg has no boolean-column shorthand; write ",
-          encodeString(paste0(as.character(e), " == TRUE"), quote = "`")
+          name, " is not a comparison, and only a boolean column can stand on its own; write ",
+          "a comparison such as ", encodeString(paste0(column, " > 0"), quote = "`")
         ),
         call
       )
+    }
+    if (is_data_pronoun(e)) {
+      unsupported_filter(paste0(name, " names no column of the table"), call)
     }
     # Not a column, so most likely a filter built elsewhere and held in a
     # variable. `filter` is captured unevaluated, so the variable's name is all
@@ -226,6 +317,12 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
 
   if (fn == "!") {
     inner <- e[[2L]]
+    # `!flag` on a boolean column keeps the FALSE rows, as in R; the NA rows are
+    # dropped either way.
+    flag <- if (is.symbol(inner) || is_data_pronoun(inner)) as_column(inner)
+    if (!is.null(flag) && flag %in% booleans) {
+      return(list(op = "eq", col = flag, value = FALSE))
+    }
     # !is.na(x) is common enough to deserve the direct is_not_null predicate
     # rather than a negated is_null.
     if (is.call(inner) && length(inner) == 2L) {
@@ -320,7 +417,12 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
       )
     }
 
-    if (length(value) != 1L) {
+    # A blob of one is one value of bytes, and so is a raw vector, whatever
+    # its length.
+    if (inherits(value, "blob") && length(value) == 1L) {
+      value <- value[[1L]]
+    }
+    if (!is.raw(value) && length(value) != 1L) {
       unsupported_filter(
         paste0(
           "comparing ", encodeString(column, quote = "`"), " against ",
@@ -396,6 +498,10 @@ iso_utc <- function(v) {
 
 #' @noRd
 json_scalar <- function(v, call = rlang::caller_env()) {
+  # Bytes, for a binary, fixed or uuid column: a raw vector is one value.
+  if (is.raw(v)) {
+    return(paste0('{"bytes":"', paste(format(v), collapse = ""), '"}'))
+  }
   if (length(v) != 1L) {
     abort("Internal error: expected a scalar filter value.", call = call)
   }
@@ -445,6 +551,19 @@ json_scalar <- function(v, call = rlang::caller_env()) {
 
   if (inherits(v, "Date")) {
     return(json_string(format(v, "%Y-%m-%d")))
+  }
+  if (inherits(v, "hms")) {
+    # A time of day as Iceberg spells one, to the microsecond.
+    micros <- round(as.numeric(v, units = "secs") * 1e6)
+    if (micros < 0 || micros >= 86400e6) {
+      abort("A filter compared a time column against a value outside a day.", call = call)
+    }
+    secs <- micros %/% 1e6
+    return(json_string(sprintf(
+      "%02d:%02d:%02d.%06d",
+      as.integer(secs %/% 3600), as.integer(secs %% 3600 %/% 60),
+      as.integer(secs %% 60), as.integer(micros %% 1e6)
+    )))
   }
   if (inherits(v, "POSIXt")) {
     return(json_string(iso_utc(v)))

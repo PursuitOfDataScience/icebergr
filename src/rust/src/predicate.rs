@@ -107,7 +107,12 @@ pub struct BuiltPredicate {
     /// row selection off when this is set. Manifest, file and row-group pruning
     /// all still apply, so what it costs is the last and narrowest pruning stage
     /// on decimal filters only -- against silently returning no rows at all,
-    /// which is the worst way for a filter to be wrong.
+    /// which is the worst way for a filter to be wrong. Still so in 0.11; the
+    /// upstream fix (#3314) is on main only.
+    ///
+    /// Also set for a `uuid` or `fixed` column, whose Parquet
+    /// FIXED_LEN_BYTE_ARRAY page index 0.11's row selection refuses, failing
+    /// the whole scan rather than pruning less.
     pub has_decimal: bool,
 }
 
@@ -126,10 +131,17 @@ pub fn build_predicate(
     // Every one of these resolved while `build` ran, so a failed lookup here is
     // not reachable; treating it as "not a decimal" keeps this from inventing a
     // second place that can reject a filter.
+    // A uuid or fixed column is stored as Parquet FIXED_LEN_BYTE_ARRAY, which
+    // iceberg-rust 0.11's page-index row selection refuses outright
+    // ("unsupported 'FIXED_LEN_BYTE_ARRAY' index type in column_index"), so a
+    // filter on one failed the whole scan. Same remedy as for a decimal.
     let has_decimal = cols.iter().any(|c| {
         matches!(
             reference(c, schema, case_sensitive),
-            Ok((_, PrimitiveType::Decimal { .. }))
+            Ok((
+                _,
+                PrimitiveType::Decimal { .. } | PrimitiveType::Uuid | PrimitiveType::Fixed(_)
+            ))
         )
     });
 
@@ -417,15 +429,34 @@ fn membership(col: &str, values: &[Json], schema: &Schema, cs: bool) -> RResult<
     let (zero, rest): (Vec<Datum>, Vec<Datum>) =
         datums.into_iter().partition(|d| float && is_zero(d));
 
+    // iceberg-rust 0.11's set predicate finds nothing on a byte column: `b IN
+    // (x'0102')` returned no rows where `b = x'0102'` returned one. So a set of
+    // bytes is spelled as the equalities it means, which is the same predicate
+    // to every pruning stage.
+    let bytes = matches!(
+        ty,
+        PrimitiveType::Binary | PrimitiveType::Fixed(_) | PrimitiveType::Uuid
+    );
+
     // An empty set matches nothing, and says so directly rather than letting an
     // empty IN list turn into a scan of everything.
     let mut t = if rest.is_empty() {
         Predicate::AlwaysFalse
+    } else if bytes {
+        rest.iter()
+            .map(|d| r.clone().equal_to(d.clone()))
+            .reduce(|a, b| a.or(b))
+            .unwrap_or(Predicate::AlwaysFalse)
     } else {
         r.clone().is_in(rest.clone())
     };
     let mut f = if rest.is_empty() {
         Predicate::AlwaysTrue
+    } else if bytes {
+        rest.iter()
+            .map(|d| r.clone().not_equal_to(d.clone()))
+            .reduce(|a, b| a.and(b))
+            .unwrap_or(Predicate::AlwaysTrue)
     } else {
         r.clone().is_not_in(rest)
     };
@@ -674,14 +705,56 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
                 .map_err(|e| ctx("invalid decimal", e))?
         }
 
-        PrimitiveType::Time | PrimitiveType::Binary | PrimitiveType::Fixed(_) => {
+        // iceberg-rust 0.11's row filter cannot turn a time literal into Arrow
+        // ("Converting datum from type Time to arrow not supported yet"), so a
+        // pushed-down comparison would fail the scan; refused here instead,
+        // where the message can say what to do.
+        PrimitiveType::Time => {
             return Err(RError::Other(format!(
-                "filtering on column {col:?} (Iceberg type {ty}) is not supported. \
-                 Select the column and filter it in R instead; \
-                 icebergr_spec_support() lists what this build does support."
+                "filtering on the time column {col:?} is not supported: iceberg-rust 0.11 \
+                 cannot evaluate a time literal. Select the column and filter it in R \
+                 after collecting."
             )));
         }
+        // A raw vector or a blob arrives as {"bytes": "<hex>"}.
+        PrimitiveType::Binary | PrimitiveType::Fixed(_) => {
+            let bytes = bytes_literal(value, col, ty)?;
+            match ty {
+                PrimitiveType::Fixed(n) => {
+                    if bytes.len() as u64 != *n {
+                        return Err(RError::Other(format!(
+                            "column {col:?} is fixed[{n}], so it can only equal a value of \
+                             exactly {n} bytes, not {}.",
+                            bytes.len()
+                        )));
+                    }
+                    Datum::fixed(bytes)
+                }
+                _ => Datum::binary(bytes),
+            }
+        }
     })
+}
+
+/// The bytes of a raw-vector literal, sent by R as `{"bytes": "<hex>"}`.
+fn bytes_literal(value: &Json, col: &str, ty: &PrimitiveType) -> RResult<Vec<u8>> {
+    let hex = value.get("bytes").and_then(|b| b.as_str()).ok_or_else(|| {
+        RError::Other(format!(
+            "column {col:?} is {ty}, so it compares with a raw vector or a blob, not {value}."
+        ))
+    })?;
+    if hex.len() % 2 != 0 {
+        return Err(RError::Other(
+            "internal error: odd-length hex literal".to_string(),
+        ));
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&hex[i..i + 2], 16)
+                .map_err(|_| RError::Other("internal error: invalid hex literal".to_string()))
+        })
+        .collect()
 }
 
 /// Report a timestamp literal that would not parse.

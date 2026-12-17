@@ -475,7 +475,9 @@ test_that("random filters return exactly the rows R's own evaluation does", {
         return(atom())
       }
       if (r < 0.65) {
-        return(call("!", generate(depth + 1L)))
+        # Parenthesised, because `!!x` is rlang's injection operator in a
+        # captured filter, as it is in dplyr, while `!(!x)` is a negation.
+        return(call("!", call("(", generate(depth + 1L))))
       }
       call(if (r < 0.85) "&" else "|", generate(depth + 1L), generate(depth + 1L))
     }
@@ -558,7 +560,9 @@ test_that("random filters over older files agree with R as well", {
         return(atom())
       }
       if (r < 0.65) {
-        return(call("!", generate(depth + 1L)))
+        # Parenthesised, because `!!x` is rlang's injection operator in a
+        # captured filter, as it is in dplyr, while `!(!x)` is a negation.
+        return(call("!", call("(", generate(depth + 1L))))
       }
       call(if (r < 0.85) "&" else "|", generate(depth + 1L), generate(depth + 1L))
     }

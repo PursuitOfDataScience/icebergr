@@ -1,7 +1,7 @@
 Package: icebergr
 Type: Package
 Title: Read and Write 'Apache Iceberg' Tables
-Version: 0.2.0
+Version: 0.3.0
 Authors@R:
     c(person(given = "Youzhi",
              family = "Yu",
@@ -13,13 +13,15 @@ Authors@R:
 Description: A native client for 'Apache Iceberg', the open table format used by
     'Snowflake', 'Databricks', 'BigQuery', 'AWS' and 'Dremio'. Rather than
     reaching 'Iceberg' through a query engine such as 'DuckDB', this package
-    talks to it directly: it connects to REST and 'AWS Glue' catalogs, lists
-    namespaces and tables, reads the schema and partition specification of a
-    table, scans data with predicates and projections pushed down, travels back
-    through snapshot history, and appends new data. 'Apache Arrow' is the
-    interchange layer throughout, so scan results arrive in R without a
-    serialisation round trip. Built on 'iceberg-rust', the Apache-governed
-    'Rust' implementation, via 'extendr'.
+    talks to it directly: it connects to REST and 'AWS Glue' catalogs, or uses
+    a local directory as one; manages namespaces and tables; reads the schema,
+    partitioning, files and history of a table; scans data with predicates and
+    projections pushed down, as a data frame or as an 'Arrow' stream; travels
+    back through snapshots, branches and tags; writes partitioned appends; and
+    maintains tables, from properties and columns to snapshot expiry.
+    'Apache Arrow' is the interchange layer throughout, so scan results arrive
+    in R without a serialisation round trip. Built on 'iceberg-rust', the
+    Apache-governed 'Rust' implementation, via 'extendr'.
     Supports table spec versions 1 and 2; see the 'README' for the full matrix
     of supported and unsupported features. This is a community package, not
     affiliated with or endorsed by The Apache Software Foundation; 'Apache',
@@ -35,16 +37,21 @@ Roxygen: list(markdown = TRUE)
 Depends:
     R (>= 4.2)
 Imports:
-    nanoarrow (>= 0.4.0),
+    nanoarrow (>= 0.8.0),
     rlang (>= 1.1.0),
-    tibble
+    tibble,
+    utils
 Suggests:
     bit64,
+    blob,
     dplyr,
+    hms,
     knitr,
     rmarkdown,
     testthat (>= 3.1.7),
+    tidyselect (>= 1.2.0),
     vctrs,
+    webfakes,
     withr (>= 2.3.0)
 Config/testthat/edition: 3
 Config/Needs/website: rmarkdown

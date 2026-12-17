@@ -267,6 +267,48 @@ test_that("a filter held in a variable is told how to pass it, not to add == TRU
   f <- quote(id > 1)
   expect_error(tr(f), "not a column of the table", class = "icebergr_unsupported_filter")
   expect_error(tr(f), "do.call")
-  # A column still gets the column advice.
-  expect_error(tr(flag), "flag == TRUE")
+  # A column that is not boolean gets the column advice.
+  expect_error(tr(flag), "only a boolean column can stand on its own")
+})
+
+test_that("a boolean column on its own keeps the rows where it is TRUE", {
+  bool <- function(expr, env = parent.frame()) {
+    translate_filter(substitute(expr), columns, env, booleans = "flag")
+  }
+  expect_equal(bool(flag), list(op = "eq", col = "flag", value = TRUE))
+  expect_equal(bool(!flag), list(op = "eq", col = "flag", value = FALSE))
+  expect_equal(
+    bool(flag & id > 1),
+    list(op = "and", args = list(
+      list(op = "eq", col = "flag", value = TRUE),
+      list(op = "gt", col = "id", value = 1)
+    ))
+  )
+})
+
+test_that("the .data and .env pronouns settle column against variable", {
+  id <- 10
+  # A bare name that is a column is the column...
+  expect_equal(tr(id > 5)$col, "id")
+  # ...and .env reaches the variable of the same name, which a bare name cannot.
+  expect_equal(tr(.data$id > .env$id), list(op = "gt", col = "id", value = 10))
+  expect_equal(tr(.data[["amount"]] <= 3)$col, "amount")
+  which_col <- "label"
+  expect_equal(tr(.data[[which_col]] == "a")$col, "label")
+  expect_error(tr(.data$nope > 1), "names no column", class = "icebergr_unsupported_filter")
+  # A pronoun column on the value side is a column comparison, refused.
+  expect_error(tr(id > .data$amount), "never with another column")
+})
+
+test_that("!! injects a value or a whole expression", {
+  cutoff <- 3
+  expect_equal(
+    translate_filter(rlang::expr(id > !!cutoff), columns, environment()),
+    list(op = "gt", col = "id", value = 3)
+  )
+  built <- rlang::quo(amount < 2)
+  expect_equal(
+    translate_filter(rlang::expr(id > 1 & !!built), columns, environment())$args[[2]],
+    list(op = "lt", col = "amount", value = 2)
+  )
 })

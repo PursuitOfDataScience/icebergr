@@ -45,7 +45,7 @@
 #' icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]]))
 #' @export
 icebergr_snapshots <- function(tbl) {
-  check_table(tbl)
+  tbl <- live_table(tbl)
   raw <- rs_table_snapshots(tbl$ptr)
 
   out <- tibble::tibble(
@@ -158,4 +158,38 @@ snapshot_as_of <- function(tbl, as_of, call = rlang::caller_env()) {
   # where the timestamps and the order disagree it is the order that says which
   # snapshot superseded which.
   log$snapshot_id[[eligible[[length(eligible)]]]]
+}
+
+#' The snapshot a branch was at, at a given time
+#'
+#' A branch other than `main` has no snapshot log of its own; its history is
+#' the chain of parents from its head. So the answer is the newest ancestor of
+#' `head` committed at or before `as_of`.
+#' @noRd
+snapshot_as_of_on <- function(tbl, head, as_of, call = rlang::caller_env()) {
+  if (!inherits(as_of, "POSIXt") && !inherits(as_of, "Date")) {
+    abort("`as_of` must be a POSIXct or Date.", call = call)
+  }
+  if (length(as_of) != 1L || is.na(as_of)) {
+    abort("`as_of` must be a single non-missing time.", call = call)
+  }
+  target <- if (inherits(as_of, "Date")) as.POSIXct(as_of, tz = "UTC") else as.POSIXct(as_of)
+  target_ms <- as.numeric(target) * 1000
+  raw <- rs_table_snapshots(tbl$ptr)
+  at <- head
+  while (!is.na(at)) {
+    i <- match(at, raw$snapshot_id)
+    if (is.na(i)) break
+    if (raw$timestamp_ms[[i]] <= target_ms) {
+      return(at)
+    }
+    at <- raw$parent_snapshot_id[[i]]
+  }
+  abort(
+    paste0(
+      "That reference has no snapshot at or before ",
+      format(target, "%Y-%m-%d %H:%M:%S", tz = "UTC"), " UTC."
+    ),
+    call = call
+  )
 }

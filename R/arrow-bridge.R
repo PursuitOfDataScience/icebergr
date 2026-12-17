@@ -20,7 +20,7 @@ ptr_addr <- function(x) {
   format(nanoarrow::nanoarrow_pointer_addr_chr(x))
 }
 
-#' Normalise POSIXct columns to UTC
+#' Normalise R date-times and times into the forms Iceberg accepts
 #'
 #' Iceberg's `timestamptz` is UTC by definition, and `iceberg-rust` accepts only
 #' `Timestamp(unit, None)` or `Timestamp(unit, "UTC" | "+00:00")` when it
@@ -33,33 +33,93 @@ ptr_addr <- function(x) {
 #'
 #' Every `POSIXct` is relabelled, not only those carrying a zone. A `POSIXct`
 #' with no `tzone`, or with `""`, is R's "local time is implied" form, and
-#' nanoarrow resolves that to the *session's* zone -- `Timestamp(us,
-#' "America/Chicago")` on a machine in Chicago -- rather than to a zone-less
-#' Arrow timestamp. Leaving it alone would therefore not produce Iceberg's
-#' zone-less `timestamp`; it would produce a schema Iceberg refuses, and one
-#' whose Iceberg type depended on where the machine happened to be.
+#' nanoarrow resolves that to the *session's* zone rather than to a zone-less
+#' Arrow timestamp, so leaving it alone would produce a schema Iceberg refuses.
 #'
-#' Recursive, because a `struct` is a data frame column and a `POSIXct` one level
-#' down needs this every bit as much as a top-level one -- and silently: a naive
-#' `POSIXct` inside a struct reached nanoarrow as the session's zone, so
-#' `icebergr_create_table()` failed with "Unsupported Arrow data type:
-#' Timestamp(us, \"America/Chicago\")" on the same data frame that works on a
-#' machine set to UTC. `list` and `map` are deliberately not descended into, for
-#' the same reason `rewrite_int64()` leaves them alone: their columns are not
-#' data frames, so there is no column to substitute.
+#' A `POSIXlt`, which a tibble keeps as it is, is converted to the `POSIXct` of
+#' the same instant first: nanoarrow would otherwise infer it as a struct of its
+#' components, and a table created from one got `struct<sec, min, hour, ...>`
+#' where a timestamp belonged.
+#'
+#' An `hms` time of day is converted to microseconds since midnight, Iceberg's
+#' `time`: nanoarrow infers milliseconds, a unit `iceberg-rust` does not accept,
+#' so a table could not be created from one. A plain `difftime` is a duration,
+#' which Iceberg has no type for, and is refused with the alternatives.
+#'
+#' Recursive, because a `struct` is a data frame column and a column one level
+#' down needs this every bit as much as a top-level one. `list` and `map` are
+#' deliberately not descended into, for the same reason `rewrite_int64()` leaves
+#' them alone: their columns are not data frames, so there is no column to
+#' substitute.
 #' @noRd
-normalise_timestamps <- function(x) {
+normalise_timestamps <- function(x, call = rlang::caller_env()) {
   if (!is.data.frame(x)) {
     return(x)
   }
   for (nm in names(x)) {
-    if (inherits(x[[nm]], "POSIXct")) {
-      attr(x[[nm]], "tzone") <- "UTC"
-    } else if (is.data.frame(x[[nm]])) {
-      x[[nm]] <- normalise_timestamps(x[[nm]])
+    col <- x[[nm]]
+    if (inherits(col, "POSIXlt")) {
+      col <- as.POSIXct(col)
+    }
+    if (inherits(col, "POSIXct")) {
+      attr(col, "tzone") <- "UTC"
+      x[[nm]] <- col
+    } else if (inherits(col, "hms")) {
+      check_time_of_day(col, nm, call)
+    } else if (inherits(col, "difftime")) {
+      abort(
+        c(
+          paste0("Column `", nm, "` is a difftime, a duration, and Iceberg has no duration type."),
+          i = "For a time of day, use hms::as_hms(); for a duration, store a number of seconds."
+        ),
+        call = call
+      )
+    } else if (is.data.frame(col)) {
+      x[[nm]] <- normalise_timestamps(col, call)
     }
   }
   x
+}
+
+#' Refuse an `hms` value Iceberg's `time` cannot hold: it is a time of day
+#' @noRd
+check_time_of_day <- function(x, name, call) {
+  secs <- as.numeric(x, units = "secs")
+  bad <- !is.na(secs) & (secs < 0 | secs >= 86400)
+  if (any(bad)) {
+    abort(
+      c(
+        paste0(
+          "Column `", name, "` holds ", sum(bad), " value(s) outside a day, ",
+          "such as ", format(x[bad][[1L]]), "."
+        ),
+        i = "Iceberg's `time` is a time of day, from 00:00:00 to 23:59:59.999999."
+      ),
+      call = call
+    )
+  }
+  invisible(NULL)
+}
+
+#' The inferred schema of `x`, with every `hms` column as `time64[us]`
+#'
+#' nanoarrow infers `hms` as `time32[ms]`, a unit `iceberg-rust` does not accept
+#' for Iceberg's `time`, which is microseconds; given `time64[us]` it converts
+#' the values itself. Recursive through structs, like the rest of this file.
+#' @noRd
+data_schema <- function(x, schema = nanoarrow::infer_nanoarrow_schema(x)) {
+  if (!is.data.frame(x)) {
+    return(schema)
+  }
+  for (nm in names(x)) {
+    col <- x[[nm]]
+    if (inherits(col, "hms")) {
+      schema$children[[nm]] <- nanoarrow::na_time64("us")
+    } else if (is.data.frame(col)) {
+      schema$children[[nm]] <- data_schema(col, schema$children[[nm]])
+    }
+  }
+  schema
 }
 
 #' Export an R object's schema so Rust can read it
@@ -72,7 +132,7 @@ export_schema <- function(x) {
   schema <- if (inherits(x, "nanoarrow_schema")) {
     x
   } else {
-    nanoarrow::infer_nanoarrow_schema(normalise_timestamps(x))
+    data_schema(normalise_timestamps(x))
   }
   list(schema = schema, addr = ptr_addr(schema))
 }
@@ -80,7 +140,12 @@ export_schema <- function(x) {
 #' Export an R data frame as an Arrow stream Rust can consume
 #' @noRd
 export_stream <- function(x) {
-  stream <- nanoarrow::as_nanoarrow_array_stream(normalise_timestamps(x))
+  x <- normalise_timestamps(x)
+  stream <- if (is.data.frame(x)) {
+    nanoarrow::as_nanoarrow_array_stream(x, schema = data_schema(x))
+  } else {
+    nanoarrow::as_nanoarrow_array_stream(x)
+  }
   list(stream = stream, addr = ptr_addr(stream))
 }
 
@@ -187,15 +252,109 @@ canonicalise_utc <- function(x) {
   x
 }
 
+#' The conversion prototype for a scan's schema
+#'
+#' Starts from nanoarrow's own inference and changes only what it gets wrong
+#' for Iceberg: `int64` as `integer64` (exact past 2^53), and, when asked,
+#' `decimal` as character (exact at any precision). `NULL` means nothing needed
+#' changing.
+#' @noRd
+collect_ptype <- function(schema, decimal = "double") {
+  ptype <- int64_ptype(schema)
+  if (decimal == "character") {
+    base <- if (is.null(ptype)) {
+      tryCatch(nanoarrow::infer_nanoarrow_ptype(schema), error = function(e) NULL)
+    } else {
+      ptype
+    }
+    rewritten <- rewrite_decimal(base, schema$children)
+    if (!is.null(rewritten)) ptype <- rewritten
+  } else {
+    wide <- decimal_columns(schema)
+    if (length(wide)) note_decimal_precision(wide)
+  }
+  ptype
+}
+
+#' Decimal columns, at any depth through structs, whose precision a double
+#' cannot hold, as "path (precision)" labels
+#' @noRd
+decimal_columns <- function(schema, prefix = "") {
+  out <- character()
+  for (child in schema$children) {
+    path <- paste0(prefix, child$name)
+    fmt <- child$format
+    if (startsWith(fmt, "d:")) {
+      precision <- as.integer(strsplit(sub("^d:", "", fmt), ",")[[1L]][[1L]])
+      if (!is.na(precision) && precision > 15L) {
+        out <- c(out, paste0(path, " (decimal ", precision, ")"))
+      }
+    } else if (identical(fmt, "+s")) {
+      out <- c(out, decimal_columns(child, paste0(path, ".")))
+    }
+  }
+  out
+}
+
+#' Say, once per column and session, that a wide decimal became a double
+#' @noRd
+note_decimal_precision <- function(labels) {
+  new <- setdiff(labels, the$decimal_noted)
+  if (!length(new)) {
+    return(invisible(NULL))
+  }
+  the$decimal_noted <- c(the$decimal_noted, new)
+  rlang::inform(c(
+    paste0(
+      "Decimal column(s) ", paste(new, collapse = ", "),
+      " read as double, which keeps about 15 significant digits."
+    ),
+    i = "Use `decimal = \"character\"`, or options(icebergr.decimal = \"character\"), for exact values."
+  ))
+}
+
+#' Retype the decimal columns of a prototype as character, at any depth
+#' @noRd
+rewrite_decimal <- function(ptype, children) {
+  if (!is.data.frame(ptype) || length(children) != length(ptype)) {
+    return(NULL)
+  }
+  changed <- FALSE
+  for (i in seq_along(children)) {
+    fmt <- children[[i]]$format
+    if (startsWith(fmt, "d:")) {
+      ptype[[i]] <- character()
+      changed <- TRUE
+    } else if (identical(fmt, "+s")) {
+      nested <- rewrite_decimal(ptype[[i]], children[[i]]$children)
+      if (!is.null(nested)) {
+        ptype[[i]] <- nested
+        changed <- TRUE
+      }
+    }
+  }
+  if (changed) ptype else NULL
+}
+
+#' Convert one array with a prototype, or nanoarrow's defaults
+#' @noRd
+convert_batch <- function(array, ptype) {
+  if (is.null(ptype)) {
+    nanoarrow::convert_array(array)
+  } else {
+    nanoarrow::convert_array(array, to = ptype)
+  }
+}
+
 #' Materialise an Arrow stream into a tibble
 #'
 #' `limit` stops pulling batches once enough rows have been seen. That is not
 #' predicate pushdown -- the scan is still planned over the same files -- but it
 #' does avoid decoding batches nobody asked for.
 #' @noRd
-collect_stream <- function(stream, limit = NULL) {
+collect_stream <- function(stream, limit = NULL, decimal = "double") {
   schema <- stream$get_schema()
-  ptype <- int64_ptype(schema)
+  ptype <- collect_ptype(schema, decimal = decimal)
 
   as_tbl <- function(x) tibble::as_tibble(canonicalise_utc(x))
 
@@ -234,11 +393,7 @@ collect_stream <- function(stream, limit = NULL) {
   repeat {
     array <- stream$get_next()
     if (is.null(array)) break
-    piece <- if (is.null(ptype)) {
-      nanoarrow::convert_array(array)
-    } else {
-      nanoarrow::convert_array(array, to = ptype)
-    }
+    piece <- convert_batch(array, ptype)
     chunks[[length(chunks) + 1L]] <- piece
     seen <- seen + nrow(piece)
     if (seen >= limit) break
@@ -248,7 +403,19 @@ collect_stream <- function(stream, limit = NULL) {
     return(as_tbl(no_rows()))
   }
 
-  out <- if (length(chunks) == 1L) chunks[[1L]] else do.call(rbind, chunks)
+  out <- if (length(chunks) == 1L) chunks[[1L]] else bind_chunks(chunks)
   if (nrow(out) > limit) out <- out[seq_len(limit), , drop = FALSE]
   as_tbl(out)
+}
+
+#' Row-bind converted batches
+#'
+#' vctrs when it is installed, which binds once and keeps every column class;
+#' otherwise base `rbind()`, which has to reallocate for each batch.
+#' @noRd
+bind_chunks <- function(chunks) {
+  if (requireNamespace("vctrs", quietly = TRUE)) {
+    return(vctrs::vec_rbind(!!!chunks))
+  }
+  do.call(rbind, chunks)
 }

@@ -16,6 +16,14 @@
 
   s3_register("dplyr::collect", "icebergr_scan", function(x, ...) icebergr_collect(x, ...))
   s3_register("dplyr::collect", "icebergr_table", function(x, ...) icebergr_collect(x, ...))
+  for (cls in c("icebergr_scan", "icebergr_table")) {
+    s3_register("dplyr::filter", cls, dplyr_filter)
+    s3_register("dplyr::select", cls, dplyr_select)
+    s3_register("dplyr::slice_head", cls, dplyr_slice_head)
+    s3_register("dplyr::pull", cls, dplyr_pull)
+    s3_register("dplyr::count", cls, dplyr_count)
+    s3_register("dplyr::tbl_vars", cls, dplyr_tbl_vars)
+  }
   invisible()
 }
 

@@ -158,10 +158,11 @@ test_that("an object-storage location is left to the catalog, not refused as mis
     icebergr_register_table(catalog, "db.events", remote),
     "outside the catalog's warehouse"
   )
-  # A directory is not a metadata file.
+  # A directory is searched for the table's newest metadata file, and one
+  # that holds none says so.
   expect_error(
     icebergr_register_table(catalog, "db.events", warehouse),
-    "No metadata file"
+    "No Iceberg metadata file"
   )
 })
 

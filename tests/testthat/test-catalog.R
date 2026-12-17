@@ -230,7 +230,7 @@ test_that("an unpartitioned table reports zero partition fields", {
   expect_equal(nrow(parts), 0L)
   expect_named(
     parts,
-    c("spec_id", "field_id", "name", "transform", "source_id", "source_name")
+    c("spec_id", "field_id", "name", "transform", "source_id", "source_name", "is_default")
   )
 })
 
@@ -264,7 +264,7 @@ test_that("a partitioned table's spec is reported, source names and all", {
   expect_output(print(tbl), "partitioned by: identity(event), month(day)", fixed = TRUE)
 })
 
-test_that("appending to a partitioned table is refused before anything is written", {
+test_that("an append to a table another engine partitioned computes its partition values", {
   warehouse <- withr::local_tempdir("partitioned")
   catalog <- icebergr_catalog("memory", warehouse = warehouse)
   icebergr_create_namespace(catalog, "db")
@@ -275,20 +275,17 @@ test_that("appending to a partitioned table is refused before anything is writte
     list(source_id = 2L, field_id = 1000L, transform = "identity", name = "event_part")
   ))
 
-  rows <- data.frame(id = 1:2L, event = c("a", "b"), day = as.Date("2024-01-01") + 0:1)
-  before <- list.files(warehouse, pattern = "\\.parquet$", recursive = TRUE)
+  rows <- data.frame(id = 1:4L, event = c("a", "b", "a", "b"), day = as.Date("2024-01-01") + 0:3)
+  tbl <- icebergr_append(tbl, rows)
 
-  # It used to get as far as the commit -- "Partition value is not compatible with
-  # partition type" -- with the Parquet files already in the warehouse and nothing
-  # referencing them.
-  expect_error(icebergr_append(tbl, rows), "partitioned by identity(event)", fixed = TRUE)
-  expect_error(icebergr_append(tbl, rows), "unpartitioned tables")
+  # One directory and one file per partition value, named the Hive way.
+  files <- list.files(warehouse, pattern = "\\.parquet$", recursive = TRUE)
+  expect_setequal(basename(dirname(files)), c("event_part=a", "event_part=b"))
+  expect_equal(nrow(icebergr_collect(tbl)), 4L)
 
-  after <- list.files(warehouse, pattern = "\\.parquet$", recursive = TRUE)
-  expect_equal(after, before)
-
-  # Reading one is still fine; only writing is refused.
-  expect_equal(nrow(icebergr_collect(tbl)), 0L)
+  plan <- icebergr_scan_plan(icebergr_scan(tbl, filter = event == "a"))
+  expect_equal(plan$partition, "event_part=a")
+  expect_equal(sum(plan$record_count), 2)
 })
 
 test_that("a metadata file Iceberg cannot name a successor for is refused early", {
