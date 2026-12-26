@@ -41,7 +41,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.draft", data.frame(id = 1:3))
 #> <icebergr_table>
 #>   table:    db.draft
-#>   location: /tmp/RtmpnCiLtA/warehouse28fbff2a73a/db/draft
+#>   location: /tmp/Rtmp74lJon/warehouse2c1928c75b40/db/draft
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

@@ -230,6 +230,21 @@
 <td>Selects a table’s own column where a metadata column has the same name, such as <code>_file</code>
 </td>
 <td></td>
+</tr><tr><td><code>a93345fb</code></td>
+<td>Reads and filters timestamps in the unit and zone that a file has, and refuses a file’s column of another type instead of reading it as null</td>
+<td>issues #3616, #3617</td>
+</tr><tr><td><code>8ab3e685</code></td>
+<td>Names the file in every error of reading one, and says when it is not Parquet</td>
+<td></td>
+</tr><tr><td><code>d098143e</code></td>
+<td>Says which format version or type in a table’s metadata it does not know</td>
+<td></td>
+</tr><tr><td><code>be778550</code></td>
+<td>Gives a file bounds that cover all of its row groups, long text included</td>
+<td>#3537</td>
+</tr><tr><td><code>fdd4c504</code></td>
+<td>Changes the properties of a namespace on a REST catalog</td>
+<td>#3937</td>
 </tr></tbody></table><p><code>src/rust/vendor-config.toml</code> names the same repository and revision, because cargo replaces a git source only by an entry that matches it exactly. <code>tools/vendor.R</code> checks that it does.</p>
 <p><strong>Moving to another revision.</strong> Push it to the fork, put it in <code>Cargo.toml</code> (four times) and <code>vendor-config.toml</code>, run <code>cargo update</code> for the four crates, and set <code>AFTER_RELEASE</code> in <code>build.rs</code> if a release has come out since. <strong>A revision that a CRAN release was built from is tagged <code>icebergr-&lt;version&gt;</code> in the fork and is never removed</strong>, or that release could no longer be built with its optional features.</p>
 <p><strong>When upstream releases what is above</strong>, go back to the release on crates.io: four version numbers in <code>Cargo.toml</code>, and no git entry in <code>vendor-config.toml</code>. <code>tools/config.R</code> then needs only crates.io to answer.</p>

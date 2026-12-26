@@ -99,9 +99,9 @@ icebergr_collect(orders, decimal = "character")
 #>      id item    amount day       
 #>   <int> <chr>   <chr>  <date>    
 #> 1     4 grinder 60.00  2026-08-01
-#> 2     1 mug     9.50   2026-06-30
-#> 3     2 kettle  42.00  2026-07-01
-#> 4     3 mug     9.50   2026-07-02
+#> 2     2 kettle  42.00  2026-07-01
+#> 3     3 mug     9.50   2026-07-02
+#> 4     1 mug     9.50   2026-06-30
 ```
 
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
@@ -117,7 +117,7 @@ prunes on:
 
 plan <- icebergr_scan_plan(icebergr_scan(orders, filter = day >= as.Date("2026-07-01")))
 plan$partition
-#> [1] "day_month=2026-07" "day_month=2026-08"
+#> [1] "day_month=2026-08" "day_month=2026-07"
 ```
 
 Two of the three monthly partitions were planned; the June file was

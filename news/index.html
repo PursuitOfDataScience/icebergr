@@ -41,7 +41,7 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
-<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with fourteen small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see the first part of “Bug fixes”.</p>
+<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with the small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see “Bug fixes”.</p>
 <div class="section level3">
 <h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
 <ul><li>
@@ -67,6 +67,8 @@
 <ul><li>
 <strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code> and <code>icebergr_http_error</code>, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
 <li>An error from a server says what the server said, and no longer prints its headers and its whole answer. They are in the condition, as <code>status</code>, <code>headers</code> and <code>response</code>.</li>
+<li>
+<strong>A table that icebergr cannot read says why</strong>, that its data is intact, and what does read it: one with ORC or Avro files, of a format version or with a type that is newer than this release, or encrypted. It used to look like a damaged file.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
@@ -74,6 +76,8 @@
 <h4 id="filters-and-appends-that-gave-wrong-answers-development-version">Filters and appends that gave wrong answers<a class="anchor" aria-label="anchor" href="#filters-and-appends-that-gave-wrong-answers-development-version"></a></h4>
 <ul><li>
 <strong><code>filter = x == v</code> on a <code>double</code> column missed about one value in five</strong>, and <code>%in%</code> as well, whenever <code>v</code> has many digits, such as <code>0.1 + 0.2</code>: the number was read back one unit off in its last place on the way to the scan. 0.3.0 and earlier have this bug.</li>
+<li>
+<strong>A filter could lose every row of a large append with long text in it.</strong> Where some values of a text column are longer than 64 bytes and an append has more than 1,048,576 rows, the file could be given the bounds of its shorter values only, and then <code>x == "a"</code> found nothing. Other engines skip such a file as well, so write a large append of long text that 0.3.0 or earlier made once more.</li>
 <li>
 <strong><code>limit</code> was ignored when a scan was appended, streamed or read in batches</strong>: <code>icebergr_append(tbl, icebergr_scan(other, limit = 5))</code> copied the whole table.</li>
 <li><strong>Lists of 64-bit integers were stored as zeros.</strong></li>
@@ -100,6 +104,9 @@
 <strong>A filter on a widened column dropped rows</strong> (<code>int</code> to <code>long</code>, <code>float</code> to <code>double</code>) from every file written before the change, and <code><a href="../reference/icebergr_count.html">icebergr_count()</a></code> counted without them.</li>
 <li>
 <strong>Tables migrated from Hive, or built with Spark’s <code>add_files</code></strong>: a filter on the partition column found nothing, old <code>INT96</code> timestamps read as <code>NA</code>, and nested columns as <code>NULL</code>.</li>
+<li>
+<strong>Files with timestamps in milliseconds or nanoseconds</strong>, which <code>add_files</code> takes as they are: a filter lost their rows, and the column was refused or read as 1970.</li>
+<li>A file whose column has another type than the table says is an error that names both. The column used to read as <code>NA</code>.</li>
 <li>A column with a default value, in format version 3, was filtered as if it were <code>NA</code> in the files older than the column.</li>
 <li>A filter on a time before 1970 lost rows from the last second of a day, where the table is partitioned by <code>day()</code>. That includes tables written by icebergr.</li>
 <li>
@@ -117,6 +124,10 @@
 <li>
 <strong>A field added inside a struct made the whole column unreadable</strong>, whether <code>icebergr_update_schema(parent =)</code> or another engine added it.</li>
 <li>An append to a table whose partitioning had been removed was refused, and several tables whose partitioning had changed could not be read at all.</li>
+<li>A table can be made from any Arrow stream whose values Iceberg can hold: with a time zone other than UTC, which is what DuckDB sends, or with times in seconds, milliseconds or nanoseconds, half floats, or decimals of another width. A type that it cannot hold is refused by the column’s name, with the <code>types</code> that would store it.</li>
+<li>
+<code><a href="../reference/icebergr_update_namespace.html">icebergr_update_namespace()</a></code> works on a REST catalog.</li>
+<li>A new column cannot have a name that Iceberg keeps for metadata, such as <code>_file</code>, because Spark does not read a table that has one. Selecting such a column from another writer’s table gave the metadata and gives the column now.</li>
 <li>A format version 3 table with an <code>unknown</code>, <code>geometry</code> or <code>geography</code> column did not open. A filter on a <code>decimal</code> column partitioned by <code><a href="https://rdrr.io/r/base/seek.html" class="external-link">truncate()</a></code> failed. <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code> failed on a time with a zone before 1970.</li>
 <li>On Glue, a table with a <code>POSIXct</code> column could not be created or appended to.</li>
 <li>On a REST catalog, a namespace inside another could be created and then not used, where the server asks for a separator of its own.</li>
