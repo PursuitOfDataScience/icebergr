@@ -151,9 +151,14 @@ test_that("an infinite bound is written as JSON can hold it, and NaN is refused"
 
 test_that("a number is written to its last digit", {
   number <- function(x) sub('.*"value":(.*)}$', "\\1", filter_to_json(list(op = "eq", col = "x", value = x)))
-  for (x in c(0.1 + 0.2, 1 / 3, 1e-7, 1e22, 123456789012345678, .Machine$double.xmax, 2^-1074)) {
-    expect_identical(as.numeric(number(x)), x)
-  }
+  # As text, because as.numeric() rounds the last digit wrongly where R has no long double.
+  expect_equal(number(0.1 + 0.2), "0.30000000000000004")
+  expect_equal(number(1 / 3), "0.33333333333333331")
+  expect_equal(number(1e-7), "0.000000099999999999999995")
+  expect_equal(number(1e22), "10000000000000000000000")
+  expect_equal(number(2^56 + 16), "72057594037927952")
+  expect_equal(number(2^-1074), "4.9406564584124654e-324")
+  expect_equal(number(.Machine$double.xmax), sprintf("%.0f", .Machine$double.xmax))
 })
 
 test_that("dates and times are counts since 1970, whatever the zone", {

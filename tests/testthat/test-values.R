@@ -131,8 +131,11 @@ test_that("a filter on any type keeps the rows that R would, whatever the bound"
       }
     }
     some <- bounds[c(1L, length(bounds))]
-    expect_identical(ids(filter = x %in% !!some), d$row[x %in% some], info = type)
-    expect_identical(ids(filter = !(x %in% !!some)), d$row[!x %in% some], info = type)
+    # As numbers, because before R 4.6 a date is matched by its text, without a part of a day.
+    bare <- if (inherits(x, c("Date", "POSIXct"))) unclass else identity
+    found <- bare(x) %in% bare(some)
+    expect_identical(ids(filter = x %in% !!some), d$row[found], info = type)
+    expect_identical(ids(filter = !(x %in% !!some)), d$row[!found], info = type)
     expect_identical(ids(filter = is.na(x)), d$row[is.na(x)], info = type)
   }
 })
