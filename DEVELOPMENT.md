@@ -20,7 +20,7 @@ R side:
 
 ``` r
 
-install.packages(c("nanoarrow", "rlang", "tibble", "testthat", "devtools", "rextendr"))
+install.packages(c("nanoarrow", "rlang", "tibble", "testthat", "devtools"))
 ```
 
 ## Day-to-day loop
@@ -56,7 +56,7 @@ iterating. A debug build is not fit for `R CMD check`, which reports the
 C that build scripts generate and the unoptimised library’s references
 to `exit` and `abort`.
 
-The first build compiles 264 crates and takes a while: several minutes
+The first build compiles 307 crates and takes a while: several minutes
 on a workstation, ten or more on two cores.
 
 ## How the build actually works
@@ -95,21 +95,25 @@ failure rather than a clear error.
 1.  **Write the Rust function** in the relevant `src/rust/src/*.rs`,
     marked `#[extendr]`.
 2.  **Register it** in that file’s `extendr_module! { }` block.
-3.  **Declare the R wrapper** in `R/extendr-wrappers.R`, calling
-    `.Call(wrap__<fn_name>, ...)`. `rextendr::document()` regenerates
-    this file if you have a working build; otherwise add the line by
-    hand and match the pattern.
+3.  **Declare the R wrapper** in `R/extendr-wrappers.R`, by hand, as
+    `rust(.Call(wrap__<fn_name>, ...))`. A binding returns its error as
+    a value, and `rust()` raises it, so a wrapper without it hands the
+    error to its caller as if it were a result. `rextendr::document()`
+    writes the file without `rust()`: do not use it here.
 4.  **Write the user-facing R function** that validates arguments and
     calls it. Keep the Rust side thin: argument checking, tibble
     construction and error messages are all easier to write, read and
-    test in R.
+    test in R. **A function that changes a table** makes its commit
+    through `commit()` in `commit.rs` and calls the binding inside
+    `committed()`, from `R/commit.R`: the first finds out what became of
+    a commit whose answer was lost, and the second guards `memory`
+    tables that another process changes too.
 5.  **Export it** with roxygen’s `@export`, then `devtools::document()`.
 
-Names must match exactly across steps 1–3. A typo shows up as
+Names must match exactly across steps 1 to 3. A typo shows up as
 `object 'wrap__rs_whatever' not found`, and a wrong *argument count*
 shows up as `Incorrect number of arguments (n), expecting m` on every
-call, which is easy to introduce whenever `rextendr` is unavailable and
-step 3 is done by hand.
+call, which is easy to introduce where step 3 is done by hand.
 
 Neither mistake needs a build to catch. This checks all three lists
 agree, and that every wrapper’s arity matches its Rust signature:
@@ -135,18 +139,12 @@ rust = {m.group(1): arity(m.end()) for m in re.finditer(
 mod = set(re.findall(r"fn\s+(rs_[a-z_0-9]+);", src))
 w = open("R/extendr-wrappers.R").read()
 rw = {m.group(1): len([a for a in m.group(2).split(",") if a.strip()])
-      for m in re.finditer(r"^(rs_[a-z_0-9]+)\s*<-\s*function\((.*?)\)\s*[\{\.]", w, re.S|re.M)}
+      for m in re.finditer(r"^(rs_[a-z_0-9]+)\s*<-\s*function\((.*?)\)\s*(?:\{|rust\(|\.)", w, re.S|re.M)}
 print("not registered:", sorted(set(rust) - mod) or "ok")
 print("no R wrapper  :", sorted(mod - set(rw)) or "ok")
 print("arity mismatch:", [(n, rust[n], rw[n]) for n in rust if n in rw and rust[n] != rw[n]] or "ok")
 PY
 ```
-
-Last run: 25 functions, all three lists agreeing, every arity matching,
-and every wrapper reached from `R/` or `tests/`. An earlier version of
-this script counted the trailing comma rustfmt puts after the last
-parameter of a multi-line signature, and so reported eight mismatches
-that were not there.
 
 ## Checking the Rust without R
 
@@ -184,21 +182,34 @@ it the harness dies before the first test with
 
     error while loading shared libraries: libR.so: cannot open shared object file
 
-It needed no such help for as long as every test was a string function,
-because `ld --as-needed` leaves libR out when nothing references an R
-symbol. So this is a wall that appears the first time a unit test
-touches `extendr`, on a commit that changed nothing about linking, which
-is exactly how CI met it.
+## Tests that need more than R
+
+`tests/testthat` runs everywhere, and what needs another program skips
+itself unless an environment variable says where that program is. The
+`engines` job in `.github/workflows/R-CMD-check.yaml` has all of them,
+and a skipped test fails there.
+
+| Test file | What it checks | Needs |
+|----|----|----|
+| `test-engines.R` | icebergr reads and appends to tables of every shape that Spark and PyIceberg write | `ICEBERGR_TEST_ENGINES`, the directory that `tests/engines/pyiceberg_tables.py` and `spark_tables.py` filled |
+| `test-engines-read.R` | DuckDB, PyIceberg and Spark read what icebergr wrote | `ICEBERGR_TEST_PYTHON` and `ICEBERGR_TEST_SPARK_JAR` |
+| `test-rest-server.R` | Apache’s own REST server takes every change | `ICEBERGR_TEST_REST_URI`, with a warehouse on this computer |
+| `test-object-storage.R` | S3 and Glue, on a server such as moto | `ICEBERGR_TEST_S3_ENDPOINT`, with a bucket called `icebergr`, and a build with `glue` |
+| `test-faults.R` | Lost answers, full disks, wrong clocks and the user’s Ctrl-C | `ICEBERGR_TEST_FAULTS`, the path of `tests/faults`, on Linux with a C compiler and Python |
+
+The servers in `tests/faults` listen on the loopback interface, and each
+explains itself in its first lines. The three C files there are
+preloaded in front of the C library: one loses the answer of `link()` as
+NFS can, one fills the disk, and one moves the clock.
 
 ## Optional features
 
 `s3`, `gcs`, `azure` and `glue` (which implies `s3`) are opt-in through
 `ICEBERGR_CARGO_FEATURES`. `tools/config.R` turns on `s3,gcs,azure` by
-itself when `MY_UNIVERSE` is set and crates.io answers, so the
-r-universe binaries reach object storage;
+itself when `MY_UNIVERSE` is set and both crates.io and GitHub answer,
+so the r-universe binaries reach object storage;
 `ICEBERGR_NO_UNIVERSE_FEATURES=true` opts out. The vendored archive
-covers the default build only, so any feature build resolves from
-crates.io.
+covers the default build only, so any feature build needs the network.
 
 Off by default, because each substantially enlarges the dependency tree:
 
@@ -210,6 +221,50 @@ ICEBERGR_CARGO_FEATURES=glue NOT_CRAN=true R CMD INSTALL --preclean .
 `icebergr_spec_support()$cargo_features` reports what a given install
 has. Code paths that need an absent feature raise an informative error
 rather than failing at link time; see `errors::not_compiled_in`.
+
+## The `iceberg-rust` this package builds on
+
+`src/rust/Cargo.toml` pins a revision of a fork, not a release:
+
+<https://github.com/PursuitOfDataScience/iceberg-rust>
+
+Its branch `icebergr-0.4` is upstream’s `main` at `8fde49e2`, 327
+commits after 0.11.0, with the commits below on top. 0.11.0 returns
+wrong rows for tables that another engine has evolved, `main` does not,
+and `main` has not been released. Each commit names the pull request it
+comes from, and is written so that it can go as soon as upstream has it.
+
+| Commit | What it does | Upstream |
+|----|----|----|
+| `89ac8c46` | Matches a file’s columns by field id even where the names line up, so renamed and swapped columns keep their own values | issue \#3475 |
+| `b8797356` | Makes `TableCommit::builder()` public, which is how icebergr commits what `Transaction` has no action for |  |
+| `30cd06d4` | Measures `truncate` in characters, not bytes, when a filter is turned into a partition filter | \#3955 |
+| `24a94065` | Refuses to commit to a table that was dropped and created again | \#4035 |
+| `3fb3ecc0` | Adds the overwrite action | \#3300 |
+| `7be2cb2e` | Reads specs with two fields on one time column, or a field named after a column | \#3972 |
+| `33b5bf4c` | Refuses to read what the catalog restricts and iceberg-rust cannot enforce | \#3989 |
+| `5144e07b` | Uses the namespace separator a REST server asks for | \#3802 |
+| `224f0a51` | Makes `parquet_files_to_data_files()` public, for registering existing files |  |
+| `8ca04853` | Filters on a `time` column | \#3448 |
+| `1663c778` | Reads a `uuid` partition column whose value is only in the metadata | \#4027 |
+| `b5d5deb9` | Escapes partition field names in manifests, as Java does | \#3956 |
+| `72a6033a` | Lets a caller read an error’s context, which is where a server’s answer is |  |
+
+`src/rust/vendor-config.toml` names the same repository and revision,
+because cargo replaces a git source only by an entry that matches it
+exactly. `tools/vendor.R` checks that it does.
+
+**Moving to another revision.** Push it to the fork, put it in
+`Cargo.toml` (four times) and `vendor-config.toml`, run `cargo update`
+for the four crates, and set `AFTER_RELEASE` in `build.rs` if a release
+has come out since. **A revision that a CRAN release was built from is
+tagged `icebergr-<version>` in the fork and is never removed**, or that
+release could no longer be built with its optional features.
+
+**When upstream releases what is above**, go back to the release on
+crates.io: four version numbers in `Cargo.toml`, and no git entry in
+`vendor-config.toml`. `tools/config.R` then needs only crates.io to
+answer.
 
 ## Releasing
 
@@ -242,13 +297,13 @@ the comparison back. The release tag stays on the commit CRAN was sent.
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
 reports take care of themselves:** `src/rust/build.rs` reads both out of
 `Cargo.lock` at build time. The prose does not. The `reason` strings in
-`feature_matrix()`, the vignettes and the comments name the series a
-behaviour belongs to (`iceberg-rust` 0.10), so a patch release needs
-nothing, but a new minor one means re-checking every claim they make;
-`grep -rn 'iceberg-rust.\? 0\.10'` finds them. `test-spec-support.R`
-pins the exact version, which is what makes a bump a deliberate act. The
-rustc MSRV has a single source of truth too: `tools/msrv.R` reads it
-from `SystemRequirements` in `DESCRIPTION`.
+`feature_matrix()`, the vignettes and the comments say what iceberg-rust
+can and cannot do, so check every one of those claims again:
+`grep -rn 'iceberg-rust'` finds them, and the tests in the table above
+notice most of what they do not say. `test-spec-support.R` pins the
+version, which is what makes a bump a deliberate act. The rustc floor
+has a single source of truth too: `tools/msrv.R` reads it from
+`SystemRequirements` in `DESCRIPTION`.
 
 **Updating the Rust dependencies.** Run
 
@@ -264,29 +319,35 @@ floor on the new lock
 (`cargo +1.88.0 check --ignore-rust-version --all-targets`, which the
 `msrv` CI job also does) and audit it (`cargo audit`). A dependency that
 really does need a newer compiler is held back in `Cargo.toml` with a
-comment saying why, as `uuid` is, or the floor is raised. Re-run
-`tools/vendor.R` afterwards.
+comment saying why, as `uuid` is, or the floor is raised. **`aes` is
+held back in `Cargo.lock` only**, since icebergr does not name it: 0.9.3
+needs rustc 1.89, so after every update run
+
+``` sh
+cargo update --manifest-path src/rust/Cargo.toml -p aes --precise 0.9.2
+```
+
+Re-run `tools/vendor.R` afterwards. It unpacks some 11,000 small files,
+which takes minutes on a local disk and most of an hour on a network
+filesystem.
 
 **But that value is the floor the package has been *checked* against,
 which is not the maximum `rust-version` declared in the tree.**
-Conflating the two is what broke the first CRAN submission. `iceberg`,
-`iceberg-catalog-rest`, `iceberg-catalog-glue` and `fastnum` all declare
-1.94 under iceberg-rust’s rolling-MSRV policy, and the AWS crates behind
-`glue` 1.94.1, while nothing in any build uses a language or library
-feature newer than 1.88. But CRAN’s Windows farm carried 1.92.0 and its
-r-oldrel-macos-arm64 builder 1.91.1, and cargo refuses a build outright
-when a *dependency* declares more than the active toolchain, so the
-install never reached the compiler. `src/Makevars{,.win}` therefore pass
-`--ignore-rust-version`, which makes `tools/msrv.R` the only gate. 0.1.0
-declared 1.92 and so failed on that macOS builder; 0.2.0 measured 1.88,
-and 1.87 cannot build the `let` chains this crate uses.
+Conflating the two is what broke the first CRAN submission.
+iceberg-rust’s crates declare 1.95 under its rolling-MSRV policy,
+`fastnum` 1.94 and the AWS crates behind `glue` 1.94.1, while nothing in
+any build uses a language or library feature newer than 1.88. But CRAN’s
+Windows farm carried 1.92.0 and its r-oldrel-macos-arm64 builder 1.91.1,
+and cargo refuses a build outright when a *dependency* declares more
+than the active toolchain, so the install never reached the compiler.
+`src/Makevars{,.win}` therefore pass `--ignore-rust-version`, which
+makes `tools/msrv.R` the only gate. 0.1.0 declared 1.92 and so failed on
+that macOS builder; 0.2.0 measured 1.88, and 1.87 cannot build the `let`
+chains this crate uses.
 
 The consequence for maintenance: raise `SystemRequirements` only after
 building and running the test suite on the new floor, and lower it
-whenever a measurement shows an older toolchain works. Note also that
-`fastnum` is a direct non-optional dependency of `iceberg` rather than
-of `iceberg-rust`, so the documented fallback of pinning 0.9.1 would not
-by itself have dropped the declared maximum.
+whenever a measurement shows an older toolchain works.
 
 That declared maximum is still worth knowing, since it is what you would
 have to satisfy if the flag were ever dropped. Compute it from an
@@ -341,7 +402,8 @@ Fill in the “Test environments” and “R CMD check results” sections of
 | Builds are mysteriously slow every time | `NOT_CRAN` is unset, so each build is a cleaned release build |
 | Tests hang | A `block_on` was reached from inside the tokio runtime. Every entry point must be called from R’s thread; see `src/rust/src/runtime.rs` |
 | `this process was forked from one that had already used icebergr` | A forked child, such as a [`parallel::mclapply()`](https://rdrr.io/r/parallel/mclapply.html) worker, called into icebergr after the parent had started the runtime. Its worker threads do not survive `fork()`, so in 0.1.0 `block_on` in the child waited forever, with no error and no way to interrupt it. `tokio_runtime()` in `runtime.rs` now records the process id that started the runtime and refuses in any other. Forking *before* any call is fine. Rebuilding the runtime in the child is not a fix: every catalog handle holds the parent’s runtime, and its HTTP pool shares sockets with the parent. `check_live_ptr()` cannot catch it, because after a fork the pointer really is valid |
-| `Failed to convert between uuid und iceberg value, invalid character: found \`x\``| Not a data problem. A metadata file whose name is not`-.metadata.json`; the stray character is the first letter of the file name. Iceberg derives the next name from the current one. Test fixtures must use`metadata_file_name()`| | A`decimal`filter returns no rows |`iceberg-rust`'s row-selection filter (0.10 and 0.11; fixed only on main, #3314) discards every row of an ordering comparison on a decimal.`configure()`in`scan.rs`turns that stage off when the predicate touches one; do not remove it without re-measuring | |`unsupported ‘FIXED_LEN_BYTE_ARRAY’ index type in column_index`| A filter on a`uuid`or`fixed`column reached 0.11's page-index row selection, which refuses that physical type.`predicate.rs`sets the same flag as for a decimal, so row selection is off for these scans | | A`binary%in%`filter returns nothing | 0.11's set predicate finds no match on a byte column.`membership()`in`predicate.rs`spells byte sets as ORed equalities; keep it | |`Converting datum from type Time to arrow not supported yet`| 0.11's row filter cannot evaluate a time literal. R refuses a filter on a`time`column at`icebergr_scan()`; re-test before lifting that | |`Cannot add redundant partition`| Two time transforms (year, month, day, hour) of one column. Iceberg forbids it, as Java does | |`struct`in a schema |`iceberg::spec::Type`'s own`Display`runs a struct's child types together with no names.`table.rs::type_label()`exists for this; do not replace it with`to_string()`| | Hidden-file NOTE naming a dot-directory | It is in the tarball but not in`.Rbuildignore`. Local tooling state belongs in both that and`.gitignore`| |`tar: corrupted data`then`tar: short read`, on Alpine or another musl system | BusyBox's xz decoder refuses a dictionary over 64 MiB.`tools/vendor.R`compresses with exactly 64 MiB and checks the archive it writes; do not raise it for the few KB it would save | |`Metadata location not under “/metadata” subdirectory`after the data was written | A memory or Glue table registered from a metadata file outside the table's`metadata`directory.`uncommittable_because()`in`write.rs`now refuses it before writing; if it reaches the commit, that check and`MetadataLocation::from_str\` have drifted apart |  |
+| `No provider set`, or `default HTTP transport is not installed` | A request was made before `http::prepare()` ran |
+| `Failed to convert between uuid und iceberg value, invalid character: found \`x\``| Not a data problem. A metadata file whose name is not`-.metadata.json`; the stray character is the first letter of the file name. Iceberg derives the next name from the current one. Test fixtures must use`metadata_file_name()`| |`could not resolve host: github.com`, or`Unable to update <https://github.com/PursuitOfDataScience/iceberg-rust>`, while building | A build that is not offline takes`iceberg-rust`from GitHub as well as the other crates from crates.io. Behind a firewall that allows only crates.io, build from the source package, whose archive holds everything | | A`binary%in%`filter returns nothing | iceberg-rust's set predicate finds no match on a byte column.`membership()`in`predicate.rs`spells byte sets as ORed equalities; keep it | |`Cannot add redundant partition`| Two time transforms (year, month, day, hour) of one column. Iceberg forbids it, as Java does | |`struct`in a schema |`iceberg::spec::Type`'s own`Display`runs a struct's child types together with no names.`table.rs::type_label()`exists for this; do not replace it with`to_string()`| | Hidden-file NOTE naming a dot-directory | It is in the tarball but not in`.Rbuildignore`. Local tooling state belongs in both that and`.gitignore`| |`tar: corrupted data`then`tar: short read`, on Alpine or another musl system | BusyBox's xz decoder refuses a dictionary over 64 MiB.`tools/vendor.R`compresses with exactly 64 MiB and checks the archive it writes; do not raise it for the few KB it would save | |`Metadata location not under “/metadata” subdirectory`after the data was written | A memory or Glue table registered from a metadata file outside the table's`metadata`directory.`uncommittable_because()`in`write.rs`now refuses it before writing; if it reaches the commit, that check and`MetadataLocation::from_str\` have drifted apart |  |
 
 ## Design decisions worth not undoing
 
@@ -384,20 +446,30 @@ Fill in the “Test environments” and “R CMD check results” sections of
   because the upstream case-insensitive index is a map keyed on the
   lowercased name and its winner is arbitrary.
 
-- **An append is refused *before* anything is written.** Both for a
-  partitioned table and for a metadata file name Iceberg cannot derive a
-  successor from. Iceberg discovers each only at the commit, by which
-  point the Parquet is in the warehouse, unreferenced by any snapshot,
-  with no maintenance operation here to remove it.
-  `metadata_name_is_committable()` deliberately mirrors
-  `MetadataLocation::parse_file_name` rather than being stricter.
+- **An append that cannot be committed is refused *before* anything is
+  written**: to a table that was dropped and created again, and to one
+  whose metadata file has a name that Iceberg cannot derive a successor
+  from. Iceberg discovers each only at the commit, after the work of
+  writing the data. `metadata_name_is_committable()` deliberately
+  mirrors `MetadataLocation::parse_file_name` rather than being
+  stricter.
 
-- **Row selection is disabled for a decimal predicate**, in
-  `scan.rs::configure`. In `iceberg-rust` 0.10 that stage discards every
-  row of an ordering comparison against a decimal while leaving equality
-  alone, so `price > 2.25` silently returned nothing. File and row-group
-  pruning still apply. Re-measure before assuming a newer upstream has
-  fixed it.
+- **No change is reported as failed, and no data file deleted, before
+  the table was looked at again** (`commit.rs`). A catalog can make a
+  change and lose the answer. An append that then removed its files
+  destroyed the table, which was what 0.3.0 did. So every change goes
+  through `commit()`: it notes what was sent, and when the answer is not
+  a clear yes, it loads the table and looks for the change. Found, it
+  succeeds. Refused and not found, the files go. Neither, the files stay
+  and the condition is `icebergr_commit_unknown`. A new kind of update
+  needs a line in `shows()`, or its fate can only be called unknown.
+
+- **An error is a value until it is back in R.** Raising an R error
+  inside Rust would jump over the Rust frames in between, so a binding
+  returns an `RError`, which extendr hands over as a list, and `rust()`
+  in `R/errors.R` raises it with a class. The classes are documented in
+  [`?icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md),
+  so renaming one breaks scripts.
 
 - **`type_label()` renders Iceberg types, not `Display`.** Upstream
   writes a struct as its children’s types run together with no names or
@@ -431,11 +503,11 @@ Fill in the “Test environments” and “R CMD check results” sections of
 
 - **Every comparison also requires `IS NOT NULL`**, in
   `predicate.rs::comparable`. It looks redundant and is not: for a data
-  file that predates a column, `iceberg-rust`’s row filter (0.10, and
-  still 0.11) answers each predicate from a table of constants, and
-  answers TRUE for `<`, `<=`, `NOT STARTS WITH`, `NOT IN` and `NOT NAN`,
-  so without it `b < 15` returned every row of every older file.
-  `test-pushdown.R` checks random filters over such a table against R.
+  file that predates a column, `iceberg-rust`’s row filter answers each
+  predicate from a table of constants, and answers TRUE for `<`, `<=`,
+  `NOT STARTS WITH`, `NOT IN` and `NOT NAN`, so without it `b < 15`
+  returned every row of every older file. `test-pushdown.R` checks
+  random filters over such a table against R.
 
 - **The scan is planned case-sensitively, always.**
   `case_sensitive = FALSE` is honoured by resolving every name to the
@@ -444,13 +516,19 @@ Fill in the “Test environments” and “R CMD check results” sections of
   case-insensitive index, which keeps one of `id` and `ID` and loses the
   other.
 
-- **A read resolves names against its snapshot’s schema, the current
-  snapshot’s for a read of the current state** (`table_columns()` in R,
-  `RTable::read_schema` in Rust), not against the table’s current
-  schema. `iceberg-rust` plans with the snapshot’s, and the two differ
-  after another engine changes the schema without writing.
-  [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
-  is the one place that reports the current schema.
+- **A read of the table as it is, or of a branch, uses the table’s
+  current schema. A read of a snapshot, a tag or a time uses the one
+  that snapshot was written with** (`scan_schema()` in R,
+  `RTable::schema_at()` in Rust), as in Java. So a column added after
+  the last write is there at once, and history reads as it was. Names
+  are resolved, and filters bound, against the same schema iceberg-rust
+  plans with, or a filter could name a column the read does not have.
+
+- **Any field name is accepted in a manifest that is read** (`avro.rs`).
+  Avro allows only ASCII letters, digits and `_`, but Java writes other
+  letters too, and 0.3.0 wrote whatever a partition field was called.
+  Values are found by field id, so the name does not matter. What is
+  written is escaped, by the fork.
 
 - **A `long` filter literal is range-checked, not cast.** `f as i64`
   *saturates* in Rust, so `id == 1e19` quietly became
@@ -469,12 +547,16 @@ Fill in the “Test environments” and “R CMD check results” sections of
 - **The directory catalog’s commit is an exclusive create**
   (`directory.rs`): the new metadata is written in full under a
   temporary name, then hard-linked to `v<N+1>.metadata.json`, which
-  fails if another writer got there first; that failure is a retryable
-  `CatalogCommitConflicts`, so iceberg-rust’s `Transaction::commit`
-  reloads and re-applies. The current version is always the highest on
-  disk, across both naming conventions; `version-hint.text` is written
-  for other engines and never read here. Two files with one version are
-  a fork and are refused, never resolved by picking one. It replicates
+  fails if another writer got there first; that failure is a commit
+  conflict, which is retryable, so iceberg-rust’s `Transaction::commit`
+  reloads and re-applies. A link that failed is compared with the file
+  that is there, because NFS can lose the answer to a link it made. The
+  new metadata, and every manifest the change added, is read back before
+  it is published: a version that cannot be read would be the table from
+  then on. The current version is always the highest on disk, across
+  both naming conventions; `version-hint.text` is written for other
+  engines and never read here. Two files with one version are a fork and
+  are refused, never resolved by picking one. It replicates
   `TableCommit::apply` (requirements, updates, build) because `apply`
   derives the next name through `MetadataLocation`, which only knows
   `<N>-<uuid>`.
@@ -492,11 +574,20 @@ Fill in the “Test environments” and “R CMD check results” sections of
   dropped, at every depth. The raw stream for Arrow consumers keeps
   FixedSizeBinary.
 
-- **`memory`-catalog appends check the metadata directory** before and
-  after committing (`check_no_newer_metadata()`, `check_no_fork()` in
-  `write.R`). They compare against the catalog’s own view after a
-  reload, so stale handles in one process, which the catalog serialises,
-  do not trip them.
+- **Every change to a `memory` table checks the metadata directory**
+  before and after committing (`committed()` in `R/commit.R`). It
+  compares against the catalog’s own view after a reload, so stale
+  handles in one process, which the catalog serialises, do not trip it.
+
+- **Requests go through one HTTP client and one storage** (`http.rs`,
+  `auth.rs`, `storage.rs`), which is where credentials are kept safe and
+  slow connections served. A redirect is followed only on the same
+  address. A token is renewed before it ends. An address that the server
+  names is checked like the user’s own, so no credential travels
+  unencrypted. Uploads are cut into pieces of 8 MiB, because each
+  request has a time limit of its own. `http::prepare()` installs the
+  TLS provider and opendal’s HTTP transport, and has to run before the
+  first client is built.
 
 - **Handles carry a reconnect recipe**, never a secret. `live_catalog()`
   and `live_table()` revive a dead pointer; a `memory` table
@@ -508,16 +599,14 @@ The feature matrix in `R/spec-support.R` is the package’s honesty
 artifact, and twice now a row in it has been wrong in a way only a check
 against reality would catch: `map` was claimed to round trip when
 nanoarrow cannot build a map array, and overwrite writes were blamed on
-this package’s scope when `iceberg-rust` has no overwrite action at all.
+this package’s scope when `iceberg-rust` had no overwrite action at all.
 Two habits follow.
 
 - **Attribute the gap to whoever owns it.** A user deciding whether to
   wait for the next `icebergr` or reach for another engine needs to know
   which. Check the vendored source before writing “not implemented in
-  iceberg-rust”: as of 0.10 the transaction API has exactly eight
-  actions, none of which overwrites or rewrites, but an
-  `equality_delete_writer` *does* exist; the gap there is the commit
-  path, not the writer.
-- **Exercise a capability before claiming it.** Positional and equality
-  delete *reads* remain the one row asserted on upstream’s behalf rather
-  than tested, because producing delete files needs another engine.
+  iceberg-rust”: it can have the writer for something and no way to
+  commit the result, or the reverse.
+- **Exercise a capability before claiming it.** What only another engine
+  can produce, such as delete files, `tests/engines` has Spark and
+  PyIceberg produce.

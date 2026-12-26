@@ -55,13 +55,13 @@ all_files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4901
-#> 2          200               4998
+#> 1          200               4983
+#> 2          200               4886
 hot_files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 1 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4901
+#> 1          200               4886
 ```
 
 `record_count` is the count *before* filtering: it is what the manifest
@@ -156,10 +156,10 @@ it, and `!(x %in% c(1, 2))` keeps the rows where `x` is `NA`.
 [`?icebergr_scan`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 names the one exception, string ordering.
 
-### Three things that do not push down
+### Two things that do not push down
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` 0.11 has no
-row limit in its scan API, so every file the predicate admits is still
+**`limit` bounds decoding, not planning.** `iceberg-rust` has no row
+limit in its scan API, so every file the predicate admits is still
 planned:
 
 ``` r
@@ -173,30 +173,6 @@ R, but not I/O. Use a predicate to reduce I/O.
 
 **A filter on a nested field.** Iceberg cannot push a predicate onto a
 field inside a `struct`; read the parent column and subset it in R.
-
-**A `decimal` ordering comparison, at the row level only.** It is pushed
-down, but with `iceberg-rust`’s row-level selection turned off for that
-scan, because in 0.11 that stage drops every row of an ordering
-comparison against a decimal. File and row-group pruning still apply, so
-the scan is slightly less selective and still correct.
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
-records this as a known upstream limitation rather than leaving it to be
-discovered:
-
-``` r
-
-features <- icebergr_spec_support()$features
-features[
-  grepl("decimal|limit", features$feature, ignore.case = TRUE),
-  c("feature", "supported", "reason")
-]
-#> # A tibble: 3 × 3
-#>   feature            supported reason                                           
-#>   <chr>              <lgl>     <chr>                                            
-#> 1 Exact decimals     TRUE      "decimal = \"character\" in icebergr_collect(); …
-#> 2 Decimal predicates TRUE      "Row-level selection is disabled for these scans…
-#> 3 Row limit pushdown FALSE     "iceberg-rust has no row limit in its scan API; …
-```
 
 ### Naming what you mean: pronouns and injection
 
@@ -288,9 +264,9 @@ I/O estimate before any read:
 ``` r
 
 sum(all_files$file_size_in_bytes)
-#> [1] 9899
+#> [1] 9869
 sum(hot_files$file_size_in_bytes)
-#> [1] 4901
+#> [1] 4886
 ```
 
 On object storage that ratio is the one that matters, and it is
@@ -310,8 +286,8 @@ files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4998
-#> 2          200               4901
+#> 1          200               4983
+#> 2          200               4886
 files$column_stats[[1]][, c("column", "lower_bound", "upper_bound")]
 #> # A tibble: 5 × 3
 #>   column      lower_bound               upper_bound              

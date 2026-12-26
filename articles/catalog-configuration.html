@@ -206,6 +206,10 @@ warehouse, often a name rather than a path.</p>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"rest"</span>, uri <span class="op">=</span> <span class="st">"https://catalog.example.com"</span><span class="op">)</span></span></code></pre></div>
+<p><code>icebergr</code> exchanges the credential for a token and asks
+for the next one before the last one ends, so a session can go on for as
+long as it likes. A token of your own in
+<code>ICEBERGR_REST_TOKEN</code> cannot be renewed that way.</p>
 </div>
 <div class="section level4">
 <h4 id="extra-non-secret-properties">Extra, non-secret properties<a class="anchor" aria-label="anchor" href="#extra-non-secret-properties"></a>
@@ -222,10 +226,10 @@ OAuth2’s <code>audience</code> and <code>resource</code>, and sends each
 <span>  `header.X-Iceberg-Access-Delegation` <span class="op">=</span> <span class="st">"vended-credentials"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p>A property it does not know is ignored without a word, so check the
-spelling. There is no SigV4 request signing in <code>iceberg-rust</code>
-0.11, so a REST endpoint that requires it, such as AWS Glue’s, is out of
-reach with <code>type = "rest"</code>; use <code>type = "glue"</code>,
-which goes through the AWS SDK, instead.</p>
+spelling. Requests are not signed with AWS’s SigV4, so a REST endpoint
+that requires it, such as AWS Glue’s, is out of reach with
+<code>type = "rest"</code>; use <code>type = "glue"</code>, which goes
+through the AWS SDK, instead.</p>
 <p>Storage follows each table’s location (<code>storage = "auto"</code>,
 the default): a table whose files are on a local or mounted path is read
 from disk, and one in object storage from that store, so a REST catalog
@@ -452,20 +456,36 @@ DuckDB with
 <div class="section level3">
 <h3 id="troubleshooting">Troubleshooting<a class="anchor" aria-label="anchor" href="#troubleshooting"></a>
 </h3>
-<p><strong><code><a href="../reference/icebergr_catalog.html">icebergr_catalog()</a></code> succeeded but the next call
-failed.</strong> Building a REST or Glue handle does not contact the
-server; <code>iceberg-rust</code> connects on the first operation that
-needs it. A mistyped <code>uri</code>, an unreachable host or an unset
-token therefore surface at <code><a href="../reference/icebergr_list_namespaces.html">icebergr_list_namespaces()</a></code> or
-<code><a href="../reference/icebergr_table.html">icebergr_table()</a></code> rather than at the call that looks like it
-should have caught them. Ask the catalog something immediately if you
-want to find out then and there.</p>
-<p><strong><code>could not connect to the REST catalog</code>, with a
+<p><strong><code>Could not connect to the REST catalog</code>, with a
 list of property keys.</strong> The keys tell you what the catalog was
 given. A missing <code>token</code> usually means the environment
 variable is not visible to R: check
 <code>Sys.getenv("ICEBERGR_REST_TOKEN")</code>, and remember that
 <code>~/.Renviron</code> is read only at startup.</p>
+<p><strong><code>icebergr_catalog("glue")</code> succeeded but the next
+call failed.</strong> Building a Glue handle asks AWS nothing, so a
+wrong region or missing credentials show at the first operation.
+<code>icebergr_list_namespaces(catalog)</code> is the cheapest way to
+find out.</p>
+<p><strong><code>the server answered 401 Unauthorized</code>, some time
+into a session.</strong> The token in <code>ICEBERGR_REST_TOKEN</code>
+has expired. Set a new one, then make the catalog again and open its
+tables again. With <code>ICEBERGR_REST_CREDENTIAL</code>,
+<code>icebergr</code> does all of this itself.</p>
+<p><strong><code>Whether the change was made is not known</code>.</strong>
+The server, or something in front of it, stopped answering in the middle
+of a change, and the table does not show it yet. Look again a little
+later with <code><a href="../reference/icebergr_reload.html">icebergr_reload()</a></code>, and repeat the change only if
+it is still missing. <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code> has the details, and
+the classes with which a script can tell this from an ordinary
+failure.</p>
+<p><strong>An append to object storage ends in a timeout.</strong> A
+file is sent in pieces of 8 MiB, and each has 30 seconds to arrive. On a
+slower connection, pass <code>`opendal.io-timeout-ms` = 120000</code> to
+<code><a href="../reference/icebergr_catalog.html">icebergr_catalog()</a></code>. Each step of an append, which can be a
+row group of 128 MB, has 300 seconds as well: set
+<code>ICEBERGR_TIMEOUT_SECONDS</code> to more, or to <code>0</code> for
+no limit.</p>
 <p><strong>TLS failures behind a corporate proxy.</strong>
 <code>icebergr</code> uses rustls with the platform trust store, so a CA
 installed in the system store is honoured. A CA present only in R’s own
@@ -493,9 +513,9 @@ on.</strong> <code>icebergr</code> only appends, which is always safe.
 It cannot delete or update rows, so a workflow needing that must do it
 elsewhere; see <code><a href="../reference/icebergr_spec_support.html">icebergr_spec_support()</a></code>.</p>
 <p><strong><code>Another writer has committed version N of this table</code>.</strong>
-Two processes appended through their own <code>memory</code> catalogs,
-which cannot see each other. Re-register the table’s directory and
-append again, or switch to a <code>directory</code> catalog, which
+Two processes changed it through their own <code>memory</code> catalogs,
+which cannot see each other. Re-register the table’s directory and make
+the change again, or switch to a <code>directory</code> catalog, which
 commits atomically across processes.</p>
 <p><strong><code>this process was forked from one that had already used icebergr</code>.</strong>
 The async runtime’s worker threads do not survive a <code>fork()</code>,

@@ -93,7 +93,9 @@ nothing happened.
 A failed append leaves nothing behind. Every check that can be made
 before writing is made then; a failure part way, such as a value in a
 later batch that does not fit its column or a commit another writer won,
-removes the data files the append had written.
+removes the data files the append had written. Ctrl-C does the same. The
+one exception is a commit whose outcome the catalog cannot tell; see
+[icebergr_errors](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
 
 ## Several writers at once
 

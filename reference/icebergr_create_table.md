@@ -57,11 +57,8 @@ icebergr_create_table(
   `"month(col)"`, `"day(col)"`, `"hour(col)"`, `"bucket(n, col)"`,
   `"truncate(width, col)"` or `"void(col)"`. Each partition field is
   named as Java names it (`col_day`, `col_bucket`, ...) unless the
-  element is named: `c(signup = "day(created_at)")`. Such a name may
-  hold only letters, digits and `_`, so any other character in a
-  column's name becomes `_` in the default: `"Petal.Width"` gives
-  `Petal_Width`. The column itself keeps its name. Inside a transform, a
-  column name that is not valid R goes in backticks:
+  element is named: `c(signup = "day(created_at)")`. Inside a transform,
+  a column name that is not valid R goes in backticks:
   `` "day(`event-time`)" ``.
 
 - sort_by:

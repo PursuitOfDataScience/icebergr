@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2d7d711fdf23/db/events
+#>   location: <tempdir>/icebergr-warehouse2ca13855adbd/db/events
 #>   format:   v2
-#>   snapshot: 3776211716318457571
+#>   snapshot: 124279953291223164
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -97,11 +97,11 @@ icebergr_collect(icebergr_scan(tbl, limit = 5))
 #> # A tibble: 5 × 5
 #>      id event    amount day        recorded_at        
 #>   <int> <chr>     <dbl> <date>     <dttm>             
-#> 1  1001 purchase   500  2024-06-01 2024-06-01 00:00:00
-#> 2  1002 refund     503. 2024-06-02 2024-06-01 01:00:00
-#> 3  1003 purchase   505. 2024-06-03 2024-06-01 02:00:00
-#> 4  1004 refund     508. 2024-06-04 2024-06-01 03:00:00
-#> 5  1005 purchase   510. 2024-06-05 2024-06-01 04:00:00
+#> 1     1 click      0.5  2024-01-01 2024-01-01 00:00:00
+#> 2     2 view       1.75 2024-01-02 2024-01-01 01:00:00
+#> 3     3 purchase   3.01 2024-01-03 2024-01-01 02:00:00
+#> 4     4 scroll     4.26 2024-01-04 2024-01-01 03:00:00
+#> 5     5 click      5.52 2024-01-05 2024-01-01 04:00:00
 ```
 
 Scanning the whole table is common enough to have a shorthand:
@@ -197,8 +197,8 @@ icebergr_scan_plan(icebergr_scan(tbl))[, c("record_count", "file_size_in_bytes")
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4998
-#> 2          200               4901
+#> 1          200               4886
+#> 2          200               4983
 ```
 
 ``` r
@@ -241,8 +241,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 4784854416440589685 append              200           200
-#> 2 3776211716318457571 append              200           400
+#> 1 3719476056370488837 append              200           200
+#> 2 124279953291223164  append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -316,10 +316,10 @@ column the table does not have is an error rather than a silent drop:
 ``` r
 
 icebergr_append(tbl, transform(new_rows, unexpected = 1))
-#> Error in `rs_table_append()`:
-#> ! the data has 1 column(s) that the table does not: unexpected.
-#> Table columns are: amount, day, event, id, recorded_at.
-#> To add them to the table first, use icebergr_update_schema(), or icebergr_append(evolve = TRUE).
+#> Error in `icebergr_append()`:
+#> ! The data has 1 column(s) that the table does not: unexpected.
+#> ℹ Table columns are: amount, day, event, id, recorded_at.
+#> ℹ To add them to the table first, use icebergr_update_schema(), or icebergr_append(evolve = TRUE).
 ```
 
 #### Creating a table

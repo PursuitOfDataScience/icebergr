@@ -148,12 +148,6 @@ Iceberg's byte order; that agrees with R only in the C locale.
 only against a `string` column, since Iceberg defines a prefix
 comparison for no other type.
 
-A filter on a `decimal` column is pushed down, but with `iceberg-rust`'s
-row-level selection turned off for that scan: in 0.10 and 0.11 that
-stage drops every row of an ordering comparison against a decimal, so
-`price > 2.25` returned nothing at all. File and row-group pruning still
-apply, so such a scan is a little less selective and still correct.
-
 ## Metadata columns
 
 `select` may also name Iceberg's metadata columns, which are not part of
@@ -165,22 +159,18 @@ column of the same name wins.
 
 ## Column names and time travel
 
-Iceberg records a schema per snapshot, so `filter` and `select` are
-resolved against the schema of the snapshot actually being read: the one
-named by `snapshot_id` or `as_of`, and otherwise the current snapshot. A
-column another engine has since renamed or dropped is therefore still
-nameable as of a snapshot that had it, and one added afterwards is
-refused for a snapshot that did not.
+Iceberg records a schema per snapshot, and a read of the past has the
+schema of the snapshot it reads: the one named by `snapshot_id`, or the
+one `as_of` or a tag resolves to. `filter` and `select` are resolved
+against that schema. A column that has since been renamed or dropped is
+therefore still nameable as of a snapshot that had it, and one added
+afterwards is refused for a snapshot that did not.
 [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
 takes the same `snapshot_id` and reports what those columns are.
 
-The current snapshot's schema is usually the table's current schema, but
-not straight after another engine changes the schema without writing
-anything, such as an `ALTER TABLE ... ADD COLUMN`. Until the next
-commit, a read still has the columns the current snapshot was written
-with, under their old names, while
-[`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
-already reports the new ones.
+A read of the current state, or of a branch, has the table's current
+schema. So a column added by `ALTER TABLE ... ADD COLUMN` in another
+engine is there at once, `NA` in every row written before it.
 
 ## Examples
 
@@ -242,9 +232,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1  1001 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…
-#> 2  1002 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…
-#> 3  1003 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…
+#> 2     2 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…
+#> 3     3 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

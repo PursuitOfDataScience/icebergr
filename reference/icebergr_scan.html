@@ -170,11 +170,6 @@ included, although Iceberg's rules for them differ: no comparison matches a
 follows Iceberg's byte order; that agrees with R only in the C locale.</p>
 <p><code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code> is pushed down only against a <code>string</code> column, since Iceberg
 defines a prefix comparison for no other type.</p>
-<p>A filter on a <code>decimal</code> column is pushed down, but with <code>iceberg-rust</code>'s
-row-level selection turned off for that scan: in 0.10 and 0.11 that stage
-drops every row of an ordering comparison against a decimal, so
-<code>price &gt; 2.25</code> returned nothing at all. File and row-group pruning still
-apply, so such a scan is a little less selective and still correct.</p>
     </div>
     <div class="section level2">
     <h2 id="metadata-columns">Metadata columns<a class="anchor" aria-label="anchor" href="#metadata-columns"></a></h2>
@@ -191,18 +186,16 @@ same name wins.</p>
     <h2 id="column-names-and-time-travel">Column names and time travel<a class="anchor" aria-label="anchor" href="#column-names-and-time-travel"></a></h2>
 
 
-<p>Iceberg records a schema per snapshot, so <code>filter</code> and <code>select</code> are resolved
-against the schema of the snapshot actually being read: the one named by
-<code>snapshot_id</code> or <code>as_of</code>, and otherwise the current snapshot. A column another
-engine has since renamed or dropped is therefore still nameable as of a
-snapshot that had it, and one added afterwards is refused for a snapshot that
-did not. <code><a href="icebergr_schema.html">icebergr_schema()</a></code> takes the same <code>snapshot_id</code> and reports what
+<p>Iceberg records a schema per snapshot, and a read of the past has the schema
+of the snapshot it reads: the one named by <code>snapshot_id</code>, or the one <code>as_of</code>
+or a tag resolves to. <code>filter</code> and <code>select</code> are resolved against that schema.
+A column that has since been renamed or dropped is therefore still nameable as
+of a snapshot that had it, and one added afterwards is refused for a snapshot
+that did not. <code><a href="icebergr_schema.html">icebergr_schema()</a></code> takes the same <code>snapshot_id</code> and reports what
 those columns are.</p>
-<p>The current snapshot's schema is usually the table's current schema, but not
-straight after another engine changes the schema without writing anything,
-such as an <code>ALTER TABLE ... ADD COLUMN</code>. Until the next commit, a read still
-has the columns the current snapshot was written with, under their old names,
-while <code><a href="icebergr_schema.html">icebergr_schema()</a></code> already reports the new ones.</p>
+<p>A read of the current state, or of a branch, has the table's current schema.
+So a column added by <code>ALTER TABLE ... ADD COLUMN</code> in another engine is there
+at once, <code>NA</code> in every row written before it.</p>
     </div>
 
     <div class="section level2">
@@ -264,9 +257,9 @@ while <code><a href="icebergr_schema.html">icebergr_schema()</a></code> already 
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpSkJ6pC/icebergr-warehouse29e119ec9bf6/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpXQ0kwb/icebergr-warehouse28f679ae66e/db/events/data/icebergr-0…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>

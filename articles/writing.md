@@ -98,10 +98,10 @@ icebergr_collect(orders, decimal = "character")
 #> # A tibble: 4 × 4
 #>      id item    amount day       
 #>   <int> <chr>   <chr>  <date>    
-#> 1     1 mug     9.50   2026-06-30
-#> 2     4 grinder 60.00  2026-08-01
-#> 3     2 kettle  42.00  2026-07-01
-#> 4     3 mug     9.50   2026-07-02
+#> 1     2 kettle  42.00  2026-07-01
+#> 2     3 mug     9.50   2026-07-02
+#> 3     1 mug     9.50   2026-06-30
+#> 4     4 grinder 60.00  2026-08-01
 ```
 
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
@@ -117,7 +117,7 @@ prunes on:
 
 plan <- icebergr_scan_plan(icebergr_scan(orders, filter = day >= as.Date("2026-07-01")))
 plan$partition
-#> [1] "day_month=2026-08" "day_month=2026-07"
+#> [1] "day_month=2026-07" "day_month=2026-08"
 ```
 
 Two of the three monthly partitions were planned; the June file was
@@ -186,6 +186,14 @@ happened rather than that half of it did. If another writer committed in
 between, the swap is rejected and retried against the new state, which
 is how all three lakehouse formats handle concurrency (Armbrust et al.
 2020; Jain et al. 2023).
+
+A server can also make the swap and lose the answer. So before a
+function that changes a table reports a failure, it looks at the table:
+if the change is there, it succeeds, and if nobody can say, the error is
+of class `icebergr_commit_unknown` and the data files stay where they
+are.
+[`?icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md)
+lists the classes that a script can act on.
 
 A REST catalog’s server makes that swap, and so does a `directory`
 catalog, with an exclusive create of the next metadata file: of two

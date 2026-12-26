@@ -44,8 +44,8 @@ files[, c("content", "record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 3
 #>   content record_count file_size_in_bytes
 #>   <chr>          <dbl>              <dbl>
-#> 1 data              10               2397
-#> 2 data              10               2404
+#> 1 data              10               2382
+#> 2 data              10               2389
 
 # Why `id > 1000` can skip the first file: its upper bound is below 1000.
 files$column_stats[[1]]

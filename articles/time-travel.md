@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 5
 #>   snapshot_id         parent_snapshot_id  operation added_records total_records
 #>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 5287212052198339264 NA                  append              200           200
-#> 2 1881530425327345468 5287212052198339264 append              200           400
+#> 1 4988487663624280480 NA                  append              200           200
+#> 2 7127843123606720547 4988487663624280480 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -120,20 +120,16 @@ identical(
 #> [1] TRUE
 ```
 
-Nothing was renamed here, so the two agree. Where they would not,
-`filter` and `select` are resolved against the schema of the snapshot
-actually being read, not the current one. That is what makes a
-historical read reproducible: the names that worked then still work, and
-you do not have to know what happened to the schema in between.
+Nothing was renamed here, so the two agree. Where they would not, a read
+of a snapshot, by id, by time or through a tag, resolves `filter` and
+`select` against that snapshot’s schema. That is what makes a historical
+read reproducible: the names that worked then still work, and you do not
+have to know what happened to the schema in between.
 
-A read of the current state is a read of the current snapshot, and
-follows its schema in the same way. That is the table’s current schema
-too, except straight after another engine changes the schema without
-writing anything, as an `ALTER TABLE ... ADD COLUMN` does: until the
-next commit, a read still has the columns the current snapshot was
-written with, while
-[`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
-already shows the new ones.
+A read of the current state, or of a branch, has the table’s current
+schema. A column another engine has just added with
+`ALTER TABLE ... ADD COLUMN` is there at once, `NA` in every row written
+before it.
 
 ### Isolation, and why a handle looks stale
 
@@ -171,7 +167,7 @@ icebergr_refs(tbl)
 #> # A tibble: 1 × 6
 #>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 1881530425327345468                    NA                  NA
+#> 1 main  branch 7127843123606720547                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -200,7 +196,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "1881530425327345468"
+#> [1] "7127843123606720547"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -210,8 +206,8 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 5287212052198339264 is not in this table's history.
-#> ℹ Available: 1881530425327345468.
+#> ! Snapshot 4988487663624280480 is not in this table's history.
+#> ℹ Available: 7127843123606720547.
 ```
 
 The current snapshot and every branch and tag head are never expired.

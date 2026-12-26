@@ -18,7 +18,10 @@ A list with class `icebergr_spec_support`:
 
 - `iceberg_rust_version`:
 
-  The pinned `iceberg-rust` version.
+  The `iceberg-rust` this build contains: a release, or
+  `"0.11.0+224f0a5"` for a revision of the development branch after that
+  release, which is kept at
+  <https://github.com/PursuitOfDataScience/iceberg-rust>.
 
 - `arrow_version`:
 
@@ -56,8 +59,8 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0
-#>   arrow (Rust):   58.4.2
+#>   iceberg-rust:   0.11.0+72a6033
+#>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local

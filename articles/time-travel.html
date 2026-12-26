@@ -88,8 +88,8 @@ cooperation from whoever wrote it.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 5</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         parent_snapshot_id  operation added_records total_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 5287212052198339264 <span style="color: #BB0000;">NA</span>                  append              200           200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 1881530425327345468 5287212052198339264 append              200           400</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 4988487663624280480 <span style="color: #BB0000;">NA</span>                  append              200           200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 7127843123606720547 4988487663624280480 append              200           400</span></span></code></pre></div>
 <p>The example table was built with two appends, so there are two
 snapshots and the second’s parent is the first.
 <code>total_records</code> is cumulative; <code>added_records</code> is
@@ -170,19 +170,16 @@ it:</p>
 <span>  <span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">$</span><span class="va">name</span></span>
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
-<p>Nothing was renamed here, so the two agree. Where they would not,
-<code>filter</code> and <code>select</code> are resolved against the
-schema of the snapshot actually being read, not the current one. That is
-what makes a historical read reproducible: the names that worked then
-still work, and you do not have to know what happened to the schema in
-between.</p>
-<p>A read of the current state is a read of the current snapshot, and
-follows its schema in the same way. That is the table’s current schema
-too, except straight after another engine changes the schema without
-writing anything, as an <code>ALTER TABLE ... ADD COLUMN</code> does:
-until the next commit, a read still has the columns the current snapshot
-was written with, while <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> already shows the
-new ones.</p>
+<p>Nothing was renamed here, so the two agree. Where they would not, a
+read of a snapshot, by id, by time or through a tag, resolves
+<code>filter</code> and <code>select</code> against that snapshot’s
+schema. That is what makes a historical read reproducible: the names
+that worked then still work, and you do not have to know what happened
+to the schema in between.</p>
+<p>A read of the current state, or of a branch, has the table’s current
+schema. A column another engine has just added with
+<code>ALTER TABLE ... ADD COLUMN</code> is there at once,
+<code>NA</code> in every row written before it.</p>
 </div>
 <div class="section level3">
 <h3 id="isolation-and-why-a-handle-looks-stale">Isolation, and why a handle looks stale<a class="anchor" aria-label="anchor" href="#isolation-and-why-a-handle-looks-stale"></a>
@@ -214,7 +211,7 @@ table with a snapshot has a <code>main</code> branch.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 6</span></span></span>
 <span><span class="co">#&gt;   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main  branch 1881530425327345468                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main  branch 7127843123606720547                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span></span></code></pre></div>
 <p>Any reference reads by name, and <code>as_of</code> with a reference
 follows that branch’s own history rather than the table’s log:</p>
@@ -236,15 +233,15 @@ minimum number, or by id:</p>
 <code class="sourceCode R"><span><span class="va">first</span> <span class="op">&lt;-</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
 <span><span class="va">trimmed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_ids <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">trimmed</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span></span>
-<span><span class="co">#&gt; [1] "1881530425327345468"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "7127843123606720547"</span></span></code></pre></div>
 <p>It rewrites metadata only: the files only expired snapshots
 referenced stay on disk, and time travel to an expired snapshot stops
 working.</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">trimmed</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 5287212052198339264 is not in this table's history.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 1881530425327345468.</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 4988487663624280480 is not in this table's history.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 7127843123606720547.</span></span></code></pre></div>
 <p>The current snapshot and every branch and tag head are never
 expired.</p>
 </div>

@@ -41,14 +41,90 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
+<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with thirteen small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see the first part of “Bug fixes”.</p>
+<div class="section level3">
+<h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
+<ul><li>
+<strong>A read uses the table’s columns as they are now.</strong> A column added after the last write is there at once, <code>NA</code> in every row, where it used to appear with the next write. A dropped or renamed column is gone or renamed at once, too. A read of a snapshot, a tag or a time shows the columns the table had then.</li>
+<li>
+<strong><code>icebergr_catalog("rest")</code> contacts the server</strong>, so a wrong address or a rejected credential is an error there rather than at the first table.</li>
+<li>
+<strong>A REST catalog does not follow a redirect to another address.</strong> It used to take the credential along, over plain HTTP if the redirect asked for that. A redirect that stays on the same scheme, host and port still works.</li>
+<li>
+<strong>A <code>uri</code> with a user name or password in it is refused</strong>, and so is any other address among the properties. It was saved with the catalog by <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and shown by <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code>. Use <code>ICEBERGR_REST_CREDENTIAL</code>, or <code>header.Authorization</code> for HTTP basic authentication.</li>
+<li>Rows can come back in another order than before: files are now read oldest first. Iceberg promises no order, so sort the result where it matters.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="errors-that-a-program-can-handle-development-version">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-development-version"></a></h3>
+<ul><li>
+<strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code> and <code>icebergr_http_error</code>, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
+<li>An error from a server says what the server said, and no longer prints its headers and its whole answer. They are in the condition, as <code>status</code>, <code>headers</code> and <code>response</code>.</li>
+</ul></div>
 <div class="section level3">
 <h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
+<div class="section level4">
+<h4 id="tables-destroyed-by-a-change-that-seemed-to-fail-development-version">Tables destroyed by a change that seemed to fail<a class="anchor" aria-label="anchor" href="#tables-destroyed-by-a-change-that-seemed-to-fail-development-version"></a></h4>
 <ul><li>
-<strong>Partitioning by a column whose name holds a dot destroyed the table.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. The same happened with a space, a hyphen, an accent or a leading digit, and with every transform. The partition field is now named <code>Petal_Width</code>, while the column keeps its name. An append to a table that another engine partitioned by such a name is refused before anything is written, which leaves the table readable. For a table that 0.3.0 left unreadable, the Parquet files in its <code>data</code> directory still hold every row and column: <code>arrow::open_dataset(&lt;table&gt;/data, partitioning = NULL)</code> reads them back.</li>
+<strong>An append could destroy a table on a REST or Glue catalog.</strong> A server can make a change and lose the answer: it, or a proxy in front of it, fails once the work is done, or the connection drops. icebergr took that for a refusal and deleted the data files, which the table named by then, and no engine could read it any more. Now it looks at the table before it reports a failure. If the change is there, the call succeeds. If nobody can say, the data files stay and the error, of class <code>icebergr_commit_unknown</code>, names them.</li>
+<li>
+<strong>The same could happen to a <code>directory</code> catalog on NFS</strong>, which can lose the answer to a link that it made. On a filesystem without hard links, a full disk could leave a new version cut short, and the table did not open.</li>
+<li>
+<strong>A change made on a computer whose clock was behind</strong> could leave a <code>directory</code> table that did not open. A new version is now read back before it becomes the table, and the error names the clock.</li>
+<li>
+<strong>Two processes changing one <code>memory</code> table could each make the same version</strong>, and one change was lost. Only an append noticed. Now every change does.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version">Wrong rows from tables that another engine wrote or changed<a class="anchor" aria-label="anchor" href="#wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version"></a></h4>
+<ul><li>
+<strong>Renamed or moved columns came back with each other’s values</strong> when the new names and positions no longer matched the old. The same happened to fields moved inside a struct.</li>
+<li>
+<strong>A filter on a widened column dropped rows</strong> (<code>int</code> to <code>long</code>, <code>float</code> to <code>double</code>) from every file written before the change, and <code><a href="../reference/icebergr_count.html">icebergr_count()</a></code> counted without them.</li>
+<li>
+<strong>Tables migrated from Hive, or built with Spark’s <code>add_files</code></strong>: a filter on the partition column found nothing, old <code>INT96</code> timestamps read as <code>NA</code>, and nested columns as <code>NULL</code>.</li>
+<li>A column with a default value, in format version 3, was filtered as if it were <code>NA</code> in the files older than the column.</li>
+<li>A filter on a time before 1970 lost rows from the last second of a day, where the table is partitioned by <code>day()</code>. That includes tables written by icebergr.</li>
+<li>
+<code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code> found nothing after an accented letter where the column is partitioned by <code><a href="https://rdrr.io/r/base/seek.html" class="external-link">truncate()</a></code>.</li>
+<li>A filter on a partition column whose name Avro has to escape, such as <code>event-type</code>, found nothing.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="tables-that-did-not-open-or-did-not-take-an-append-development-version">Tables that did not open, or did not take an append<a class="anchor" aria-label="anchor" href="#tables-that-did-not-open-or-did-not-take-an-append-development-version"></a></h4>
+<ul><li>
+<strong>Partitioning by a column whose name holds a dot destroyed the table.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. The same happened with a space, a hyphen, an accent or a leading digit, and with every transform. Such names are now written the way Java writes them. <strong>Tables that 0.3.0 left unreadable open again</strong>, with every row.</li>
+<li>
+<strong>An append deleted the tags and branches of a format version 1 table</strong>, and in every version the retention settings of <code>main</code>.</li>
+<li>
+<strong>A partitioned table could not be created on a REST server built on Iceberg’s Java library</strong>, which is most of them: “Cannot parse missing int: spec-id”.</li>
+<li>
+<strong>A field added inside a struct made the whole column unreadable</strong>, whether <code>icebergr_update_schema(parent =)</code> or another engine added it.</li>
+<li>An append to a table whose partitioning had been removed was refused, and several tables whose partitioning had changed could not be read at all.</li>
+<li>A format version 3 table with an <code>unknown</code>, <code>geometry</code> or <code>geography</code> column did not open. A filter on a <code>decimal</code> column partitioned by <code><a href="https://rdrr.io/r/base/seek.html" class="external-link">truncate()</a></code> failed. <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code> failed on a time with a zone before 1970.</li>
+<li>On Glue, a table with a <code>POSIXct</code> column could not be created or appended to.</li>
+<li>On a REST catalog, a namespace inside another could be created and then not used, where the server asks for a separator of its own.</li>
+<li>On a REST catalog, dropping a column that was just added failed, and so did going back to an earlier sort order: “Cannot set last added schema”.</li>
+<li>A handle to a table that was dropped and created again under the same name wrote into the new table, matching the columns by number. It is refused.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="credentials-and-connections-development-version">Credentials and connections<a class="anchor" aria-label="anchor" href="#credentials-and-connections-development-version"></a></h4>
+<ul><li>
+<strong>A session on a REST catalog outlives its first token.</strong> With <code>ICEBERGR_REST_CREDENTIAL</code>, icebergr asks for the next token before the last one ends. Every call used to be refused once the first had expired, often after an hour, in tables that were already open too.</li>
+<li>
+<strong>An append to S3, Google Cloud Storage or Azure gets through a slow connection.</strong> A file goes up in pieces of 8 MiB, and each has 30 seconds. 32 MB in one piece used to fail on a connection that sends 2 MB per second.</li>
+<li>
+<strong>A credential does not travel over plain HTTP by any of the ways it still could</strong>: to <code>gcs.service.host</code>, <code>adls.authority-host</code> or any other address among the properties, to an address that the server names in its configuration, or to an <code>abfs://</code> or <code>wasb://</code> location. Those two are now reached over HTTPS, as in Java.</li>
+<li>
+<code>ICEBERGR_ADLS_CONNECTION_STRING</code> works. It was read, and then refused.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="other-fixes-development-version">Other fixes<a class="anchor" aria-label="anchor" href="#other-fixes-development-version"></a></h4>
+<ul><li>
+<strong>Ctrl-C ends an append while it writes</strong>, and removes what it wrote. It used to be ignored, and the append was committed. An append that runs out of time (<code>ICEBERGR_TIMEOUT_SECONDS</code>) no longer leaves its files behind.</li>
+<li>A filter on a <code>time</code> column works.</li>
 <li>
 <code>partition_by</code> and <code>sort_by</code> take a column’s name as it is, so one that is not valid R, such as <code>"event-type"</code>, no longer needs backticks.</li>
 <li>On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45. Loading it ended in “A dynamic link library (DLL) initialization routine failed”, because Rtools’ linker has Windows move the offsets by which that release of Rust finds its thread-local variables.</li>
 </ul></div>
+</div>
 </div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.3.0" id="icebergr-030">icebergr 0.3.0<a class="anchor" aria-label="anchor" href="#icebergr-030"></a></h2><p class="text-muted">CRAN release: 2026-12-18</p>

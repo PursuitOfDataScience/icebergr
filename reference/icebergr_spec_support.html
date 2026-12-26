@@ -61,7 +61,10 @@ documentation, because optional features change what is available.</p>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A list with class <code>icebergr_spec_support</code>:</p><dl><dt><code>iceberg_rust_version</code></dt>
-<dd><p>The pinned <code>iceberg-rust</code> version.</p></dd>
+<dd><p>The <code>iceberg-rust</code> this build contains: a
+release, or <code>"0.11.0+224f0a5"</code> for a revision of the development branch
+after that release, which is kept at
+<a href="https://github.com/PursuitOfDataScience/iceberg-rust" class="external-link">https://github.com/PursuitOfDataScience/iceberg-rust</a>.</p></dd>
 
 <dt><code>arrow_version</code></dt>
 <dd><p>The version of the Rust <code>arrow</code> crate the
@@ -96,8 +99,8 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu">icebergr_spec_support</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">support</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_spec_support&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   arrow (Rust):   58.4.2</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+72a6033</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   arrow (Rust):   60.3.0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   spec versions:  v1, v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   catalogs:       rest, memory, directory</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   storage:        local</span>

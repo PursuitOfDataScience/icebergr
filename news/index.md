@@ -2,21 +2,155 @@
 
 ## icebergr (development version)
 
+Built on the development branch of `iceberg-rust`, 327 commits after
+0.11.0, with thirteen small patches that are listed in `DEVELOPMENT.md`.
+0.11.0 returned wrong rows for tables that another engine had changed;
+see the first part of “Bug fixes”.
+
+### Breaking changes
+
+- **A read uses the table’s columns as they are now.** A column added
+  after the last write is there at once, `NA` in every row, where it
+  used to appear with the next write. A dropped or renamed column is
+  gone or renamed at once, too. A read of a snapshot, a tag or a time
+  shows the columns the table had then.
+- **`icebergr_catalog("rest")` contacts the server**, so a wrong address
+  or a rejected credential is an error there rather than at the first
+  table.
+- **A REST catalog does not follow a redirect to another address.** It
+  used to take the credential along, over plain HTTP if the redirect
+  asked for that. A redirect that stays on the same scheme, host and
+  port still works.
+- **A `uri` with a user name or password in it is refused**, and so is
+  any other address among the properties. It was saved with the catalog
+  by [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and shown by
+  [`str()`](https://rdrr.io/r/utils/str.html). Use
+  `ICEBERGR_REST_CREDENTIAL`, or `header.Authorization` for HTTP basic
+  authentication.
+- Rows can come back in another order than before: files are now read
+  oldest first. Iceberg promises no order, so sort the result where it
+  matters.
+
+### Errors that a program can handle
+
+- **Errors have classes**, so
+  [`tryCatch()`](https://rdrr.io/r/base/conditions.html) can act on one
+  without reading its message: `icebergr_not_found`,
+  `icebergr_already_exists`, `icebergr_concurrent_commit`,
+  `icebergr_commit_unknown`, `icebergr_timeout` and
+  `icebergr_http_error`, and `icebergr_error` for all of them. See
+  [`?icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
+- An error from a server says what the server said, and no longer prints
+  its headers and its whole answer. They are in the condition, as
+  `status`, `headers` and `response`.
+
 ### Bug fixes
+
+#### Tables destroyed by a change that seemed to fail
+
+- **An append could destroy a table on a REST or Glue catalog.** A
+  server can make a change and lose the answer: it, or a proxy in front
+  of it, fails once the work is done, or the connection drops. icebergr
+  took that for a refusal and deleted the data files, which the table
+  named by then, and no engine could read it any more. Now it looks at
+  the table before it reports a failure. If the change is there, the
+  call succeeds. If nobody can say, the data files stay and the error,
+  of class `icebergr_commit_unknown`, names them.
+- **The same could happen to a `directory` catalog on NFS**, which can
+  lose the answer to a link that it made. On a filesystem without hard
+  links, a full disk could leave a new version cut short, and the table
+  did not open.
+- **A change made on a computer whose clock was behind** could leave a
+  `directory` table that did not open. A new version is now read back
+  before it becomes the table, and the error names the clock.
+- **Two processes changing one `memory` table could each make the same
+  version**, and one change was lost. Only an append noticed. Now every
+  change does.
+
+#### Wrong rows from tables that another engine wrote or changed
+
+- **Renamed or moved columns came back with each other’s values** when
+  the new names and positions no longer matched the old. The same
+  happened to fields moved inside a struct.
+- **A filter on a widened column dropped rows** (`int` to `long`,
+  `float` to `double`) from every file written before the change, and
+  [`icebergr_count()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.md)
+  counted without them.
+- **Tables migrated from Hive, or built with Spark’s `add_files`**: a
+  filter on the partition column found nothing, old `INT96` timestamps
+  read as `NA`, and nested columns as `NULL`.
+- A column with a default value, in format version 3, was filtered as if
+  it were `NA` in the files older than the column.
+- A filter on a time before 1970 lost rows from the last second of a
+  day, where the table is partitioned by `day()`. That includes tables
+  written by icebergr.
+- [`startsWith()`](https://rdrr.io/r/base/startsWith.html) found nothing
+  after an accented letter where the column is partitioned by
+  [`truncate()`](https://rdrr.io/r/base/seek.html).
+- A filter on a partition column whose name Avro has to escape, such as
+  `event-type`, found nothing.
+
+#### Tables that did not open, or did not take an append
 
 - **Partitioning by a column whose name holds a dot destroyed the
   table.**
   `icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")`
   reported success, and every later read and append failed with “Invalid
   field name”. The same happened with a space, a hyphen, an accent or a
-  leading digit, and with every transform. The partition field is now
-  named `Petal_Width`, while the column keeps its name. An append to a
-  table that another engine partitioned by such a name is refused before
-  anything is written, which leaves the table readable. For a table that
-  0.3.0 left unreadable, the Parquet files in its `data` directory still
-  hold every row and column:
-  `arrow::open_dataset(<table>/data, partitioning = NULL)` reads them
-  back.
+  leading digit, and with every transform. Such names are now written
+  the way Java writes them. **Tables that 0.3.0 left unreadable open
+  again**, with every row.
+- **An append deleted the tags and branches of a format version 1
+  table**, and in every version the retention settings of `main`.
+- **A partitioned table could not be created on a REST server built on
+  Iceberg’s Java library**, which is most of them: “Cannot parse missing
+  int: spec-id”.
+- **A field added inside a struct made the whole column unreadable**,
+  whether `icebergr_update_schema(parent =)` or another engine added it.
+- An append to a table whose partitioning had been removed was refused,
+  and several tables whose partitioning had changed could not be read at
+  all.
+- A format version 3 table with an `unknown`, `geometry` or `geography`
+  column did not open. A filter on a `decimal` column partitioned by
+  [`truncate()`](https://rdrr.io/r/base/seek.html) failed.
+  [`icebergr_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_files.md)
+  failed on a time with a zone before 1970.
+- On Glue, a table with a `POSIXct` column could not be created or
+  appended to.
+- On a REST catalog, a namespace inside another could be created and
+  then not used, where the server asks for a separator of its own.
+- On a REST catalog, dropping a column that was just added failed, and
+  so did going back to an earlier sort order: “Cannot set last added
+  schema”.
+- A handle to a table that was dropped and created again under the same
+  name wrote into the new table, matching the columns by number. It is
+  refused.
+
+#### Credentials and connections
+
+- **A session on a REST catalog outlives its first token.** With
+  `ICEBERGR_REST_CREDENTIAL`, icebergr asks for the next token before
+  the last one ends. Every call used to be refused once the first had
+  expired, often after an hour, in tables that were already open too.
+- **An append to S3, Google Cloud Storage or Azure gets through a slow
+  connection.** A file goes up in pieces of 8 MiB, and each has 30
+  seconds. 32 MB in one piece used to fail on a connection that sends 2
+  MB per second.
+- **A credential does not travel over plain HTTP by any of the ways it
+  still could**: to `gcs.service.host`, `adls.authority-host` or any
+  other address among the properties, to an address that the server
+  names in its configuration, or to an `abfs://` or `wasb://` location.
+  Those two are now reached over HTTPS, as in Java.
+- `ICEBERGR_ADLS_CONNECTION_STRING` works. It was read, and then
+  refused.
+
+#### Other fixes
+
+- **Ctrl-C ends an append while it writes**, and removes what it wrote.
+  It used to be ignored, and the append was committed. An append that
+  runs out of time (`ICEBERGR_TIMEOUT_SECONDS`) no longer leaves its
+  files behind.
+- A filter on a `time` column works.
 - `partition_by` and `sort_by` take a column’s name as it is, so one
   that is not valid R, such as `"event-type"`, no longer needs
   backticks.

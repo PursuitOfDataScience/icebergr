@@ -36,8 +36,8 @@ icebergr_manifests(tbl)
 #> # A tibble: 2 × 12
 #>   manifest_path                  manifest_length spec_id content sequence_number
 #>   <chr>                                    <dbl>   <int> <chr>             <dbl>
-#> 1 /tmp/RtmpSkJ6pC/icebergr-ware…            3803       0 data                  1
-#> 2 /tmp/RtmpSkJ6pC/icebergr-ware…            3807       0 data                  2
+#> 1 /tmp/RtmpXQ0kwb/icebergr-ware…            3528       0 data                  1
+#> 2 /tmp/RtmpXQ0kwb/icebergr-ware…            3536       0 data                  2
 #> # ℹ 7 more variables: added_snapshot_id <chr>, added_files_count <dbl>,
 #> #   existing_files_count <dbl>, deleted_files_count <dbl>,
 #> #   added_rows_count <dbl>, existing_rows_count <dbl>, deleted_rows_count <dbl>

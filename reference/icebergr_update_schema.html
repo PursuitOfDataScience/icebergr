@@ -107,9 +107,9 @@ in format version 3.</p>
 <p>Renaming a column, widening its type and reordering columns are also schema
 changes Iceberg supports, but <code>iceberg-rust</code>'s schema action adds and drops
 only; tables another engine changed that way read normally.</p>
-<p>A read follows the schema of the snapshot it reads, so a column added after
-the last write reads once something is next written; see
-<code><a href="icebergr_scan.html">icebergr_scan()</a></code>.</p>
+<p>A read of the table as it is now uses its current columns, so an added
+column is there at once, <code>NA</code> in every row written before it. A read of an
+older snapshot shows the columns the table had then; see <code><a href="icebergr_scan.html">icebergr_scan()</a></code>.</p>
     </div>
 
     <div class="section level2">
@@ -132,9 +132,9 @@ the last write reads once something is next written; see
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id score</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     3   9.5</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     1  <span style="color: #BB0000;">NA</span>  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     2  <span style="color: #BB0000;">NA</span>  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1  <span style="color: #BB0000;">NA</span>  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2  <span style="color: #BB0000;">NA</span>  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3   9.5</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

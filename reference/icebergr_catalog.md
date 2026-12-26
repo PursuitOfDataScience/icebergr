@@ -1,15 +1,13 @@
 # Connect to an Iceberg catalog
 
-Builds a catalog handle. For `type = "rest"` and `type = "glue"` this
-does **not** contact the server: `iceberg-rust` opens the connection
-lazily, on the first operation that needs it. So a mistyped `uri`, an
-unreachable host or a missing credential all return a handle here and
-fail later, at
-[`icebergr_list_namespaces()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_list_namespaces.md)
-or
-[`icebergr_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table.md),
-which can look like a fault in those functions rather than in the
-connection.
+Builds a catalog handle. For `type = "rest"` this asks the server for
+its configuration, so a mistyped `uri`, an unreachable host or a
+credential that is refused is an error here. For `type = "glue"` nothing
+is asked until the first operation that needs it, so a mistake shows
+there, at
+[`icebergr_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table.md)
+for example. For `type = "memory"` and `type = "directory"` the
+`warehouse` has to be an existing directory.
 
 ## Usage
 
@@ -101,30 +99,24 @@ credential, so a catalog or table handle restored with
 worker reconnects on first use, reading credentials from that session's
 environment.
 
-## Details
-
-To find out straight away, ask the catalog something:
-`icebergr_list_namespaces(catalog)` is the cheapest round trip.
-
-`type = "memory"` and `type = "directory"` are the exceptions, and are
-checked here: their `warehouse` has to be an existing directory, because
-there is no server to ask later.
-
 ## Credentials
 
 Credentials are read from environment variables, never from arguments:
 
 - `ICEBERGR_REST_TOKEN`:
 
-  Bearer token for a REST catalog.
+  Bearer token for a REST catalog. Such a token often expires after an
+  hour or so, and icebergr cannot renew it.
 
 - `ICEBERGR_REST_CREDENTIAL`:
 
-  OAuth2 client credential.
+  OAuth2 client credential, `client-id:secret`. icebergr exchanges it
+  for tokens and renews them, so a session can go on for as long as it
+  likes. `ICEBERGR_REST_TOKEN` wins if both are set.
 
 - `ICEBERGR_REST_OAUTH2_SERVER_URI`:
 
-  OAuth2 token endpoint.
+  OAuth2 token endpoint, if it is not the catalog's own.
 
 - `ICEBERGR_REST_SCOPE`:
 
@@ -145,7 +137,8 @@ Credentials are read from environment variables, never from arguments:
   `ICEBERGR_ADLS_SAS_TOKEN`, `ICEBERGR_ADLS_CONNECTION_STRING`,
   `ICEBERGR_ADLS_CLIENT_SECRET`:
 
-  Azure Data Lake Storage credentials.
+  Azure Data Lake Storage credentials. The connection string stands for
+  the first three.
 
 The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*`
 ones, but only for a connection that addresses object storage:
@@ -156,18 +149,29 @@ may answer with its own `s3.endpoint`, at which point ambient keys would
 sign requests to a host it chose. Set `storage = "s3"` if a REST catalog
 identified by name needs them.
 
-A credential is never sent over an unencrypted connection: an `http://`
-`uri`, OAuth2 endpoint or `s3.endpoint` is an error whenever any
-credential property is populated. An `Authorization`,
+A credential is never sent over an unencrypted connection. An `http://`
+address in any property, `uri` and `s3.endpoint` among them, is an error
+whenever a credential property is populated, and so is one that the
+server's configuration names later. An `Authorization`,
 `Proxy-Authorization`, `Cookie` or `X-Api-Key` header passed as a
-`header.` property counts as one. A loopback address is exempt, since
-developing against a local catalog is ordinary, and
-`ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check.
+`header.` property counts as a credential. A loopback address is exempt,
+since developing against a local catalog is ordinary, and
+`ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check. A
+redirect is followed only on the same scheme, host and port.
 
 Catalog properties are never printed, logged or included in error
-messages, and `user:password@` in a `uri` is redacted when a catalog is
-printed. A credential property passed through `...` anyway is accepted
-but warned about, since a script is the one place it should not be.
+messages, and an address with `user:password@` in it is refused, because
+the address is saved with the catalog. A credential property passed
+through `...` anyway is accepted but warned about, since a script is the
+one place it should not be.
+
+## Slow connections and lost answers
+
+A request to object storage has 30 seconds, and files are sent in pieces
+of 8 MiB. For a connection that sends less than 300 kB per second, pass
+`` `opendal.io-timeout-ms` `` with more milliseconds, and see
+[icebergr_errors](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md)
+for what happens when the answer to a change is lost.
 
 ## Examples
 
@@ -180,7 +184,7 @@ catalog
 #> <icebergr_catalog>
 #>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/RtmpSkJ6pC/warehouse29e14ab6dc81
+#>   warehouse: /tmp/RtmpXQ0kwb/warehouse28f646e3afc1
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.
