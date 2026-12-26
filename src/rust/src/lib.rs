@@ -10,6 +10,7 @@ mod arrow_bridge;
 mod auth;
 mod avro;
 mod catalog;
+mod check;
 mod commit;
 mod convert;
 mod directory;
@@ -111,6 +112,7 @@ extendr_module! {
     use table;
     use meta;
     use maintain;
+    use check;
     use scan;
     use write;
     use arrow_bridge;

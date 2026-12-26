@@ -34,6 +34,13 @@ tables that another engine had changed; see "Bug fixes".
 * Rows can come back in another order than before: files are now read oldest
   first. Iceberg promises no order, so sort the result where it matters.
 
+## New features
+
+* `icebergr_check()` says whether a table is intact: it reports each file that is
+  missing, damaged or not of the size that the table has for it, two versions made at
+  the same time, and what an earlier release of icebergr left wrong. It works on a table
+  that does not open as well.
+
 ## Errors that a program can handle
 
 * **Errors have classes**, so `tryCatch()` can act on one without reading its
@@ -59,8 +66,8 @@ tables that another engine had changed; see "Bug fixes".
 * **A filter could lose every row of a large append with long text in it.** Where some
   values of a text column are longer than 64 bytes and an append has more than 1,048,576
   rows, the file could be given the bounds of its shorter values only, and then
-  `x == "a"` found nothing. Other engines skip such a file as well, so write a large
-  append of long text that 0.3.0 or earlier made once more.
+  `x == "a"` found nothing. Other engines skip such a file as well. `icebergr_check()`
+  finds the ones that 0.3.0 and earlier wrote.
 * **`limit` was ignored when a scan was appended, streamed or read in batches**:
   `icebergr_append(tbl, icebergr_scan(other, limit = 5))` copied the whole table.
 * **Lists of 64-bit integers were stored as zeros.**
@@ -189,6 +196,8 @@ tables that another engine had changed; see "Bug fixes".
 * A filter on a `time` column works.
 * `partition_by` and `sort_by` take a column's name as it is, so one that is not
   valid R, such as `"event-type"`, no longer needs backticks.
+* On Windows, a row whose partition value has a `*` in it or ends in two dots can be
+  written. Windows has no directory of such a name.
 * On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45.
   Loading it ended in "A dynamic link library (DLL) initialization routine
   failed", because Rtools' linker has Windows move the offsets by which that

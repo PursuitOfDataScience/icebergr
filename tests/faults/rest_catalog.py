@@ -3,7 +3,9 @@
 usage: python3 -I rest_catalog.py PORT WAREHOUSE
 
 It listens on 127.0.0.1, on a free port if PORT is 0, and prints the port. WAREHOUSE is
-a directory. GET /fault/MODE sets what happens to every change to a table from then on:
+a directory, or an address like s3://bucket, where it writes no metadata files: a client
+has the metadata from its answers. GET /fault/MODE sets what happens to every change to a
+table from then on:
 
   ok                         it is made, and answered
   409once                    the next one is refused, and the rest are made
@@ -30,7 +32,9 @@ import threading
 import time
 import uuid
 
-warehouse = os.path.abspath(sys.argv[2])
+warehouse = sys.argv[2]
+if "://" not in warehouse:
+    warehouse = "file://" + os.path.abspath(warehouse)
 lock = threading.RLock()
 tables = {}
 state = {"mode": "ok", "life": None}
@@ -43,12 +47,13 @@ def now():
 
 def write(table):
     """Give a table's metadata a new file and return its location."""
-    folder = os.path.join(table["metadata"]["location"].replace("file://", ""), "metadata")
-    os.makedirs(folder, exist_ok=True)
+    folder = table["metadata"]["location"] + "/metadata"
     path = "%s/%05d-%s.metadata.json" % (folder, table["version"], uuid.uuid4())
-    with open(path, "w") as f:
-        json.dump(table["metadata"], f)
-    return "file://" + path
+    if path.startswith("file://"):
+        os.makedirs(folder[len("file://") :], exist_ok=True)
+        with open(path[len("file://") :], "w") as f:
+            json.dump(table["metadata"], f)
+    return path
 
 
 def field_ids(type_):
@@ -69,7 +74,7 @@ def create(namespace, request):
     properties = dict(request.get("properties") or {})
     fields = numbered((request.get("partition-spec") or {}).get("fields", []))
     order = request.get("write-order") or {"order-id": 0, "fields": []}
-    location = request.get("location") or "file://%s/%s/%s" % (warehouse, namespace, request["name"])
+    location = request.get("location") or "%s/%s/%s" % (warehouse, namespace, request["name"])
     return {
         "version": 0,
         "metadata": {

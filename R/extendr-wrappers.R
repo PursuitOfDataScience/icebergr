@@ -120,6 +120,12 @@ rs_table_manifests <- function(tbl, snapshot_id) {
   rust(.Call(wrap__rs_table_manifests, tbl, snapshot_id))
 }
 
+rs_check_table <- function(tbl) rust(.Call(wrap__rs_check_table, tbl))
+
+rs_check_named <- function(cat, namespace, name) {
+  rust(.Call(wrap__rs_check_named, cat, namespace, name))
+}
+
 rs_update_properties <- function(tbl, set_keys, set_values, remove) {
   rust(.Call(wrap__rs_update_properties, tbl, set_keys, set_values, remove))
 }

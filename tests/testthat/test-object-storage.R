@@ -55,9 +55,11 @@ test_that("a table in S3 is written, filtered, maintained and removed", {
   tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
   tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
   expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
+  expect_equal(nrow(icebergr_check(tbl)), 0L)
   icebergr_drop_table(on$open(), on$table, purge = TRUE)
   expect_false(icebergr_table_exists(on$open(), on$table))
   expect_error(icebergr_collect(tbl))
+  expect_equal(icebergr_check(tbl)$problem, "missing")
 })
 
 test_that("a Glue table can hold times with a zone, which is what POSIXct becomes", {

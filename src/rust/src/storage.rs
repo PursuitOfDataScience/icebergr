@@ -21,13 +21,14 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::BoxStream;
 use iceberg::io::{
-    FileMetadata, FileRead, FileWrite, InputFile, LocalFsStorage, OutputFile, Storage,
+    FileIO, FileMetadata, FileRead, FileWrite, InputFile, LocalFsStorage, OutputFile, Storage,
     StorageConfig, StorageFactory,
 };
 use iceberg::{Error, ErrorKind, Result};
@@ -94,6 +95,32 @@ pub fn backend_for(path: &str) -> Result<Backend> {
                  abfss and wasbs."
             ),
         )),
+    }
+}
+
+/// Where a location on the local filesystem is, as `LocalFsStorage` reads it.
+pub fn local_path(location: &str) -> PathBuf {
+    let path = location
+        .strip_prefix("file://")
+        .or_else(|| location.strip_prefix("file:"));
+    match path {
+        Some(path) if !path.starts_with('/') => PathBuf::from(format!("/{path}")),
+        path => PathBuf::from(path.unwrap_or(location)),
+    }
+}
+
+/// Whether there is no file at `path`.
+///
+/// A file that is out of reach is an error. `LocalFsStorage` says of one in a directory that
+/// may not be entered that it does not exist.
+pub async fn is_gone(io: &FileIO, path: &str) -> Result<bool> {
+    if backend_for(path)? != Backend::Local {
+        return Ok(!io.exists(path).await?);
+    }
+    match std::fs::metadata(local_path(path)) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(Error::new(ErrorKind::Unexpected, format!("{path}: {e}"))),
     }
 }
 

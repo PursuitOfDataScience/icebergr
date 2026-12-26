@@ -153,10 +153,10 @@ test_that("a column whose name Avro cannot hold can be partitioned by, with ever
 
 test_that("a partition can have any name and any value, though both are in a path", {
   catalog <- local_directory_catalog()
-  # No directory of Windows can have a "*" in its name, and it is the one that Iceberg leaves.
+  # Iceberg leaves dots and "*" as they are, and Windows has no directory of such a name.
   values <- c(
     "x/y", "x=y", "", " ", "..", "a+b", "a%2Fb", "a\nb", "a#?&b", "a\\b", "null", NA, "\u00e9",
-    "\U0001f600", if (.Platform$OS.type != "windows") "*"
+    "\U0001f600", "*", "etc...", "Inc."
   )
   d <- data.frame(id = seq_along(values), key = values)
   for (name in c("a/b", "a=b", "a%2Fb", "..", "a\nb")) {

@@ -404,7 +404,19 @@ impl DirectoryCatalog {
         )
     }
 
-    fn build_table(
+    pub fn file_io(&self) -> &FileIO {
+        &self.file_io
+    }
+
+    /// The metadata directory of a table that is there, whether or not it opens.
+    pub fn existing_metadata_dir(&self, ident: &TableIdent) -> Result<PathBuf> {
+        if !Self::is_table_dir(Path::new(&self.table_location(ident)?)) {
+            return Err(self.table_not_found(ident));
+        }
+        self.metadata_dir(ident)
+    }
+
+    pub fn build_table(
         &self,
         ident: &TableIdent,
         metadata: TableMetadata,

@@ -457,10 +457,10 @@ jobs:
   # What r-universe builds: tools/config.R turns on s3, gcs and azure when
   # MY_UNIVERSE is set and crates.io answers, so those binaries reach object
   # storage. This compiles exactly that, on the three platforms r-universe
-  # builds binaries for, and checks that the build reports all three backends
-  # and still reads and writes a local table. CRAN never compiles these
-  # features; a failure here means the r-universe binary for that platform
-  # would fail to build.
+  # builds binaries for, and checks that the build reports all three backends,
+  # and reads and writes a table on the local disk and one in S3. CRAN never
+  # compiles these features; a failure here means the r-universe binary for that
+  # platform would fail to build.
   full-features:
     runs-on: ${{ matrix.os }}
     if: inputs.rust_only != true
@@ -514,6 +514,29 @@ jobs:
           tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3), partition_by = "id")
           stopifnot(icebergr_count(tbl) == 3)
         shell: Rscript {0}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # A backend that is compiled in can still fail at its first request, when the
+      # linker drops something that only a constructor refers to (see the next job).
+      # Each platform has its own linker, so each writes a table to S3 and reads it.
+      - name: A table in S3 is written, read and filtered
+        run: |
+          pip install --quiet "$(grep '^moto' tests/engines/requirements.txt)"
+          moto_server -H 127.0.0.1 -p 5555 > "$RUNNER_TEMP/moto.log" 2>&1 &
+          python -I tests/faults/rest_catalog.py 8181 s3://icebergr > "$RUNNER_TEMP/rest.log" 2>&1 &
+          retry="--retry 60 --retry-delay 1 --retry-all-errors"
+          curl -fsS $retry -o /dev/null http://127.0.0.1:8181/v1/config
+          curl -fsS $retry -o /dev/null -X PUT http://127.0.0.1:5555/icebergr
+          Rscript tests/engines/s3_table.R http://127.0.0.1:8181
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: test
+          AWS_SECRET_ACCESS_KEY: test
+          AWS_REGION: us-east-1
+          ICEBERGR_S3_ENDPOINT: http://127.0.0.1:5555
 
   # What the checks above cannot do, because it takes other programs. Spark and
   # PyIceberg write tables that icebergr reads and appends to; DuckDB, PyIceberg

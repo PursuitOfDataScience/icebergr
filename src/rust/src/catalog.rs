@@ -23,6 +23,7 @@ use iceberg_catalog_rest::RestCatalogBuilder;
 // not_compiled_in is referenced by full path below: whether it is used at all
 // depends on which optional features are enabled, and an import that is unused
 // under some feature combinations is a warning we would rather not have.
+use crate::directory::DirectoryCatalog;
 use crate::errors::{RError, RResult, config_err, ctx};
 use crate::runtime::{block_on, iceberg_runtime};
 use crate::storage::{FollowLocationFactory, backend_for, compiled_in};
@@ -38,6 +39,8 @@ pub struct RCatalog {
     /// Whether the catalog is this process, `memory` or `directory`, and no server.
     /// Then no answer can be lost, and an error means that nothing was changed.
     pub local: bool,
+    /// `inner`, if it is a directory catalog.
+    pub directory: Option<Arc<DirectoryCatalog>>,
 }
 
 impl RCatalog {
@@ -169,6 +172,7 @@ fn rs_catalog_connect(
         .collect();
     let factory = storage_factory(storage, guarded)?;
 
+    let mut directory = None;
     let inner: Arc<dyn Catalog> = match kind {
         "memory" => {
             let builder = MemoryCatalogBuilder::default()
@@ -184,9 +188,9 @@ fn rs_catalog_connect(
             let file_io = iceberg::io::FileIOBuilder::new(factory)
                 .with_props(props.clone())
                 .build();
-            let catalog = crate::directory::DirectoryCatalog::new(&warehouse, file_io, runtime)
+            let catalog = DirectoryCatalog::new(&warehouse, file_io, runtime)
                 .map_err(|e| config_err("could not open the directory catalog", &keys, e))?;
-            Arc::new(catalog)
+            directory.insert(Arc::new(catalog)).clone()
         }
         "rest" => {
             // Always given a factory: iceberg-catalog-rest refuses to load any
@@ -215,6 +219,7 @@ fn rs_catalog_connect(
     Ok(ExternalPtr::new(RCatalog {
         inner,
         local: matches!(kind, "memory" | "directory"),
+        directory,
     }))
 }
 

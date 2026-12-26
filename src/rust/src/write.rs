@@ -43,6 +43,7 @@ use crate::arrow_bridge::import_reader;
 use crate::commit::{Written, check_same_table, commit};
 use crate::errors::{RError, RResult, ctx};
 use crate::runtime::{block_on, check_interrupt};
+use crate::storage::{Backend, backend_for};
 use crate::table::RTable;
 
 /// Whether iceberg-rust will be able to derive the *next* metadata file name from
@@ -163,10 +164,36 @@ struct Recording<L: LocationGenerator> {
 
 impl<L: LocationGenerator> LocationGenerator for Recording<L> {
     fn generate_location(&self, partition_key: Option<&PartitionKey>, file_name: &str) -> String {
-        let location = self.inner.generate_location(partition_key, file_name);
+        let mut location = self.inner.generate_location(partition_key, file_name);
+        if cfg!(windows)
+            && let Some(key) = partition_key
+            && matches!(backend_for(&location), Ok(Backend::Local))
+        {
+            location = for_windows(&location, &key.to_path(), file_name);
+        }
         self.written.add(location.clone());
         location
     }
+}
+
+/// `location` with directories that Windows can make for the partition, where a name can
+/// have no `*` and does not keep the dots at its end.
+///
+/// Iceberg encodes every other character that is not allowed in one. A manifest says where
+/// each file is, so nothing reads a value back from the name of a directory.
+fn for_windows(location: &str, partition: &str, file_name: &str) -> String {
+    let Some(start) = location.strip_suffix(&format!("{partition}/{file_name}")) else {
+        return location.to_string();
+    };
+    let names: Vec<String> = partition
+        .split('/')
+        .map(|name| {
+            let kept = name.trim_end_matches('.');
+            let dots = "%2E".repeat(name.len() - kept.len());
+            format!("{kept}{dots}").replace('*', "%2A")
+        })
+        .collect();
+    format!("{start}{}/{file_name}", names.join("/"))
 }
 
 /// Whether a catalog of this kind names the next metadata file itself.
@@ -546,9 +573,23 @@ mod tests {
     use arrow_schema::{DataType, Field};
 
     use super::{
-        count_from_zero, derives_next_metadata_location, halve_large, long_offsets,
+        count_from_zero, derives_next_metadata_location, for_windows, halve_large, long_offsets,
         metadata_name_is_committable, uncommittable_because,
     };
+
+    #[test]
+    fn windows_can_make_the_directory_of_every_partition() {
+        let at = |partition: &str| {
+            let location = format!("C:/w./data/{partition}/f.parquet");
+            for_windows(&location, partition, "f.parquet")
+        };
+        assert_eq!(at("a=1.5/b=x+y"), "C:/w./data/a=1.5/b=x+y/f.parquet");
+        assert_eq!(at("a=*"), "C:/w./data/a=%2A/f.parquet");
+        assert_eq!(at("..=../b=c."), "C:/w./data/..=%2E%2E/b=c%2E/f.parquet");
+        // Nothing but the partition is spelt in another way.
+        let without = "C:/*/data/f.parquet";
+        assert_eq!(for_windows(without, "a=*", "f.parquet"), without);
+    }
 
     #[test]
     fn a_batch_with_more_text_than_a_column_can_count_is_cut() {

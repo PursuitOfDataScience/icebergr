@@ -48,6 +48,22 @@ ids <- function(tbl, ...) {
   sort(as.numeric(icebergr_collect(icebergr_scan(tbl, ...))$id))
 }
 
+test_that("icebergr_check() has nothing against the tables of other engines", {
+  for (engine in c("pyiceberg", "spark")) {
+    warehouse <- file.path(engines(), engine)
+    catalog <- icebergr_catalog("memory", warehouse = warehouse)
+    icebergr_create_namespace(catalog, "db")
+    tables <- list.dirs(file.path(warehouse, "db"), recursive = FALSE)
+    expect_gt(length(tables), 10L)
+    for (dir in tables) {
+      files <- list.files(file.path(dir, "metadata"), "metadata[.]json$", full.names = TRUE)
+      version <- as.integer(gsub("^v?0*([0-9]+).*$", "\\1", basename(files)))
+      tbl <- icebergr_register_table(catalog, paste0("db.", basename(dir)), files[[which.max(version)]])
+      expect_equal(icebergr_check(tbl)$problem, character(), info = dir)
+    }
+  }
+})
+
 # --- PyIceberg -------------------------------------------------------------------
 
 test_that("filters on a widened column keep the rows written before the change", {
