@@ -593,13 +593,17 @@ jobs:
 
       # The server runs as this job's own user, in a directory that has the same
       # name inside the container and outside it: R and the server read and write
-      # each other's files. A `services:` entry can do neither.
+      # each other's files. A `services:` entry can do neither. Hadoop, which the
+      # server reaches its files through, refuses a user without a name, so the
+      # container is told this one's.
       - name: Start a REST server, S3 and Glue
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rest"
+          getent passwd "$(id -u)" > "$RUNNER_TEMP/passwd"
           docker run -d --name rest --user "$(id -u):$(id -g)" \
             -p 127.0.0.1:8181:8181 -v "$RUNNER_TEMP/rest:$RUNNER_TEMP/rest" \
+            -v "$RUNNER_TEMP/passwd:/etc/passwd:ro" \
             -e CATALOG_WAREHOUSE="file://$RUNNER_TEMP/rest" \
             apache/iceberg-rest-fixture:1.10.1@sha256:f7d679d30ac9c640bdeb2c015dff533cd3c8f1c7d491ebcb5d436f9a42db1d6f
           nohup moto_server -H 127.0.0.1 -p 5555 > "$RUNNER_TEMP/moto.log" 2>&1 &
@@ -626,7 +630,7 @@ jobs:
       - name: Show what the servers said on failure
         if: failure()
         run: |
-          docker logs rest 2>&1 | tail -100 || true
+          docker logs rest 2>&1 | grep -v '^[[:space:]]at ' | tail -100 || true
           tail -100 "$RUNNER_TEMP/moto.log" || true
 
   # The filter translator and argument checking are pure R. Running them without

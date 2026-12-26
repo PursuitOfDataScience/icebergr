@@ -253,9 +253,15 @@ local_directory_catalog <- function(env = parent.frame()) {
   icebergr_catalog("directory", warehouse = warehouse)
 }
 
-# A mock server, given longer to start than webfakes' five seconds.
+# A mock server in a process of its own. A busy machine can need longer to start it
+# than webfakes' five seconds, which can be changed, and callr's three, which cannot:
+# hence the second try, and the third.
 local_web <- function(app, env = parent.frame()) {
-  webfakes::local_app_process(app, process_timeout = 60000L, .local_envir = env)
+  web <- webfakes::local_app_process(app, process_timeout = 60000L, .local_envir = env)
+  for (i in 1:5) {
+    if (!is.null(tryCatch(web$start(), error = function(e) NULL))) break
+  }
+  web
 }
 
 # Let icebergr_catalog("rest") build a handle with no server to answer it.

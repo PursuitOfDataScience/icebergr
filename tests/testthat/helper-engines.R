@@ -34,10 +34,13 @@ as_engine_text <- function(x) {
     ifelse(x, "TRUE", "FALSE")
   } else if (inherits(x, "Date")) {
     format(x)
-  } else if (inherits(x, "POSIXct")) {
-    format(x, "%Y-%m-%dT%H:%M:%OS6", tz = "UTC")
-  } else if (inherits(x, "hms")) {
-    format(as.POSIXct(as.numeric(x), tz = "UTC"), "%H:%M:%OS6", tz = "UTC")
+  } else if (inherits(x, "POSIXct") || inherits(x, "hms")) {
+    # To the nearest microsecond, where %OS6 cuts what follows it: the double closest
+    # to a time with microseconds is as often below that time as above it.
+    micros <- round(as.numeric(x) * 1e6)
+    secs <- micros %/% 1e6
+    shape <- if (inherits(x, "hms")) "%H:%M:%S" else "%Y-%m-%dT%H:%M:%S"
+    paste0(format(.POSIXct(secs, tz = "UTC"), shape), sprintf(".%06.0f", micros - secs * 1e6))
   } else {
     text <- vapply(as.numeric(x), function(v) format(v, digits = 15, scientific = FALSE), "")
     ifelse(is.finite(x) & x == trunc(x), paste0(text, ".0"), text)
