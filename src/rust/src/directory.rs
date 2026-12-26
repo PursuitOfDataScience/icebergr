@@ -70,7 +70,7 @@ pub struct DirectoryCatalog {
 fn io_err(what: &str, path: &Path, e: std::io::Error) -> Error {
     Error::new(
         ErrorKind::Unexpected,
-        format!("{what} {}: {e}", path.display()),
+        format!("{what} {}: {e}", with_slashes(path)),
     )
 }
 
@@ -176,7 +176,7 @@ pub fn current_metadata(dir: &Path) -> Result<Option<(i64, PathBuf)>> {
                      without seeing the other, so each file is missing the other's \
                      changes. Decide which one to keep, move the other out of the \
                      metadata directory, and re-run the lost write.",
-                    dir.display(),
+                    with_slashes(dir),
                     names.len(),
                     names.join(", ")
                 ),
@@ -455,10 +455,7 @@ impl DirectoryCatalog {
     fn current(&self, ident: &TableIdent) -> Result<(i64, String)> {
         let dir = self.metadata_dir(ident)?;
         match current_metadata(&dir)? {
-            Some((version, path)) => {
-                let location = path.to_string_lossy().replace('\\', "/");
-                Ok((version, location))
-            }
+            Some((version, path)) => Ok((version, with_slashes(&path))),
             None => Err(self.table_not_found(ident)),
         }
     }
@@ -503,7 +500,7 @@ impl DirectoryCatalog {
             Err(e) => return Err(io_err("could not write", &path, e)),
         }
         note_version(&dir, version);
-        Ok(path.to_string_lossy().replace('\\', "/"))
+        Ok(with_slashes(&path))
     }
 
     /// Read `metadata`, and the manifests that its new snapshots added, the way the
@@ -597,7 +594,7 @@ impl Catalog for DirectoryCatalog {
 
     async fn get_namespace(&self, namespace: &NamespaceIdent) -> Result<Namespace> {
         let dir = self.require_namespace(namespace)?;
-        let location = dir.to_string_lossy().replace('\\', "/");
+        let location = with_slashes(&dir);
         Ok(Namespace::with_properties(
             namespace.clone(),
             HashMap::from([("location".to_string(), location)]),
@@ -834,6 +831,17 @@ const METADATA_FILES: [&str; 9] = [
 ];
 /// Data, and the deletes and deletion vectors of it.
 const DATA_FILES: [&str; 4] = [".parquet", ".orc", ".avro", ".puffin"];
+
+/// A path as Iceberg and R write it, with `/` between its parts on Windows too. Elsewhere a
+/// name may have a `\` in it.
+pub fn with_slashes(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
+}
 
 /// Every file below `dir`, but not of another table that is in there. A link is a file: what it
 /// leads to is somewhere else.

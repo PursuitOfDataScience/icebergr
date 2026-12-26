@@ -258,6 +258,7 @@ as soon as upstream has it.
 | `d8340980` | Opens a `file:` address with a drive letter on Windows | |
 | `ebb246a6` | Gives the error of an equality delete file that cannot be read to every reader that waits for it, instead of panicking | |
 | `3eb62697` | Removes two functions that the commits above leave unused | |
+| `29b3a20d` | Reads a file with very long values in smaller batches, where a batch would hold more text than its offsets can address | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

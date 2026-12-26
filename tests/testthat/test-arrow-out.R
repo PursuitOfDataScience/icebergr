@@ -21,6 +21,19 @@ test_that("batches are processed one at a time, in bounded memory", {
   expect_equal(sum(unlist(total)), 30L)
 })
 
+test_that("batches that nothing uses any more are let go while the scan goes on", {
+  # 190 MB of text, of which R sees a pointer for each batch.
+  data <- data.frame(id = 1:3000, text = strrep("x", 65536))
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data)
+  gone <- 0L
+  read <- icebergr_scan_batches(icebergr_scan(tbl, batch_size = 10), function(array) {
+    reg.finalizer(array, function(x) gone <<- gone + 1L)
+    gone
+  }, as = "arrow")
+  expect_length(read, 300L)
+  expect_gt(read[[300L]], 100L)
+})
+
 test_that("batches can be Arrow arrays, and NULL results are kept in place", {
   tbl <- local_fixture_table(rows = 10)
   arrays <- icebergr_scan_batches(tbl, function(a) class(a)[[1]], as = "arrow")

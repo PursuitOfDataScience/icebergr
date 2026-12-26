@@ -23,7 +23,7 @@ use iceberg_catalog_rest::RestCatalogBuilder;
 // not_compiled_in is referenced by full path below: whether it is used at all
 // depends on which optional features are enabled, and an import that is unused
 // under some feature combinations is a warning we would rather not have.
-use crate::directory::DirectoryCatalog;
+use crate::directory::{DirectoryCatalog, with_slashes};
 use crate::errors::{RError, RResult, config_err, ctx};
 use crate::runtime::{block_on, iceberg_runtime};
 use crate::storage::{FollowLocationFactory, backend_for, compiled_in};
@@ -344,7 +344,7 @@ fn rs_drop_table(
         None => Ok(Vec::new()),
     };
     let left = left.map_err(|e| ctx("could not look for files that are left", e))?;
-    Ok(left.iter().map(|f| f.display().to_string()).collect())
+    Ok(left.iter().map(|f| with_slashes(f)).collect())
 }
 
 #[extendr]

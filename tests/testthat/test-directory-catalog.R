@@ -211,6 +211,19 @@ test_that("purge removes what expired snapshots and failed writes left", {
   expect_equal(icebergr_collect(tbl)$id, 1:3)
 })
 
+test_that("a warehouse can have a backslash in its name where that is allowed", {
+  skip_on_os("windows")
+  warehouse <- file.path(withr::local_tempdir(), "a\\b")
+  dir.create(warehouse)
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3, k = c("a", "b", "a")), partition_by = "k")
+  tbl <- icebergr_append(tbl, data.frame(id = 4L, k = "b"))
+  expect_equal(sort(icebergr_collect(icebergr_table(catalog, "db.t"))$id), 1:4)
+  expect_equal(nrow(icebergr_check(tbl)), 0L)
+  icebergr_drop_table(catalog, "db.t", purge = TRUE)
+  expect_length(list.files(warehouse, recursive = TRUE), 0L)
+})
+
 test_that("purge leaves what is not Iceberg's, and names it", {
   catalog <- local_directory_catalog()
   data <- data.frame(id = 1:3)

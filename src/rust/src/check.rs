@@ -28,7 +28,7 @@ use parquet::errors::ParquetError;
 use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
 
 use crate::catalog::RCatalog;
-use crate::directory::metadata_version;
+use crate::directory::{metadata_version, with_slashes};
 use crate::errors::{RError, RResult, ctx, describe, scrub};
 use crate::runtime::block_on;
 use crate::storage::{Backend, backend_for, is_gone};
@@ -471,10 +471,10 @@ type Newest = Option<(String, TableMetadata)>;
 
 /// What is wrong in the metadata directory of a table whose catalog is that directory.
 fn examine_directory(dir: &Path, io: &FileIO) -> RResult<(Vec<Problem>, Newest)> {
-    let unread = |e| ctx(&format!("could not list {}", dir.display()), e);
+    let unread = |e| ctx(&format!("could not list {}", with_slashes(dir)), e);
     let mut versions: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     let mut found = Vec::new();
-    let path = |name: &str| dir.join(name).to_string_lossy().replace('\\', "/");
+    let path = |name: &str| with_slashes(&dir.join(name));
     for entry in std::fs::read_dir(dir).map_err(unread)? {
         let entry = entry.map_err(unread)?;
         let name = entry.file_name().to_string_lossy().into_owned();

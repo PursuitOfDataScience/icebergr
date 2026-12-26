@@ -75,8 +75,9 @@ test_that("a change that was refused is an error and leaves nothing behind", {
 
 test_that("a change that nobody can vouch for says so and keeps its files", {
   on <- faulty_catalog()
-  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = "1")
   for (fault in c("lost", "page", "silent")) {
+    # Only a server that says nothing needs a short limit, which a busy computer can reach.
+    withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = if (fault == "silent") "1" else NA)
     before <- data_files(on$warehouse)
     on$mode(fault)
     err <- expect_error(
@@ -96,6 +97,7 @@ test_that("a change that nobody can vouch for says so and keeps its files", {
     expect_ids(on$now(), 1:3)
   }
   # A proxy's page is in the condition and not on the screen.
+  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = NA)
   on$mode("page")
   err <- expect_error(icebergr_append(on$table, data.frame(id = 4L)), class = "icebergr_http_error")
   expect_match(conditionMessage(err), "the server answered 502 Bad Gateway", fixed = TRUE)

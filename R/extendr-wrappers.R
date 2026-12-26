@@ -150,15 +150,29 @@ rs_replace_sort_order <- function(tbl, sort_json) {
   rust(.Call(wrap__rs_replace_sort_order, tbl, sort_json))
 }
 
-rs_scan_to_stream <- function(tbl, select, filter_json, snapshot_id, branch,
-                              batch_size, case_sensitive, row_group_filtering,
-                              row_selection, concurrency, limit, for_r, stream_addr) {
+rs_scan_start <- function(tbl, select, filter_json, snapshot_id, branch,
+                          batch_size, case_sensitive, row_group_filtering,
+                          row_selection, concurrency, limit, for_r) {
   rust(.Call(
-    wrap__rs_scan_to_stream, tbl, select, filter_json, snapshot_id, branch,
+    wrap__rs_scan_start, tbl, select, filter_json, snapshot_id, branch,
     batch_size, case_sensitive, row_group_filtering, row_selection, concurrency,
-    limit, for_r, stream_addr
+    limit, for_r
   ))
 }
+
+rs_reader_stream <- function(reader, stream_addr) {
+  rust(.Call(wrap__rs_reader_stream, reader, stream_addr))
+}
+
+rs_reader_collect <- function(reader, stream_addr) {
+  rust(.Call(wrap__rs_reader_collect, reader, stream_addr))
+}
+
+rs_collected_columns <- function(all, which, joined, stream_addr) {
+  rust(.Call(wrap__rs_collected_columns, all, which, joined, stream_addr))
+}
+
+rs_release_memory <- function() rust(.Call(wrap__rs_release_memory))
 
 rs_scan_prototype <- function(tbl, select, snapshot_id, branch, stream_addr) {
   rust(.Call(wrap__rs_scan_prototype, tbl, select, snapshot_id, branch, stream_addr))
@@ -181,3 +195,5 @@ rs_table_append <- function(tbl, stream_addr, compression, property_keys,
 rs_last_read_error <- function() .Call(wrap__rs_last_read_error)
 
 rs_read_as_na <- function() rust(.Call(wrap__rs_read_as_na))
+
+rs_should_collect_garbage <- function() rust(.Call(wrap__rs_should_collect_garbage))

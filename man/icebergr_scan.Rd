@@ -41,8 +41,8 @@ along that branch's own history instead.}
 \item{ref}{Read a branch or tag rather than the table's current state, by
 name; see \code{\link[=icebergr_refs]{icebergr_refs()}}. Cannot be combined with \code{snapshot_id}.}
 
-\item{batch_size}{Rows per Arrow batch, at least 1, or \code{NULL} for the
-default. Affects memory use, not results.}
+\item{batch_size}{The most rows that an Arrow batch has, at least 1. \code{NULL} chooses: 8,192,
+or 1,024 for a table whose rows are large. Affects speed and memory use, not results.}
 
 \item{case_sensitive}{Whether column names in \code{filter} and \code{select} are
 matched case-sensitively. When \code{FALSE}, each name is resolved to the

@@ -58,12 +58,12 @@ extendr-api = { version = "0.9", features = ["result_condition"] }
 # named here, for all four crates, because every build has to compile the same
 # code: only a CRAN build reads vendor.tar.xz, and [patch.crates-io] would be
 # ignored, since main still calls itself 0.10.1.
-iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "3eb626975e7d2e8cf9bfd182a9c79ee4b4982950" }
-iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "3eb626975e7d2e8cf9bfd182a9c79ee4b4982950" }
-iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "3eb626975e7d2e8cf9bfd182a9c79ee4b4982950", optional = true }
+iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "29b3a20d0a5186354009d2782bcd8a327a576578" }
+iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "29b3a20d0a5186354009d2782bcd8a327a576578" }
+iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "29b3a20d0a5186354009d2782bcd8a327a576578", optional = true }
 # default-features = false so that each storage feature above selects only its
 # own opendal service.
-iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "3eb626975e7d2e8cf9bfd182a9c79ee4b4982950", optional = true, default-features = false }
+iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "29b3a20d0a5186354009d2782bcd8a327a576578", optional = true, default-features = false }
 # Direct only to install its HTTP transport; see http.rs.
 opendal = { version = "0.59", optional = true, default-features = false, features = ["http-transport-reqwest"] }
 

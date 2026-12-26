@@ -23,7 +23,7 @@ use iceberg::metadata_columns::{
 use iceberg::scan::TableScan;
 use iceberg::spec::Type;
 
-use crate::arrow_bridge::{BlockingBatchReader, export_reader};
+use crate::arrow_bridge::{BlockingBatchReader, RReader, export_reader};
 use crate::convert::ForR;
 use crate::errors::{RError, RResult, ctx};
 use crate::predicate::build_predicate;
@@ -87,25 +87,47 @@ fn positive(n: Option<i32>) -> Option<usize> {
 /// How the planned files are read: batch size, pruning inside a file, and how
 /// many files are open at once.
 fn reader_options(
-    batch_size: Option<i32>,
+    batch_size: usize,
     row_group_filtering: bool,
     row_selection: bool,
     concurrency: Option<i32>,
 ) -> ArrowReaderOptions {
     let options = ArrowReaderOptions::builder()
         .with_row_group_filtering_enabled(row_group_filtering)
-        .with_row_selection_enabled(row_selection);
-    // The builder records in its type which settings were given, so the four
+        .with_row_selection_enabled(row_selection)
+        .with_batch_size(batch_size);
+    // The builder records in its type which settings were given, so the two
     // cases cannot share a variable.
-    match (positive(batch_size), positive(concurrency)) {
-        (Some(b), Some(c)) => options
-            .with_batch_size(b)
-            .with_data_file_concurrency_limit(c)
-            .build(),
-        (Some(b), None) => options.with_batch_size(b).build(),
-        (None, Some(c)) => options.with_data_file_concurrency_limit(c).build(),
-        (None, None) => options.build(),
+    match positive(concurrency) {
+        Some(c) => options.with_data_file_concurrency_limit(c).build(),
+        None => options.build(),
     }
+}
+
+/// How many rows a batch has when nobody says.
+///
+/// Up to about 8,192 rows, larger batches are read faster. The Parquet reader's own 1,024
+/// remain for a table whose rows are large, where so many would take much memory, and for
+/// one of which that is not known. A `limit` that is known to be met by the first rows
+/// needs no larger batch than that.
+fn usual_batch_size(tbl: &RTable, at: &ReadAt, limit: Option<usize>) -> usize {
+    const ROWS: usize = 8192;
+    const LARGE_ROW: f64 = 4096.0;
+    let metadata = tbl.metadata();
+    let snapshot = match at {
+        ReadAt::Current => metadata.current_snapshot(),
+        ReadAt::Branch(name) => metadata.snapshot_for_ref(name),
+        ReadAt::Snapshot(id) => metadata.snapshot_by_id(*id),
+    };
+    let total = |of: &str| -> Option<f64> {
+        let summary = &snapshot?.summary().additional_properties;
+        summary.get(of)?.parse().ok()
+    };
+    let rows = match (total("total-files-size"), total("total-records")) {
+        (Some(bytes), Some(rows)) if bytes < rows * LARGE_ROW => ROWS,
+        _ => 1024,
+    };
+    limit.map_or(rows, |limit| limit.clamp(1, rows))
 }
 
 /// The schema to report when a scan yields no batches at all.
@@ -172,14 +194,14 @@ fn fallback_schema(tbl: &RTable, select: &Option<Vec<String>>, at: &ReadAt) -> R
     }
 }
 
-/// Start a scan and export it as an Arrow C stream at `stream_addr`.
+/// Start a scan, whose rows are then read as `arrow_bridge.rs` offers to.
 ///
 /// `for_r` converts the types nanoarrow cannot turn into R vectors (uuid,
 /// fixed) as batches arrive; the raw stream handed to arrow or DuckDB keeps
 /// Iceberg's own Arrow types.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
-fn rs_scan_to_stream(
+fn rs_scan_start(
     tbl: ExternalPtr<RTable>,
     select: Nullable<Vec<String>>,
     filter_json: Nullable<String>,
@@ -192,8 +214,7 @@ fn rs_scan_to_stream(
     concurrency: Nullable<i32>,
     limit: Nullable<f64>,
     for_r: bool,
-    stream_addr: &str,
-) -> RResult<()> {
+) -> RResult<ExternalPtr<RReader>> {
     let select = select.into_option();
     let filter_json = filter_json.into_option();
     let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
@@ -207,22 +228,20 @@ fn rs_scan_to_stream(
         case_sensitive,
         concurrency,
     )?;
-    let options = reader_options(
-        batch_size.into_option(),
-        row_group_filtering,
-        row_selection,
-        concurrency,
-    );
+    // A double, because R's integers stop at 2^31. R has checked that it is a count.
+    let limit = limit.into_option().map(|n| n as usize);
+    let batch_size = positive(batch_size.into_option()).unwrap_or_else(|| {
+        let first = limit.filter(|_| filter_json.is_none());
+        usual_batch_size(&tbl, &at, first)
+    });
+    let options = reader_options(batch_size, row_group_filtering, row_selection, concurrency);
 
     let stream =
         block_on(scan.to_arrow(options)).map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, &at)?;
     let converter = ForR::new(tbl.schema_at(&at)?.as_ref(), for_r);
-    // A double, because R's integers stop at 2^31. R has checked that it is a count.
-    let limit = limit.into_option().map(|n| n as usize);
     let reader = BlockingBatchReader::new(stream, fallback, Some(converter), limit)?;
-
-    export_reader(stream_addr, Box::new(reader))
+    Ok(ExternalPtr::new(RReader::new(reader)))
 }
 
 /// The columns that a scan returns, as a stream without a row in it, for R to convert
@@ -363,7 +382,7 @@ fn rs_scan_plan(
 
 extendr_module! {
     mod scan;
-    fn rs_scan_to_stream;
+    fn rs_scan_start;
     fn rs_scan_prototype;
     fn rs_scan_plan;
 }

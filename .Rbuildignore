@@ -26,3 +26,4 @@
 ^next_version\.md$
 ^tests/engines$
 ^tests/faults$
+^bench$

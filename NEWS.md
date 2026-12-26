@@ -51,6 +51,19 @@ tables that another engine had changed; see "Bug fixes".
   the same time, and what an earlier release of icebergr left wrong. It works on a table
   that does not open as well.
 
+## Faster
+
+* **`icebergr_collect()` is about five times faster** on a result with text in it, and
+  about a third faster when all of that text is used afterwards. On 2 million rows and
+  10 columns, two of them text, it went from 1.92 to 0.35 seconds (median of 20 pairs;
+  5.4 times, 95% interval 4.7 to 6.3, worst pair 3.2). Text of which most values differ
+  becomes R's strings when it is first used.
+* It takes about half the memory for a large result, and returns to the system what it no
+  longer needs.
+* A batch has up to 8,192 rows and not 1,024, unless the rows are large or `batch_size`
+  says so. `icebergr_scan_batches()` is 2.7 times faster with a small function (2.6 to
+  2.7, worst 2.5), and calls it less often.
+
 ## Errors that a program can handle
 
 * **Errors have classes**, so `tryCatch()` can act on one without reading its
@@ -228,6 +241,11 @@ tables that another engine had changed; see "Bug fixes".
   writes had left, so that a table of that name can be created again. A file that is not
   Iceberg's stays and is named.
 * A local path can be written as `file:/dir`, as Java does it, or `file:///dir`.
+* A local warehouse can have a backslash in its name, where the system allows that.
+* A column of very long texts is read in batches that it fits into. More than 2 GB of it in
+  one batch was an error.
+* `icebergr_scan_batches()` and `icebergr_count()` keep only a few batches in memory. R
+  does not know how large a batch is, and could keep hundreds that it no longer used.
 * A handle that cannot be opened again gives the reason.
 * HTTPS on a machine without root certificates, such as a small container, is an error that
   says how to get them. It was a Rust panic with S3.

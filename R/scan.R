@@ -21,8 +21,8 @@
 #'   along that branch's own history instead.
 #' @param ref Read a branch or tag rather than the table's current state, by
 #'   name; see [icebergr_refs()]. Cannot be combined with `snapshot_id`.
-#' @param batch_size Rows per Arrow batch, at least 1, or `NULL` for the
-#'   default. Affects memory use, not results.
+#' @param batch_size The most rows that an Arrow batch has, at least 1. `NULL` chooses: 8,192,
+#'   or 1,024 for a table whose rows are large. Affects speed and memory use, not results.
 #' @param case_sensitive Whether column names in `filter` and `select` are
 #'   matched case-sensitively. When `FALSE`, each name is resolved to the
 #'   table's own spelling before the scan is planned, so `select = "ID"` reads
@@ -411,14 +411,13 @@ check_scan <- function(x, call = rlang::caller_env()) {
   x
 }
 
-#' The scan's Arrow stream
+#' Start a scan
 #'
 #' `for_r` converts the types R cannot hold (uuid, fixed) as batches arrive;
 #' the stream handed to other Arrow consumers keeps Iceberg's own types.
 #' @noRd
-scan_stream <- function(scan, for_r = TRUE) {
-  holder <- new_stream()
-  rs_scan_to_stream(
+start_scan <- function(scan, for_r = TRUE) {
+  rs_scan_start(
     tbl = scan$tbl$ptr,
     select = scan$select,
     filter_json = scan$filter_json,
@@ -432,9 +431,15 @@ scan_stream <- function(scan, for_r = TRUE) {
     row_selection = TRUE,
     concurrency = if (is.null(scan$concurrency)) NULL else as.integer(scan$concurrency),
     limit = if (is.null(scan$limit)) NULL else as.numeric(scan$limit),
-    for_r = for_r,
-    stream_addr = holder$addr
+    for_r = for_r
   )
+}
+
+#' The scan's Arrow stream
+#' @noRd
+scan_stream <- function(scan, for_r = TRUE) {
+  holder <- new_stream()
+  rs_reader_stream(start_scan(scan, for_r), holder$addr)
   holder$stream
 }
 
@@ -498,7 +503,7 @@ icebergr_collect.icebergr_scan <- function(x, ..., decimal = getOption("icebergr
   rlang::check_dots_empty()
   x <- check_scan(x)
   decimal <- check_decimal(decimal)
-  collect_stream(scan_stream(x), decimal = decimal)
+  collect_scan(start_scan(x), decimal = decimal)
 }
 
 #' @rdname icebergr_collect
@@ -574,8 +579,8 @@ as_nanoarrow_array_stream.icebergr_table <- function(x, ..., schema = NULL) {
 
 #' Process a scan one batch at a time
 #'
-#' Reads a scan batch by batch and calls `fun` on each, never holding more than
-#' one batch in R. This is how to aggregate, filter further or write out a table
+#' Reads a scan batch by batch and calls `fun` on each, so that only a small part of it is
+#' in memory at a time. This is how to aggregate, filter further or write out a table
 #' larger than memory.
 #'
 #' @param x An `icebergr_scan` from [icebergr_scan()], or an `icebergr_table`.
@@ -622,7 +627,7 @@ icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
   }
   out <- list()
   repeat {
-    array <- read_batches(stream$get_next())
+    array <- next_batch(stream)
     if (is.null(array)) break
     batch <- if (as == "tibble") convert_batch(array, ptype) else array
     # list() so that a NULL result still takes its place.

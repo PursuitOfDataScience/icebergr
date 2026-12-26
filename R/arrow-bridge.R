@@ -116,23 +116,52 @@ convert_batch <- function(array, ptype) {
   any_tibble(nearest_times(nanoarrow::convert_array(array, to = ptype), ptype))
 }
 
-#' Materialise an Arrow stream into a tibble
+#' The next batch of a stream, or `NULL` after the last
 #'
-#' A scan's `limit` needs nothing here: the stream ends after that many rows.
+#' A batch is Arrow's memory, and R, which does not know how large it is, would keep hundreds
+#' that nothing uses any more before it collected its garbage.
 #' @noRd
-collect_stream <- function(stream, decimal = "double") {
-  # Here and not as an argument: a scan that cannot start fails now, once, and not while
-  # an attempt to make something of its schema is under way.
-  schema <- stream$get_schema()
+next_batch <- function(stream) {
+  if (rs_should_collect_garbage()) gc(full = FALSE)
+  read_batches(stream$get_next())
+}
+
+#' All of a scan that has been started, as a tibble
+#'
+#' Read to its end in Rust, and then converted a few columns at a time. Text of which most
+#' values differ comes in one piece, and nanoarrow makes R's strings of that when they are
+#' first used; see `rs_reader_collect()` in arrow_bridge.rs.
+#' @noRd
+collect_scan <- function(reader, decimal = "double") {
+  holder <- new_stream()
+  all <- rs_reader_collect(reader, holder$addr)
+  schema <- holder$stream$get_schema()
   note_decimal_precision(schema, decimal)
   ptype <- collect_ptype(schema, decimal = decimal)
-  data <- if (is.null(ptype)) {
-    read_batches(nanoarrow::convert_array_stream(stream))
-  } else {
-    nearest_times(read_batches(nanoarrow::convert_array_stream(stream, to = ptype)), ptype)
+  data <- vector("list", length(schema$children))
+  names(data) <- names(schema$children)
+  convert <- function(which, joined) {
+    holder <- new_stream()
+    rs_collected_columns(all$columns, which, joined, holder$addr)
+    to <- if (is.null(ptype)) NULL else ptype[which + 1L]
+    # nanoarrow converts everything at once if it knows the number of rows.
+    size <- if (!joined) all$rows
+    columns <- nanoarrow::convert_array_stream(holder$stream, to = to, size = size)
+    data[which + 1L] <<- if (is.null(to)) columns else nearest_times(columns, to)
+  }
+  if (length(all$joined)) {
+    convert(all$joined, joined = TRUE)
+  }
+  for (part in all$parts) {
+    convert(part, joined = FALSE)
+    if (all$large) {
+      # What was converted is garbage now; see `next_batch()`.
+      gc(full = FALSE)
+      rs_release_memory()
+    }
   }
   warn_read_as_na()
-  any_tibble(data)
+  tibble::new_tibble(data, nrow = all$rows)
 }
 
 #' Say that a number was read as `NA`, which is how R's integers write their smallest one

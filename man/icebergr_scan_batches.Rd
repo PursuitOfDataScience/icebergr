@@ -31,8 +31,8 @@ A list of what \code{fun} returned, one element per batch, invisibly when
 every element is \code{NULL}.
 }
 \description{
-Reads a scan batch by batch and calls \code{fun} on each, never holding more than
-one batch in R. This is how to aggregate, filter further or write out a table
+Reads a scan batch by batch and calls \code{fun} on each, so that only a small part of it is
+in memory at a time. This is how to aggregate, filter further or write out a table
 larger than memory.
 }
 \details{

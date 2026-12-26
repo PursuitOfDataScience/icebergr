@@ -553,7 +553,7 @@ count_scan <- function(scan) {
   stream <- scan_stream(scan, for_r = FALSE)
   n <- 0
   repeat {
-    array <- read_batches(stream$get_next())
+    array <- next_batch(stream)
     if (is.null(array)) break
     n <- n + array$length
     if (!is.null(scan$limit) && n >= scan$limit) {
