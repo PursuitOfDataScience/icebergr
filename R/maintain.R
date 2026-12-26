@@ -274,7 +274,7 @@ icebergr_upgrade_format <- function(tbl, version = 2L) {
 #' @export
 icebergr_update_sort_order <- function(tbl, by) {
   tbl <- live_table(tbl)
-  json <- sort_order_json(by, arg = "by")
+  json <- sort_order_json(by, arg = "by", columns = rs_table_schema(tbl$ptr, NULL)$name)
   ptr <- rs_replace_sort_order(tbl$ptr, json)
   new_icebergr_table(ptr, tbl$catalog)
 }

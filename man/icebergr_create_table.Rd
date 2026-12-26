@@ -37,7 +37,11 @@ transforms in the spelling Spark SQL uses: a bare column for identity,
 \code{"year(col)"}, \code{"month(col)"}, \code{"day(col)"}, \code{"hour(col)"},
 \code{"bucket(n, col)"}, \code{"truncate(width, col)"} or \code{"void(col)"}. Each
 partition field is named as Java names it (\code{col_day}, \code{col_bucket}, ...)
-unless the element is named: \code{c(signup = "day(created_at)")}.}
+unless the element is named: \code{c(signup = "day(created_at)")}. Such a name
+may hold only letters, digits and \verb{_}, so any other character in a column's
+name becomes \verb{_} in the default: \code{"Petal.Width"} gives \code{Petal_Width}. The
+column itself keeps its name. Inside a transform, a column name that is not
+valid R goes in backticks: \code{"day(`event-time`)"}.}
 
 \item{sort_by}{The table's sort order, as a character vector of columns,
 each optionally wrapped as \code{"desc(col)"} or \code{"asc(col)"}, with

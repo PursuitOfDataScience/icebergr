@@ -147,7 +147,11 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
 #'   `"year(col)"`, `"month(col)"`, `"day(col)"`, `"hour(col)"`,
 #'   `"bucket(n, col)"`, `"truncate(width, col)"` or `"void(col)"`. Each
 #'   partition field is named as Java names it (`col_day`, `col_bucket`, ...)
-#'   unless the element is named: `c(signup = "day(created_at)")`.
+#'   unless the element is named: `c(signup = "day(created_at)")`. Such a name
+#'   may hold only letters, digits and `_`, so any other character in a column's
+#'   name becomes `_` in the default: `"Petal.Width"` gives `Petal_Width`. The
+#'   column itself keeps its name. Inside a transform, a column name that is not
+#'   valid R goes in backticks: ``"day(`event-time`)"``.
 #' @param sort_by The table's sort order, as a character vector of columns,
 #'   each optionally wrapped as `"desc(col)"` or `"asc(col)"`, with
 #'   `nulls = "first"` or `"last"` inside to override the default (first for
@@ -230,8 +234,9 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
     location <- as_iceberg_location(location)
   }
 
-  partition_json <- partition_spec_json(partition_by)
-  sort_json <- sort_order_json(sort_by)
+  columns <- if (is.data.frame(data)) names(data) else names(data$children)
+  partition_json <- partition_spec_json(partition_by, columns = columns)
+  sort_json <- sort_order_json(sort_by, columns = columns)
   props <- check_named_chr(properties, "properties")
   check_table_properties(names(props), "properties")
   overrides_json <- column_overrides_json(types, required, doc)
@@ -601,6 +606,7 @@ icebergr_append <- function(tbl,
     abort("`max_partitions` must be at least 1.")
   }
   check_bool(evolve, "evolve")
+  check_partition_names(tbl)
 
   keys <- character()
   values <- character()
