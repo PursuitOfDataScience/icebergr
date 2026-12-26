@@ -98,9 +98,9 @@ icebergr_collect(orders, decimal = "character")
 #> # A tibble: 4 × 4
 #>      id item    amount day       
 #>   <int> <chr>   <chr>  <date>    
-#> 1     2 kettle  42.00  2026-07-01
-#> 2     3 mug     9.50   2026-07-02
-#> 3     1 mug     9.50   2026-06-30
+#> 1     1 mug     9.50   2026-06-30
+#> 2     2 kettle  42.00  2026-07-01
+#> 3     3 mug     9.50   2026-07-02
 #> 4     4 grinder 60.00  2026-08-01
 ```
 
