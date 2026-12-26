@@ -191,6 +191,10 @@ No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 <td>Parallel writers: give them a <code>directory</code> or REST catalog, which commit atomically.</td>
 </tr>
 <tr>
+<td>🏷️</td>
+<td>Partitioning by a column with a dot in its name? Name the field: <code>partition_by = c(Petal_Width = "Petal.Width")</code>.</td>
+</tr>
+<tr>
 <td>🐢</td>
 <td>
 <code>limit</code> applies after the scan. To read less, filter.</td>

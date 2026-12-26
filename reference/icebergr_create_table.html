@@ -98,7 +98,11 @@ transforms in the spelling Spark SQL uses: a bare column for identity,
 <code>"year(col)"</code>, <code>"month(col)"</code>, <code>"day(col)"</code>, <code>"hour(col)"</code>,
 <code>"bucket(n, col)"</code>, <code>"truncate(width, col)"</code> or <code>"void(col)"</code>. Each
 partition field is named as Java names it (<code>col_day</code>, <code>col_bucket</code>, ...)
-unless the element is named: <code>c(signup = "day(created_at)")</code>.</p></dd>
+unless the element is named: <code>c(signup = "day(created_at)")</code>. Such a name
+may hold only letters, digits and <code>_</code>, so any other character in a column's
+name becomes <code>_</code> in the default: <code>"Petal.Width"</code> gives <code>Petal_Width</code>. The
+column itself keeps its name. Inside a transform, a column name that is not
+valid R goes in backticks: <code>"day(`event-time`)"</code>.</p></dd>
 
 
 <dt id="arg-sort-by">sort_by<a class="anchor" aria-label="anchor" href="#arg-sort-by"></a></dt>

@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 5
 #>   snapshot_id         parent_snapshot_id  operation added_records total_records
 #>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 3027121094008339890 NA                  append              200           200
-#> 2 1201630153587096161 3027121094008339890 append              200           400
+#> 1 1784039307861406529 NA                  append              200           200
+#> 2 8514628147653664252 1784039307861406529 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -171,7 +171,7 @@ icebergr_refs(tbl)
 #> # A tibble: 1 × 6
 #>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 1201630153587096161                    NA                  NA
+#> 1 main  branch 8514628147653664252                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -200,7 +200,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "1201630153587096161"
+#> [1] "8514628147653664252"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -210,8 +210,8 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 3027121094008339890 is not in this table's history.
-#> ℹ Available: 1201630153587096161.
+#> ! Snapshot 1784039307861406529 is not in this table's history.
+#> ℹ Available: 8514628147653664252.
 ```
 
 The current snapshot and every branch and tag head are never expired.

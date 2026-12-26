@@ -160,8 +160,8 @@ apply, so such a scan is a little less selective and still correct.
 the table's schema: `_file` (the data file each row came from), `_pos`
 (its position in that file), `_spec_id` (the partition spec it was
 written under) and `_partition` (its partition values, as a struct).
-They are resolved however `case_sensitive` is set, and a table column of
-the same name wins.
+They are matched exactly, whatever `case_sensitive` says, and a table
+column of the same name wins.
 
 ## Column names and time travel
 
@@ -242,9 +242,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1  1001 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
-#> 2  1002 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
-#> 3  1003 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…
+#> 2     2 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…
+#> 3     3 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

@@ -184,8 +184,8 @@ apply, so such a scan is a little less selective and still correct.</p>
 table's schema: <code>_file</code> (the data file each row came from), <code>_pos</code> (its
 position in that file), <code>_spec_id</code> (the partition spec it was written
 under) and <code>_partition</code> (its partition values, as a struct). They are
-resolved however <code>case_sensitive</code> is set, and a table column of the same
-name wins.</p>
+matched exactly, whatever <code>case_sensitive</code> says, and a table column of the
+same name wins.</p>
     </div>
     <div class="section level2">
     <h2 id="column-names-and-time-travel">Column names and time travel<a class="anchor" aria-label="anchor" href="#column-names-and-time-travel"></a></h2>
@@ -264,9 +264,9 @@ while <code><a href="icebergr_schema.html">icebergr_schema()</a></code> already 
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpJXM8q6/icebergr-warehouse275b70512427/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpkQ9uZo/icebergr-warehouse27b46d8795ab/db/events/data/icebergr-…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>

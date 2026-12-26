@@ -105,6 +105,7 @@ lists everything for your build.
 | 🆔 | Snapshot ids are `character`: they are 64-bit integers, and a double holds 53 bits. |
 | 🔢 | Install `bit64` so `long` columns stay exact past 2^53; use `decimal = "character"` for exact decimals. |
 | 🧵 | Parallel writers: give them a `directory` or REST catalog, which commit atomically. |
+| 🏷️ | Partitioning by a column with a dot in its name? Name the field: `partition_by = c(Petal_Width = "Petal.Width")`. |
 | 🐢 | `limit` applies after the scan. To read less, filter. |
 
 ## 📜 Licence

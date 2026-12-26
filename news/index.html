@@ -40,7 +40,17 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="0.3.0" id="icebergr-030">icebergr 0.3.0<a class="anchor" aria-label="anchor" href="#icebergr-030"></a></h2>
+<h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
+<div class="section level3">
+<h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
+<ul><li>
+<strong>Partitioning by a column whose name holds a dot destroyed the table.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. The same happened with a space, a hyphen, an accent or a leading digit, and with every transform. The partition field is now named <code>Petal_Width</code>, while the column keeps its name. An append to a table that another engine partitioned by such a name is refused before anything is written, which leaves the table readable. For a table that 0.3.0 left unreadable, the Parquet files in its <code>data</code> directory still hold every row and column: <code>arrow::open_dataset(&lt;table&gt;/data, partitioning = NULL)</code> reads them back.</li>
+<li>
+<code>partition_by</code> and <code>sort_by</code> take a column’s name as it is, so one that is not valid R, such as <code>"event-type"</code>, no longer needs backticks.</li>
+</ul></div>
+</div>
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="0.3.0" id="icebergr-030">icebergr 0.3.0<a class="anchor" aria-label="anchor" href="#icebergr-030"></a></h2><p class="text-muted">CRAN release: 2026-12-18</p>
 <p>icebergr becomes a complete everyday client. It writes partitioned tables, manages catalogs, namespaces and tables, maintains tables (properties, columns, snapshot expiry, sort order, format version), and hands data to Arrow and dplyr without a detour through a data frame. A new <code>directory</code> catalog makes local and shared-filesystem warehouses persistent and safe for several writers at once. A REST catalog now works out of the box, every Iceberg type reads back exactly or says why not, and the r-universe binaries reach S3, Google Cloud Storage and Azure. Built on <code>iceberg-rust</code> 0.11.</p>
 <div class="section level3">
 <h3 id="breaking-changes-0-3-0">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-3-0"></a></h3>

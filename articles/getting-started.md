@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2af68412ffc/db/events
+#>   location: <tempdir>/icebergr-warehouse2b513e7c2d27/db/events
 #>   format:   v2
-#>   snapshot: 3440788795256796724
+#>   snapshot: 8260309900163109448
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -197,8 +197,8 @@ icebergr_scan_plan(icebergr_scan(tbl))[, c("record_count", "file_size_in_bytes")
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4901
-#> 2          200               4998
+#> 1          200               4998
+#> 2          200               4901
 ```
 
 ``` r
@@ -241,8 +241,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 6751043341100715788 append              200           200
-#> 2 3440788795256796724 append              200           400
+#> 1 9010136939237350053 append              200           200
+#> 2 8260309900163109448 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as

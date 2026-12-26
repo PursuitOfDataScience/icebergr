@@ -1,6 +1,29 @@
 # Changelog
 
+## icebergr (development version)
+
+### Bug fixes
+
+- **Partitioning by a column whose name holds a dot destroyed the
+  table.**
+  `icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")`
+  reported success, and every later read and append failed with “Invalid
+  field name”. The same happened with a space, a hyphen, an accent or a
+  leading digit, and with every transform. The partition field is now
+  named `Petal_Width`, while the column keeps its name. An append to a
+  table that another engine partitioned by such a name is refused before
+  anything is written, which leaves the table readable. For a table that
+  0.3.0 left unreadable, the Parquet files in its `data` directory still
+  hold every row and column:
+  `arrow::open_dataset(<table>/data, partitioning = NULL)` reads them
+  back.
+- `partition_by` and `sort_by` take a column’s name as it is, so one
+  that is not valid R, such as `"event-type"`, no longer needs
+  backticks.
+
 ## icebergr 0.3.0
+
+CRAN release: 2026-12-18
 
 icebergr becomes a complete everyday client. It writes partitioned
 tables, manages catalogs, namespaces and tables, maintains tables
