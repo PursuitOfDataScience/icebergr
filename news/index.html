@@ -57,6 +57,12 @@
 <li>
 <strong><code>icebergr_catalog("rest")</code> contacts the server</strong>, so a wrong address or a rejected credential is an error there rather than at the first table.</li>
 <li>
+<strong>An argument that <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> does not have is an error.</strong> <code>icebergr_collect(tbl, limit = 10)</code> read the whole table without a word. A <code>limit</code> belongs to <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code>.</li>
+<li>
+<strong>A name with an empty level is an error</strong>: <code>"a..b"</code> and <code>".events"</code> were read as <code>"a.b"</code> and <code>"events"</code>, so a typo could create or drop the wrong table.</li>
+<li>A struct column that a table is made with is optional, as every other column, unless <code>required</code> names it.</li>
+<li>The bounds of a text column in <code>icebergr_files()$column_stats</code> are the text, and no longer have quotes around it. <code>summary()$last_updated</code> is the time of the last change of any kind, and not of the last append.</li>
+<li>
 <strong>A REST catalog does not follow a redirect to another address.</strong> It used to take the credential along, over plain HTTP if the redirect asked for that. A redirect that stays on the same scheme, host and port still works.</li>
 <li>
 <strong>A <code>uri</code> with a user name or password in it is refused</strong>, and so is any other address among the properties. It was saved with the catalog by <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and shown by <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code>. Use <code>ICEBERGR_REST_CREDENTIAL</code>, or <code>header.Authorization</code> for HTTP basic authentication.</li>
@@ -159,6 +165,13 @@
 <li>A column may have any name, <code>...</code> and <code>_file</code> too.</li>
 <li>
 <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> creates a table from a scan, a table or an Arrow stream, as its help page said.</li>
+<li>
+<strong>A struct column can be added to a table</strong>, with <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code> or <code>evolve = TRUE</code>. It was refused as required, whatever it held.</li>
+<li>
+<code>evolve = TRUE</code> adds the new columns of an Arrow stream and of a scan too.</li>
+<li>
+<code>types</code>, <code>required</code> and <code>doc</code> reach the fields inside a column: <code>"place.lat"</code>, <code>"tags.element"</code>, <code>"scores.value"</code>.</li>
+<li>Text that is not UTF-8 is refused by its column and row, and in a column’s name as well. A name used to end in a Rust panic.</li>
 <li>Row names were dropped without a word, and are now with one.</li>
 <li>
 <code>select()</code> on a table knows the columns’ types, so <code>where(is.numeric)</code> works in it. <code>filter(.by =)</code> and <code>slice_head(by =)</code> are refused instead of ignored.</li>
@@ -166,8 +179,23 @@
 <code>icebergr_create_table(format_version = 1)</code> makes a version 1 table on a REST catalog too, where the server allows it.</li>
 </ul></div>
 <div class="section level4">
+<h4 id="values-that-r-cannot-hold-development-version">Values that R cannot hold<a class="anchor" aria-label="anchor" href="#values-that-r-cannot-hold-development-version"></a></h4>
+<ul><li>Text with a NUL byte, which other engines can write, is an error that names its column. It was cut off there.</li>
+<li>The smallest <code>int</code> and the smallest <code>long</code> are <code>NA</code> in R, and collecting one now warns, with the name of the column.</li>
+</ul></div>
+<div class="section level4">
 <h4 id="other-fixes-development-version">Other fixes<a class="anchor" aria-label="anchor" href="#other-fixes-development-version"></a></h4>
 <ul><li>
+<strong>A data frame is sorted by the table’s sort order exactly</strong>, whatever the type of the column and also through a transform, and its files say so. Numbers above 2^53 were compared as doubles.</li>
+<li>The table’s own settings for Parquet files are followed: <code>write.parquet.*</code>, such as the size of a row group, and <code>write.metadata.metrics.*</code>. A setting for other engines, such as <code>write.distribution-mode</code>, is stored, with a message.</li>
+<li>
+<code>{{ }}</code> works in <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code>, <code>pull()</code> and <code>count()</code>, so they can be called from a function. <code>pull(name = )</code> could pair a value with another row’s name, and <code>count(wt = )</code> takes an expression.</li>
+<li>A filter works where <code>options(OutDec = ",")</code> is set.</li>
+<li>Dropping a table from a <code>directory</code> catalog removes what expired snapshots and failed writes had left, so that a table of that name can be created again. A file that is not Iceberg’s stays and is named.</li>
+<li>A local path can be written as <code>file:/dir</code>, as Java does it, or <code>file:///dir</code>.</li>
+<li>A handle that cannot be opened again gives the reason.</li>
+<li>HTTPS on a machine without root certificates, such as a small container, is an error that says how to get them. It was a Rust panic with S3.</li>
+<li>
 <strong>Ctrl-C ends an append while it writes</strong>, and removes what it wrote. It used to be ignored, and the append was committed. An append that runs out of time (<code>ICEBERGR_TIMEOUT_SECONDS</code>) no longer leaves its files behind.</li>
 <li>A filter on a <code>time</code> column works.</li>
 <li>

@@ -79,7 +79,8 @@ property is <code>false</code>, which is how a table that shares files with anot
 says so.</p>
 <p>A <code>memory</code> catalog only forgets the registration. A <code>directory</code> catalog has
 no registration to forget, since the table is its directory, so it needs
-<code>purge = TRUE</code>.</p>
+<code>purge = TRUE</code>. It then also deletes the files that expired snapshots and failed
+writes have left in the directory, and names whatever is not Iceberg's and stays.</p>
     </div>
 
     <div class="section level2">
@@ -91,7 +92,7 @@ no registration to forget, since the table is its directory, so it needs
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.scratch"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.scratch</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpnOm9WE/warehouse28dd6b9ed04c/db/scratch</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpKL6UPN/warehouse298e66a45704/db/scratch</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>

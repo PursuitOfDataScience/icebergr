@@ -70,7 +70,8 @@ summary, so it costs no scan, however large the table.</p>
     <p>An <code>icebergr_table_summary</code>, a list printed as a short report:
 <code>table</code>, <code>location</code>, <code>format_version</code>, <code>snapshot_id</code>, <code>snapshots</code>,
 <code>total_records</code>, <code>data_files</code>, <code>delete_files</code>, <code>total_size_bytes</code>,
-<code>partitioned_by</code>, <code>sorted_by</code>, <code>properties</code> and <code>last_updated</code>.</p>
+<code>partitioned_by</code>, <code>sorted_by</code>, <code>properties</code> and <code>last_updated</code>, the time of the
+last commit of any kind.</p>
     </div>
 
     <div class="section level2">
@@ -78,17 +79,17 @@ summary, so it costs no scan, however large the table.</p>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_example_table.html">icebergr_example_table</a></span><span class="op">(</span>rows <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table_summary&gt; db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location:       /tmp/RtmpnOm9WE/icebergr-warehouse28dda87fe30/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location:       /tmp/RtmpKL6UPN/icebergr-warehouse298e58d36e33/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:         v2</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot:       8977343540061319370 (2 in history)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot:       3116353930044531956 (2 in history)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   records:        20</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   data files:     2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   delete files:   0</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   size:           4,771 bytes</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   size:           4,759 bytes</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   partitioned by: &lt;unpartitioned&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   sorted by:      &lt;unsorted&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   properties:     0</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   last commit:    2026-12-26 20:49:53 UTC</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   last commit:    2026-12-26 21:46:38 UTC</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

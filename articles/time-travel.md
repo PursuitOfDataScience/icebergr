@@ -20,10 +20,10 @@ history[, c(
   "total_records"
 )]
 #> # A tibble: 2 × 5
-#>   snapshot_id         parent_snapshot_id  operation added_records total_records
-#>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 5172038696469321353 NA                  append              200           200
-#> 2 4778559026517017754 5172038696469321353 append              200           400
+#>   snapshot_id         parent_snapshot_id operation added_records total_records
+#>   <chr>               <chr>              <chr>             <dbl>         <dbl>
+#> 1 320524319130426953  NA                 append              200           200
+#> 2 8424183841617500486 320524319130426953 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -167,7 +167,7 @@ icebergr_refs(tbl)
 #> # A tibble: 1 × 6
 #>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 4778559026517017754                    NA                  NA
+#> 1 main  branch 8424183841617500486                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -196,7 +196,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "4778559026517017754"
+#> [1] "8424183841617500486"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -206,8 +206,8 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 5172038696469321353 is not in this table's history.
-#> ℹ Available: 4778559026517017754.
+#> ! Snapshot 320524319130426953 is not in this table's history.
+#> ℹ Available: 8424183841617500486.
 ```
 
 The current snapshot and every branch and tag head are never expired.

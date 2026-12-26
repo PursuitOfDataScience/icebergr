@@ -25,7 +25,8 @@ summary(object, ...)
 An `icebergr_table_summary`, a list printed as a short report: `table`,
 `location`, `format_version`, `snapshot_id`, `snapshots`,
 `total_records`, `data_files`, `delete_files`, `total_size_bytes`,
-`partitioned_by`, `sorted_by`, `properties` and `last_updated`.
+`partitioned_by`, `sorted_by`, `properties` and `last_updated`, the time
+of the last commit of any kind.
 
 ## Examples
 
@@ -33,15 +34,15 @@ An `icebergr_table_summary`, a list printed as a short report: `table`,
 tbl <- icebergr_example_table(rows = 10)
 summary(tbl)
 #> <icebergr_table_summary> db.events
-#>   location:       /tmp/RtmpnOm9WE/icebergr-warehouse28dda87fe30/db/events
+#>   location:       /tmp/RtmpKL6UPN/icebergr-warehouse298e58d36e33/db/events
 #>   format:         v2
-#>   snapshot:       8977343540061319370 (2 in history)
+#>   snapshot:       3116353930044531956 (2 in history)
 #>   records:        20
 #>   data files:     2
 #>   delete files:   0
-#>   size:           4,771 bytes
+#>   size:           4,759 bytes
 #>   partitioned by: <unpartitioned>
 #>   sorted by:      <unsorted>
 #>   properties:     0
-#>   last commit:    2026-12-26 20:49:53 UTC
+#>   last commit:    2026-12-26 21:46:38 UTC
 ```

@@ -177,8 +177,8 @@ spec come from the table metadata:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 2057692869812811756 append              200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 978867119709135647  append              200</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 215039584189967524  append              200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 2751862724822558902 append              200</span></span></code></pre></div>
 <p>And the manifests are what makes a scan plan possible without opening
 any data file, since <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> reads bounds out
 of the manifest rather than out of Parquet:</p>
@@ -191,8 +191,8 @@ of the manifest rather than out of Parquet:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>983</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>886</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="why-the-column-statistics-matter-so-much">Why the column statistics matter so much<a class="anchor" aria-label="anchor" href="#why-the-column-statistics-matter-so-much"></a>

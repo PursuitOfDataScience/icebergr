@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 2057692869812811756 append              200
-#> 2 978867119709135647  append              200
+#> 1 215039584189967524  append              200
+#> 2 2751862724822558902 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening
@@ -97,8 +97,8 @@ plan[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4983
-#> 2          200               4886
+#> 1          200               4985
+#> 2          200               4890
 ```
 
 ### Why the column statistics matter so much

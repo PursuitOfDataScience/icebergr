@@ -30,7 +30,8 @@ icebergr_append(
   [`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html)
   accepts, such as an Arrow Table, a DuckDB result or another table's
   scan. A stream is written batch by batch, so it need not fit in
-  memory.
+  memory. The rows of a data frame are put in the table's sort order,
+  and those of a stream stay in their own.
 
 - compression:
 

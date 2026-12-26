@@ -118,16 +118,19 @@ ascending, last for descending): <code>c("day", "desc(amount, nulls = 'first')")
 <dt id="arg-types">types<a class="anchor" aria-label="anchor" href="#arg-types"></a></dt>
 <dd><p>A named character vector of Iceberg types for columns whose type
 R cannot express, overriding what is inferred from <code>data</code>:
-<code>c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")</code>.</p></dd>
+<code>c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")</code>. A field inside a column is named with the column:
+<code>"place.lat"</code> in a struct, <code>"tags.element"</code> in a list, <code>"scores.key"</code> and
+<code>"scores.value"</code> in a map.</p></dd>
 
 
 <dt id="arg-required">required<a class="anchor" aria-label="anchor" href="#arg-required"></a></dt>
-<dd><p>Names of columns that may never be <code>NA</code>. An append with an
-<code>NA</code> there is refused before anything is written.</p></dd>
+<dd><p>Names of columns, or of fields inside them, that may never be
+<code>NA</code>. An append with an <code>NA</code> there is refused before anything is written.</p></dd>
 
 
 <dt id="arg-doc">doc<a class="anchor" aria-label="anchor" href="#arg-doc"></a></dt>
-<dd><p>A named character vector of column documentation.</p></dd>
+<dd><p>A named character vector of documentation for columns, or for fields
+inside them.</p></dd>
 
 
 <dt id="arg-format-version">format_version<a class="anchor" aria-label="anchor" href="#arg-format-version"></a></dt>

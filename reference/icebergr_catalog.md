@@ -63,7 +63,7 @@ icebergr_catalog(
 
 - warehouse:
 
-  Warehouse location. A directory for `type = "memory"` and
+  Warehouse location. A local directory for `type = "memory"` and
   `type = "directory"`; for REST catalogs, the warehouse name or
   location the server expects.
 
@@ -184,7 +184,7 @@ catalog
 #> <icebergr_catalog>
 #>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/RtmpnOm9WE/warehouse28dd7dbc0241
+#>   warehouse: /tmp/RtmpKL6UPN/warehouse298e5cfc7f4f
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.

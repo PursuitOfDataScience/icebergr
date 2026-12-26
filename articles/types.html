@@ -406,7 +406,7 @@ field ids that make schema evolution possible in the format:</p>
 <span><span class="co">#&gt;   field_id name  type                             required doc  </span></span>
 <span><span class="co">#&gt;      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                            <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>        1 id    int                              FALSE    <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 geo   struct&lt;lat: double, lon: double&gt; TRUE     <span style="color: #BB0000;">NA</span></span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 geo   struct&lt;lat: double, lon: double&gt; FALSE    <span style="color: #BB0000;">NA</span></span></span></code></pre></div>
 <p>Field ids, not names, are what a manifest refers to. That is why
 Iceberg can rename a column without rewriting data, and why the Hive
 convention could not <span class="citation">(The Apache Software

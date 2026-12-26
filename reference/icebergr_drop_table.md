@@ -38,7 +38,9 @@ shares files with another says so.
 
 A `memory` catalog only forgets the registration. A `directory` catalog
 has no registration to forget, since the table is its directory, so it
-needs `purge = TRUE`.
+needs `purge = TRUE`. It then also deletes the files that expired
+snapshots and failed writes have left in the directory, and names
+whatever is not Iceberg's and stays.
 
 ## Examples
 
@@ -50,7 +52,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.scratch", data.frame(id = 1:3))
 #> <icebergr_table>
 #>   table:    db.scratch
-#>   location: /tmp/RtmpnOm9WE/warehouse28dd6b9ed04c/db/scratch
+#>   location: /tmp/RtmpKL6UPN/warehouse298e66a45704/db/scratch
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

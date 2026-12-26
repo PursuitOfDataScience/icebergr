@@ -71,7 +71,9 @@ snapshot. Nothing already in the table is rewritten or removed.</p>
 <dt id="arg-data">data<a class="anchor" aria-label="anchor" href="#arg-data"></a></dt>
 <dd><p>A data frame, or anything <code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">nanoarrow::as_nanoarrow_array_stream()</a></code>
 accepts, such as an Arrow Table, a DuckDB result or another table's scan.
-A stream is written batch by batch, so it need not fit in memory.</p></dd>
+A stream is written batch by batch, so it need not fit in memory. The rows of a
+data frame are put in the table's sort order, and those of a stream stay in
+their own.</p></dd>
 
 
 <dt id="arg-compression">compression<a class="anchor" aria-label="anchor" href="#arg-compression"></a></dt>

@@ -55,13 +55,13 @@ all_files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4983
-#> 2          200               4886
+#> 1          200               4985
+#> 2          200               4890
 hot_files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 1 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4886
+#> 1          200               4890
 ```
 
 `record_count` is the count *before* filtering: it is what the manifest
@@ -252,8 +252,8 @@ icebergr_collect(icebergr_scan(tbl,
 #> # A tibble: 2 × 1
 #>      id
 #>   <int>
-#> 1  1001
-#> 2  1002
+#> 1     1
+#> 2     2
 ```
 
 ### Reading a plan for cost, not just count
@@ -264,9 +264,9 @@ I/O estimate before any read:
 ``` r
 
 sum(all_files$file_size_in_bytes)
-#> [1] 9869
+#> [1] 9875
 sum(hot_files$file_size_in_bytes)
-#> [1] 4886
+#> [1] 4890
 ```
 
 On object storage that ratio is the one that matters, and it is
@@ -286,17 +286,17 @@ files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4983
-#> 2          200               4886
+#> 1          200               4985
+#> 2          200               4890
 files$column_stats[[1]][, c("column", "lower_bound", "upper_bound")]
 #> # A tibble: 5 × 3
-#>   column      lower_bound               upper_bound              
-#>   <chr>       <chr>                     <chr>                    
-#> 1 id          "1"                       "200"                    
-#> 2 event       "\"click\""               "\"view\""               
-#> 3 amount      "0.5"                     "250"                    
-#> 4 day         "2024-01-01"              "2024-03-30"             
-#> 5 recorded_at "2024-01-01 00:00:00 UTC" "2024-01-09 07:00:00 UTC"
+#>   column      lower_bound             upper_bound            
+#>   <chr>       <chr>                   <chr>                  
+#> 1 id          1                       200                    
+#> 2 event       click                   view                   
+#> 3 amount      0.5                     250                    
+#> 4 day         2024-01-01              2024-03-30             
+#> 5 recorded_at 2024-01-01 00:00:00 UTC 2024-01-09 07:00:00 UTC
 ```
 
 ## References

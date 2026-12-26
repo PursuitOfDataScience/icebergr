@@ -137,13 +137,13 @@ can satisfy plans one file instead of two:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>983</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>886</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span>
 <span><span class="va">hot_files</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span>, <span class="st">"file_size_in_bytes"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>886</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>890</span></span></code></pre></div>
 <p><code>record_count</code> is the count <em>before</em> filtering: it
 is what the manifest recorded when the file was written. A plan is a
 statement about what will be opened, not about what will come back.</p>
@@ -314,8 +314,8 @@ and neither exactly is an error rather than a silent choice.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 1</span></span></span>
 <span><span class="co">#&gt;      id</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     1</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     2</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="reading-a-plan-for-cost-not-just-count">Reading a plan for cost, not just count<a class="anchor" aria-label="anchor" href="#reading-a-plan-for-cost-not-just-count"></a>
@@ -324,9 +324,9 @@ and neither exactly is an error rather than a silent choice.</p>
 plan gives an I/O estimate before any read:</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">all_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 9869</span></span>
+<span><span class="co">#&gt; [1] 9875</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">hot_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 4886</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 4890</span></span></code></pre></div>
 <p>On object storage that ratio is the one that matters, and it is
 available without a single <code>GET</code> against the data. Query
 engines built around this format use the same metadata for the same
@@ -340,17 +340,17 @@ bounds and null counts, read from the manifests:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>983</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>886</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span>
 <span><span class="va">files</span><span class="op">$</span><span class="va">column_stats</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"column"</span>, <span class="st">"lower_bound"</span>, <span class="st">"upper_bound"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 3</span></span></span>
-<span><span class="co">#&gt;   column      lower_bound               upper_bound              </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id          <span style="color: #949494;">"</span>1<span style="color: #949494;">"</span>                       <span style="color: #949494;">"</span>200<span style="color: #949494;">"</span>                    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> event       <span style="color: #949494;">"</span>\"click\"<span style="color: #949494;">"</span>               <span style="color: #949494;">"</span>\"view\"<span style="color: #949494;">"</span>               </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> amount      <span style="color: #949494;">"</span>0.5<span style="color: #949494;">"</span>                     <span style="color: #949494;">"</span>250<span style="color: #949494;">"</span>                    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> day         <span style="color: #949494;">"</span>2024-01-01<span style="color: #949494;">"</span>              <span style="color: #949494;">"</span>2024-03-30<span style="color: #949494;">"</span>             </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> recorded_at <span style="color: #949494;">"</span>2024-01-01 00:00:00 UTC<span style="color: #949494;">"</span> <span style="color: #949494;">"</span>2024-01-09 07:00:00 UTC<span style="color: #949494;">"</span></span></span></code></pre></div>
+<span><span class="co">#&gt;   column      lower_bound             upper_bound            </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                  </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id          1                       200                    </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> event       click                   view                   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> amount      0.5                     250                    </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> day         2024-01-01              2024-03-30             </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> recorded_at 2024-01-01 00:00:00 UTC 2024-01-09 07:00:00 UTC</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 class="unnumbered" id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>

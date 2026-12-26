@@ -82,6 +82,11 @@ unchanged, so reassign it.</p>
     <p>The keys Iceberg reserves for its own metadata, such as <code>format-version</code> and
 <code>current-snapshot-id</code>, are refused; use <code><a href="icebergr_upgrade_format.html">icebergr_upgrade_format()</a></code> for the
 format version.</p>
+<p>A property that icebergr does not act on is stored all the same, for the engines that
+do, and a message says so once in a session.</p>
+<p><code>write.metadata.compression-codec = "gzip"</code> makes the metadata files of a table with
+many snapshots or columns several times smaller. DuckDB has to be told of them:
+<code>iceberg_scan(path, metadata_compression_codec = 'gzip')</code>.</p>
     </div>
 
     <div class="section level2">

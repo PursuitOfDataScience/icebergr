@@ -34,6 +34,19 @@ see “Bug fixes”.
 - **`icebergr_catalog("rest")` contacts the server**, so a wrong address
   or a rejected credential is an error there rather than at the first
   table.
+- **An argument that
+  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
+  does not have is an error.** `icebergr_collect(tbl, limit = 10)` read
+  the whole table without a word. A `limit` belongs to
+  [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md).
+- **A name with an empty level is an error**: `"a..b"` and `".events"`
+  were read as `"a.b"` and `"events"`, so a typo could create or drop
+  the wrong table.
+- A struct column that a table is made with is optional, as every other
+  column, unless `required` names it.
+- The bounds of a text column in `icebergr_files()$column_stats` are the
+  text, and no longer have quotes around it. `summary()$last_updated` is
+  the time of the last change of any kind, and not of the last append.
 - **A REST catalog does not follow a redirect to another address.** It
   used to take the credential along, over plain HTTP if the redirect
   asked for that. A redirect that stays on the same scheme, host and
@@ -230,6 +243,15 @@ see “Bug fixes”.
 - [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
   creates a table from a scan, a table or an Arrow stream, as its help
   page said.
+- **A struct column can be added to a table**, with
+  [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
+  or `evolve = TRUE`. It was refused as required, whatever it held.
+- `evolve = TRUE` adds the new columns of an Arrow stream and of a scan
+  too.
+- `types`, `required` and `doc` reach the fields inside a column:
+  `"place.lat"`, `"tags.element"`, `"scores.value"`.
+- Text that is not UTF-8 is refused by its column and row, and in a
+  column’s name as well. A name used to end in a Rust panic.
 - Row names were dropped without a word, and are now with one.
 - `select()` on a table knows the columns’ types, so `where(is.numeric)`
   works in it. `filter(.by =)` and `slice_head(by =)` are refused
@@ -237,8 +259,36 @@ see “Bug fixes”.
 - `icebergr_create_table(format_version = 1)` makes a version 1 table on
   a REST catalog too, where the server allows it.
 
+#### Values that R cannot hold
+
+- Text with a NUL byte, which other engines can write, is an error that
+  names its column. It was cut off there.
+- The smallest `int` and the smallest `long` are `NA` in R, and
+  collecting one now warns, with the name of the column.
+
 #### Other fixes
 
+- **A data frame is sorted by the table’s sort order exactly**, whatever
+  the type of the column and also through a transform, and its files say
+  so. Numbers above 2^53 were compared as doubles.
+- The table’s own settings for Parquet files are followed:
+  `write.parquet.*`, such as the size of a row group, and
+  `write.metadata.metrics.*`. A setting for other engines, such as
+  `write.distribution-mode`, is stored, with a message.
+- `{{ }}` works in [`filter()`](https://rdrr.io/r/stats/filter.html),
+  `pull()` and `count()`, so they can be called from a function.
+  `pull(name = )` could pair a value with another row’s name, and
+  `count(wt = )` takes an expression.
+- A filter works where `options(OutDec = ",")` is set.
+- Dropping a table from a `directory` catalog removes what expired
+  snapshots and failed writes had left, so that a table of that name can
+  be created again. A file that is not Iceberg’s stays and is named.
+- A local path can be written as `file:/dir`, as Java does it, or
+  `file:///dir`.
+- A handle that cannot be opened again gives the reason.
+- HTTPS on a machine without root certificates, such as a small
+  container, is an error that says how to get them. It was a Rust panic
+  with S3.
 - **Ctrl-C ends an append while it writes**, and removes what it wrote.
   It used to be ignored, and the append was committed. An append that
   runs out of time (`ICEBERGR_TIMEOUT_SECONDS`) no longer leaves its

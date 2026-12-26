@@ -79,15 +79,19 @@ icebergr_create_table(
   A named character vector of Iceberg types for columns whose type R
   cannot express, overriding what is inferred from `data`:
   `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")`.
+  A field inside a column is named with the column: `"place.lat"` in a
+  struct, `"tags.element"` in a list, `"scores.key"` and
+  `"scores.value"` in a map.
 
 - required:
 
-  Names of columns that may never be `NA`. An append with an `NA` there
-  is refused before anything is written.
+  Names of columns, or of fields inside them, that may never be `NA`. An
+  append with an `NA` there is refused before anything is written.
 
 - doc:
 
-  A named character vector of column documentation.
+  A named character vector of documentation for columns, or for fields
+  inside them.
 
 - format_version:
 

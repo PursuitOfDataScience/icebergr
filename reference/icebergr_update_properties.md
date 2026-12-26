@@ -38,6 +38,14 @@ and `current-snapshot-id`, are refused; use
 [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
 for the format version.
 
+A property that icebergr does not act on is stored all the same, for the
+engines that do, and a message says so once in a session.
+
+`write.metadata.compression-codec = "gzip"` makes the metadata files of
+a table with many snapshots or columns several times smaller. DuckDB has
+to be told of them:
+`iceberg_scan(path, metadata_compression_codec = 'gzip')`.
+
 ## Examples
 
 ``` r

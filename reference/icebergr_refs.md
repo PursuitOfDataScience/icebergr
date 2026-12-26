@@ -37,8 +37,8 @@ normally.
 tbl <- icebergr_example_table(rows = 10)
 icebergr_refs(tbl)
 #> # A tibble: 1 × 6
-#>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 2590319506696690445                    NA                  NA
+#>   name  type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr> <chr>  <chr>                              <dbl>               <dbl>
+#> 1 main  branch 178579986970689888                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```

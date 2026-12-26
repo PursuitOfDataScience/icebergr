@@ -78,7 +78,7 @@ under its warehouse by path.</p>
 one metadata file in it. Given a directory, the metadata file with the
 highest version is used, which is the table's current state. A location in
 object storage, such as <code>"s3://bucket/db/events/metadata/..."</code>, has to name
-the file. A local path has to exist.</p></dd>
+the file. A local path has to exist, and may start with <code>file:</code>, as Java writes it.</p></dd>
 
 
 <dt id="arg-confine">confine<a class="anchor" aria-label="anchor" href="#arg-confine"></a></dt>
