@@ -47,6 +47,7 @@
 <strong>Partitioning by a column whose name holds a dot destroyed the table.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. The same happened with a space, a hyphen, an accent or a leading digit, and with every transform. The partition field is now named <code>Petal_Width</code>, while the column keeps its name. An append to a table that another engine partitioned by such a name is refused before anything is written, which leaves the table readable. For a table that 0.3.0 left unreadable, the Parquet files in its <code>data</code> directory still hold every row and column: <code>arrow::open_dataset(&lt;table&gt;/data, partitioning = NULL)</code> reads them back.</li>
 <li>
 <code>partition_by</code> and <code>sort_by</code> take a column’s name as it is, so one that is not valid R, such as <code>"event-type"</code>, no longer needs backticks.</li>
+<li>On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45. Loading it ended in “A dynamic link library (DLL) initialization routine failed”, because Rtools’ linker has Windows move the offsets by which that release of Rust finds its thread-local variables.</li>
 </ul></div>
 </div>
     <div class="section level2">

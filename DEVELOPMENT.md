@@ -336,6 +336,7 @@ Fill in the “Test environments” and “R CMD check results” sections of
 | Package installs, then fails to load with a missing symbol | `entrypoint.c` name does not match the package name |
 | `UNSUPPORTED RUST VERSION` | `rustup update stable`. The required version comes from `SystemRequirements` in `DESCRIPTION` |
 | Undefined references to `ws2_32`, `bcrypt`, `ntdll` on Windows | A crate needs a Windows system library not in `PKG_LIBS`. The `--print=native-static-libs` output in the build log lists the authoritative set |
+| `A dynamic link library (DLL) initialization routine failed` when the package loads on Windows | Rust 1.101 or newer with a GNU linker older than 2.44, such as Rtools45’s 2.43.1, and `tools/tls-relocs.R` did not run after the link. That script’s header has the whole story. It can go once Rtools carries binutils 2.44 |
 | `error: no matching package named ...` during an offline build | `vendor.tar.xz` is stale. Re-run `tools/vendor.R` |
 | Builds are mysteriously slow every time | `NOT_CRAN` is unset, so each build is a cleaned release build |
 | Tests hang | A `block_on` was reached from inside the tokio runtime. Every entry point must be called from R’s thread; see `src/rust/src/runtime.rs` |

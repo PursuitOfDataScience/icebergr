@@ -201,6 +201,9 @@
 </tr><tr><td>Undefined references to <code>ws2_32</code>, <code>bcrypt</code>, <code>ntdll</code> on Windows</td>
 <td>A crate needs a Windows system library not in <code>PKG_LIBS</code>. The <code>--print=native-static-libs</code> output in the build log lists the authoritative set</td>
 </tr><tr><td>
+<code>A dynamic link library (DLL) initialization routine failed</code> when the package loads on Windows</td>
+<td>Rust 1.101 or newer with a GNU linker older than 2.44, such as Rtools45’s 2.43.1, and <code>tools/tls-relocs.R</code> did not run after the link. That script’s header has the whole story. It can go once Rtools carries binutils 2.44</td>
+</tr><tr><td>
 <code>error: no matching package named ...</code> during an offline build</td>
 <td>
 <code>vendor.tar.xz</code> is stale. Re-run <code>tools/vendor.R</code>
