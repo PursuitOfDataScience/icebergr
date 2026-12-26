@@ -66,7 +66,8 @@ icebergr_scan(
 
 - batch_size:
 
-  Rows per Arrow batch, at least 1, or `NULL` for the default. Affects
+  The most rows that an Arrow batch has, at least 1. `NULL` chooses:
+  8,192, or 1,024 for a table whose rows are large. Affects speed and
   memory use, not results.
 
 - case_sensitive:
@@ -237,9 +238,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1  1001 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…
-#> 2  1002 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…
-#> 3  1003 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…
+#> 1  1001 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…
+#> 2  1002 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…
+#> 3  1003 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

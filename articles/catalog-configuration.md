@@ -331,8 +331,10 @@ no recipe and says so instead.
   scan API, so `limit` bounds decoding, not planning. To read less,
   filter.
 
-- **Batch size trades memory for call overhead.** `batch_size` controls
-  rows per Arrow batch; the default is usually right.
+- **Batches fit most tables as they are.** They have 8,192 rows, or
+  1,024 where rows are large. With
+  [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
+  set `batch_size` to what your function handles best.
 
 - **Worker threads.** The tokio runtime uses 2 worker threads, which
   keeps parallelism within CRAN’s limits for checks. For large scans

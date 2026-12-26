@@ -105,8 +105,8 @@ name; see <code><a href="icebergr_refs.html">icebergr_refs()</a></code>. Cannot 
 
 
 <dt id="arg-batch-size">batch_size<a class="anchor" aria-label="anchor" href="#arg-batch-size"></a></dt>
-<dd><p>Rows per Arrow batch, at least 1, or <code>NULL</code> for the
-default. Affects memory use, not results.</p></dd>
+<dd><p>The most rows that an Arrow batch has, at least 1. <code>NULL</code> chooses: 8,192,
+or 1,024 for a table whose rows are large. Affects speed and memory use, not results.</p></dd>
 
 
 <dt id="arg-case-sensitive">case_sensitive<a class="anchor" aria-label="anchor" href="#arg-case-sensitive"></a></dt>
@@ -261,9 +261,9 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpKL6UPN/icebergr-warehouse298e749fccd8/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpLFJxPU/icebergr-warehouse2b1fe7ed25e/db/events/data/icebergr-0…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>

@@ -409,9 +409,10 @@ reading the part of it you want. Confirm with
 <code>iceberg-rust</code> has no row limit in its scan API, so
 <code>limit</code> bounds decoding, not planning. To read less,
 filter.</p></li>
-<li><p><strong>Batch size trades memory for call overhead.</strong>
-<code>batch_size</code> controls rows per Arrow batch; the default is
-usually right.</p></li>
+<li><p><strong>Batches fit most tables as they are.</strong> They have
+8,192 rows, or 1,024 where rows are large. With
+<code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, set <code>batch_size</code> to
+what your function handles best.</p></li>
 <li>
 <p><strong>Worker threads.</strong> The tokio runtime uses 2 worker
 threads, which keeps parallelism within CRAN’s limits for checks. For

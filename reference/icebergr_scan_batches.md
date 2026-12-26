@@ -1,8 +1,8 @@
 # Process a scan one batch at a time
 
-Reads a scan batch by batch and calls `fun` on each, never holding more
-than one batch in R. This is how to aggregate, filter further or write
-out a table larger than memory.
+Reads a scan batch by batch and calls `fun` on each, so that only a
+small part of it is in memory at a time. This is how to aggregate,
+filter further or write out a table larger than memory.
 
 ## Usage
 
