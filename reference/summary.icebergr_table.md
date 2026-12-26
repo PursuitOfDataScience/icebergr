@@ -33,9 +33,9 @@ An `icebergr_table_summary`, a list printed as a short report: `table`,
 tbl <- icebergr_example_table(rows = 10)
 summary(tbl)
 #> <icebergr_table_summary> db.events
-#>   location:       /tmp/RtmpymBhL7/icebergr-warehouse28f660fc4700/db/events
+#>   location:       /tmp/RtmpnCiLtA/icebergr-warehouse28fb78e46eca/db/events
 #>   format:         v2
-#>   snapshot:       4547141074831132838 (2 in history)
+#>   snapshot:       6278302135908451002 (2 in history)
 #>   records:        20
 #>   data files:     2
 #>   delete files:   0
@@ -43,5 +43,5 @@ summary(tbl)
 #>   partitioned by: <unpartitioned>
 #>   sorted by:      <unsorted>
 #>   properties:     0
-#>   last commit:    2026-12-26 18:19:10 UTC
+#>   last commit:    2026-12-26 19:34:34 UTC
 ```
