@@ -58,10 +58,48 @@ identical(back$day, plain$day)
 #> [1] TRUE
 ```
 
-A `POSIXct` is normalised to UTC: the instant is preserved, the printed
-time zone is not. That is Iceberg’s `timestamptz` semantics, not a lossy
-conversion. A `POSIXlt`, which a tibble keeps as it is, is written as
-the same instant.
+A `POSIXct` is normalised to UTC: the instant is preserved, to the
+microsecond, the printed time zone is not. That is Iceberg’s
+`timestamptz` semantics, not a lossy conversion. A `POSIXlt`, which a
+tibble keeps as it is, is written as the same instant.
+
+`NA` is a missing value in the table, and `NaN` is not. Both come back
+as they were:
+
+``` r
+
+gaps <- icebergr_write(catalog, "t.gaps", data.frame(x = c(1.5, NaN, NA)))
+icebergr_collect(gaps)$x
+#> [1] 1.5 NaN  NA
+icebergr_count(icebergr_scan(gaps, filter = is.nan(x)))
+#> [1] 1
+```
+
+### What does not fit is refused
+
+An append gives each value to the table as it is. Where the column’s
+type cannot hold it, the append is refused before anything is written,
+and the error names the value:
+
+``` r
+
+counts <- icebergr_write(catalog, "t.counts", data.frame(n = 1:3))
+icebergr_append(counts, data.frame(n = c(4, 5.5)))
+#> Error in `icebergr_append()`:
+#> ! Column "n" is int in the table, which cannot hold 5.5 exactly (row 2).
+#> ℹ Round or convert the values first, or give `cast = "lossy"` to have what does not fit cut off.
+```
+
+A whole number is one whatever R calls it, so `data.frame(n = c(4, 5))`
+goes in. `cast = "lossy"` accepts the rest too, cut off or rounded to
+what the type holds:
+
+``` r
+
+counts <- icebergr_append(counts, data.frame(n = c(4, 5.5)), cast = "lossy")
+icebergr_collect(counts)$n
+#> [1] 1 2 3 4 5
+```
 
 ### Types R has no word for
 
@@ -70,12 +108,13 @@ them. `types` in
 [`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
 names them, and the R side takes the natural representation:
 
-| Iceberg              | R, writing          | R, reading                      |
-|:---------------------|:--------------------|:--------------------------------|
-| `uuid`               | character           | character, canonical lower case |
-| `decimal(P, S)`      | character or double | double, or exact character      |
-| `fixed[L]`, `binary` | `blob`              | `blob`                          |
-| `time`               | `hms`               | `hms`                           |
+| Iceberg | R, writing | R, reading |
+|:---|:---|:---|
+| `uuid` | character | character, canonical lower case |
+| `decimal(P, S)` | character or double | double, or exact character |
+| `fixed[L]`, `binary` | `blob` | `blob` |
+| `time` | `hms` | `hms` |
+| `float` | double, rounded to the nearest `float` | double |
 
 ``` r
 
@@ -125,21 +164,7 @@ A raw vector is a filter value for a `fixed` or `binary` column
 a duration, which Iceberg has no type for, and is refused with that
 explanation.
 
-### The five that need care
-
-#### `NaN` comes back as `NA`
-
-``` r
-
-nan_tbl <- icebergr_create_table(catalog, "t.nan", data.frame(x = 1.5))
-nan_tbl <- icebergr_append(nan_tbl, data.frame(x = c(1.5, NaN, NA)))
-icebergr_collect(nan_tbl)$x
-#> [1] 1.5  NA  NA
-```
-
-R’s `is.na(NaN)` is `TRUE`, so `NaN` is written as a null and reads back
-as `NA`. Nothing in the stack distinguishes them on the way out. If the
-difference matters, encode it in another column.
+### The four that need care
 
 #### `factor` comes back as `character`
 
@@ -154,17 +179,18 @@ str(icebergr_collect(fac_tbl)$g)
 #>  chr [1:3] "a" "b" "a"
 ```
 
-Iceberg has no dictionary type, so the levels have nowhere to live.
-Restore them in R with [`factor()`](https://rdrr.io/r/base/factor.html)
-and your own level order. That is the honest outcome, because a round
-trip that invented a level order would be worse.
+Iceberg has no dictionary type, so the levels, and the order of an
+ordered factor, have nowhere to live. Restore them in R with
+[`factor()`](https://rdrr.io/r/base/factor.html) and your own level
+order. That is the honest outcome, because a round trip that invented a
+level order would be worse.
 
 #### `long` needs `bit64`
 
 Iceberg’s `long` is 64-bit. An R double holds 53 bits of mantissa, so a
 value past $`2^{53}`$ cannot survive as a `numeric`. With `bit64`
-installed it comes back exact, at any depth, including inside a
-`struct`:
+installed it comes back exact, at any depth: in a `struct`, a `list` or
+a `map`.
 
 ``` r
 
@@ -233,21 +259,37 @@ got$geo$lat
 #> [1] 41.79
 ```
 
-A `list` column round-trips as a
+A `list` column holds one vector for each row, or `NULL`, all of one
+type, and comes back as a
 [`vctrs::list_of`](https://vctrs.r-lib.org/reference/list_of.html):
 
 ``` r
 
-lst <- data.frame(id = 1L)
-lst$tags <- vctrs::list_of(c("a", "b"))
+films <- data.frame(id = 1:3)
+films$tags <- list(c("a", "b"), character(), NULL)
 
-lst_tbl <- icebergr_create_table(catalog, "t.lst", lst)
-lst_tbl <- icebergr_append(lst_tbl, lst)
-icebergr_collect(lst_tbl)$tags
-#> <list_of<character>[1]>
+films_tbl <- icebergr_write(catalog, "t.films", films)
+icebergr_schema(films_tbl)[, c("name", "type")]
+#> # A tibble: 2 × 2
+#>   name  type        
+#>   <chr> <chr>       
+#> 1 id    int         
+#> 2 tags  list<string>
+icebergr_collect(films_tbl)$tags
+#> <list_of<character>[3]>
 #> [[1]]
 #> [1] "a" "b"
+#> 
+#> [[2]]
+#> character(0)
+#> 
+#> [[3]]
+#> NULL
 ```
+
+The type is found from the values, so a list of nothing but `NULL` has
+none. Say what it would hold:
+`vctrs::list_of(NULL, .ptype = character())`.
 
 That nesting survives a columnar layout at all because of Dremel’s
 repetition and definition levels (Melnik et al. 2010), which is how
@@ -265,12 +307,29 @@ subset(icebergr_collect(nest_tbl), geo$lat > 41)
 #> 1     1    41.8 -87.6
 ```
 
-A `map` column can be created, but writing map *values* from R needs the
-`arrow` package, because `nanoarrow` cannot build a map array on its
-own. If you do,
-[`nanoarrow::na_map()`](https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html)
-needs its key type built non-nullable:
-`na_map(na_string(nullable = FALSE), …)`.
+A `map` is a list of data frames in R, one for each row, with the
+columns `key` and `value`. A data frame cannot say that a list column is
+a map, so create the table from an Arrow schema. Keys are never missing:
+
+``` r
+
+library(nanoarrow)
+scores <- icebergr_create_table(catalog, "t.scores", na_struct(list(
+  id = na_int32(),
+  score = na_map(na_string(nullable = FALSE), na_double())
+)))
+
+two <- data.frame(id = 1:2)
+two$score <- list(
+  data.frame(key = c("maths", "art"), value = c(9.5, 7)),
+  data.frame(key = "art", value = 8)
+)
+scores <- icebergr_append(scores, two)
+icebergr_collect(scores)$score[[1]]
+#>     key value
+#> 1 maths   9.5
+#> 2   art   7.0
+```
 
 ### Reading the schema rather than guessing it
 

@@ -87,8 +87,6 @@ larger than memory can be processed by a consumer that streams.</p>
     <p>The stream carries Iceberg's own Arrow types: a <code>uuid</code> column stays
 <code>fixed_size_binary(16)</code>, which Arrow and DuckDB read natively and nanoarrow's
 R conversion does not. <code><a href="icebergr_collect.html">icebergr_collect()</a></code> converts it for R.</p>
-<p>A scan's <code>limit</code> is not applied to the stream, which has no row limit of its
-own; stop reading when you have enough.</p>
     </div>
 
     <div class="section level2">

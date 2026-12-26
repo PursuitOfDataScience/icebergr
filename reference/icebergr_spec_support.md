@@ -59,7 +59,7 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+72a6033
+#>   iceberg-rust:   0.11.0+8a07b68
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory

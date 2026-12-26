@@ -55,7 +55,8 @@ snapshot. Nothing already in the table is rewritten or removed.</p>
 <span>  compression <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  properties <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  max_partitions <span class="op">=</span> <span class="fl">1000L</span>,</span>
-<span>  evolve <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  evolve <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  cast <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"exact"</span>, <span class="st">"lossy"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -103,6 +104,12 @@ it is refused before it commits, and its files are removed.</p></dd>
 <code><a href="icebergr_update_schema.html">icebergr_update_schema()</a></code>, in a commit of their own, and the append
 follows. With <code>FALSE</code> (the default), an unknown column is an error.</p></dd>
 
+
+<dt id="arg-cast">cast<a class="anchor" aria-label="anchor" href="#arg-cast"></a></dt>
+<dd><p>What becomes of a value that the table's type cannot hold as it is:
+<code>"exact"</code> (the default) refuses the append, <code>"lossy"</code> cuts off what does not
+fit. See <em>Details</em>.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -112,11 +119,17 @@ handle passed in is unchanged, so reassign it: <code>tbl &lt;- icebergr_append(t
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Columns are matched to the table by <em>name</em>, not position, so column order in
-<code>data</code> does not matter. Types are cast where they differ from the table's, a
-value the table's type cannot hold is an error rather than a silent <code>NA</code>, and
-a column the table does not have is an error rather than being dropped
-silently. A character column bound for a <code>uuid</code> column is parsed, and a
-malformed value is reported with its row.</p>
+<code>data</code> does not matter. Types are cast where they differ from the table's, and
+a value that the table's type cannot hold as it is, is an error that names its
+column and row: 1.5 in an <code>int</code> column, 1.239 in a <code>decimal(9, 2)</code> one, a time of
+day in a <code>date</code> one, 2 in a <code>boolean</code> one. Two roundings are not a loss: a double
+in a <code>float</code> column, which is what that type means, and what arithmetic leaves
+behind, so that <code>0.1 + 0.2</code> is 0.3 in a <code>decimal</code> column. A column the table
+does not have is an error rather than being dropped silently.</p>
+<p><code>cast = "lossy"</code> cuts off what does not fit instead. A number loses its fraction,
+or is rounded to the places of its <code>decimal</code> column; a time loses its time of day;
+any number but zero is <code>TRUE</code>. A value outside the range of its type is still an
+error, and so is text that does not say what the column holds.</p>
 <p>A partitioned table gets each row's partition values computed with the
 table's transforms, and one set of files per partition.</p>
 <p>The table's own <code>write.*</code> properties govern the files: the Parquet codec,

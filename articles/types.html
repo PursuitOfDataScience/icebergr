@@ -121,10 +121,39 @@ and come back as themselves:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">back</span><span class="op">$</span><span class="va">day</span>, <span class="va">plain</span><span class="op">$</span><span class="va">day</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
 <p>A <code>POSIXct</code> is normalised to UTC: the instant is
-preserved, the printed time zone is not. That is Iceberg’s
-<code>timestamptz</code> semantics, not a lossy conversion. A
+preserved, to the microsecond, the printed time zone is not. That is
+Iceberg’s <code>timestamptz</code> semantics, not a lossy conversion. A
 <code>POSIXlt</code>, which a tibble keeps as it is, is written as the
 same instant.</p>
+<p><code>NA</code> is a missing value in the table, and <code>NaN</code>
+is not. Both come back as they were:</p>
+<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">gaps</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.gaps"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1.5</span>, <span class="cn">NaN</span>, <span class="cn">NA</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">gaps</span><span class="op">)</span><span class="op">$</span><span class="va">x</span></span>
+<span><span class="co">#&gt; [1] 1.5 NaN  NA</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">gaps</span>, filter <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan</a></span><span class="op">(</span><span class="va">x</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
+</div>
+<div class="section level3">
+<h3 id="what-does-not-fit-is-refused">What does not fit is refused<a class="anchor" aria-label="anchor" href="#what-does-not-fit-is-refused"></a>
+</h3>
+<p>An append gives each value to the table as it is. Where the column’s
+type cannot hold it, the append is refused before anything is written,
+and the error names the value:</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">counts</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.counts"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>n <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">counts</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">4</span>, <span class="fl">5.5</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_append()`:</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Column "n" is int in the table, which cannot hold 5.5 exactly (row 2).</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Round or convert the values first, or give `cast = "lossy"` to have what does not fit cut off.</span></span></code></pre></div>
+<p>A whole number is one whatever R calls it, so
+<code>data.frame(n = c(4, 5))</code> goes in.
+<code>cast = "lossy"</code> accepts the rest too, cut off or rounded to
+what the type holds:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">counts</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">counts</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">4</span>, <span class="fl">5.5</span><span class="op">)</span><span class="op">)</span>, cast <span class="op">=</span> <span class="st">"lossy"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">counts</span><span class="op">)</span><span class="op">$</span><span class="va">n</span></span>
+<span><span class="co">#&gt; [1] 1 2 3 4 5</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="types-r-has-no-word-for">Types R has no word for<a class="anchor" aria-label="anchor" href="#types-r-has-no-word-for"></a>
@@ -161,9 +190,15 @@ them, and the R side takes the natural representation:</p>
 <td align="left"><code>hms</code></td>
 <td align="left"><code>hms</code></td>
 </tr>
+<tr class="odd">
+<td align="left"><code>float</code></td>
+<td align="left">double, rounded to the nearest <code>float</code>
+</td>
+<td align="left">double</td>
+</tr>
 </tbody>
 </table>
-<div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">exact</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span></span>
 <span>  <span class="va">catalog</span>, <span class="st">"t.exact"</span>,</span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span>, amount <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
@@ -185,7 +220,7 @@ first time that rounds a column in a session, a message says so, and
 <code>decimal = "character"</code> (or
 <code>options(icebergr.decimal = "character")</code>) returns it
 exactly.</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">bytes</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span></span>
 <span>  <span class="va">catalog</span>, <span class="st">"t.bytes"</span>,</span>
 <span>  <span class="fu">tibble</span><span class="fu">::</span><span class="fu"><a href="https://tibble.tidyverse.org/reference/tibble.html" class="external-link">tibble</a></span><span class="op">(</span>hash <span class="op">=</span> <span class="fu">blob</span><span class="fu">::</span><span class="fu"><a href="https://blob.tidyverse.org/reference/blob.html" class="external-link">blob</a></span><span class="op">(</span><span class="op">)</span>, at <span class="op">=</span> <span class="fu">hms</span><span class="fu">::</span><span class="fu"><a href="https://hms.tidyverse.org/reference/hms.html" class="external-link">hms</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
@@ -207,27 +242,13 @@ that is not an <code>hms</code> is a duration, which Iceberg has no type
 for, and is refused with that explanation.</p>
 </div>
 <div class="section level3">
-<h3 id="the-five-that-need-care">The five that need care<a class="anchor" aria-label="anchor" href="#the-five-that-need-care"></a>
+<h3 id="the-four-that-need-care">The four that need care<a class="anchor" aria-label="anchor" href="#the-four-that-need-care"></a>
 </h3>
-<div class="section level4">
-<h4 id="nan-comes-back-as-na">
-<code>NaN</code> comes back as <code>NA</code><a class="anchor" aria-label="anchor" href="#nan-comes-back-as-na"></a>
-</h4>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">nan_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.nan"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x <span class="op">=</span> <span class="fl">1.5</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="va">nan_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">nan_tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1.5</span>, <span class="cn">NaN</span>, <span class="cn">NA</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">nan_tbl</span><span class="op">)</span><span class="op">$</span><span class="va">x</span></span>
-<span><span class="co">#&gt; [1] 1.5  NA  NA</span></span></code></pre></div>
-<p>R’s <code>is.na(NaN)</code> is <code>TRUE</code>, so <code>NaN</code>
-is written as a null and reads back as <code>NA</code>. Nothing in the
-stack distinguishes them on the way out. If the difference matters,
-encode it in another column.</p>
-</div>
 <div class="section level4">
 <h4 id="factor-comes-back-as-character">
 <code>factor</code> comes back as <code>character</code><a class="anchor" aria-label="anchor" href="#factor-comes-back-as-character"></a>
 </h4>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">fac_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span></span>
 <span>  <span class="va">catalog</span>, <span class="st">"t.fac"</span>,</span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>g <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor</a></span><span class="op">(</span><span class="st">"a"</span>, levels <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
@@ -235,10 +256,11 @@ encode it in another column.</p>
 <span><span class="va">fac_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">fac_tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>g <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"a"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">fac_tbl</span><span class="op">)</span><span class="op">$</span><span class="va">g</span><span class="op">)</span></span>
 <span><span class="co">#&gt;  chr [1:3] "a" "b" "a"</span></span></code></pre></div>
-<p>Iceberg has no dictionary type, so the levels have nowhere to live.
-Restore them in R with <code><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor()</a></code> and your own level order.
-That is the honest outcome, because a round trip that invented a level
-order would be worse.</p>
+<p>Iceberg has no dictionary type, so the levels, and the order of an
+ordered factor, have nowhere to live. Restore them in R with
+<code><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor()</a></code> and your own level order. That is the honest
+outcome, because a round trip that invented a level order would be
+worse.</p>
 </div>
 <div class="section level4">
 <h4 id="long-needs-bit64">
@@ -248,9 +270,9 @@ order would be worse.</p>
 mantissa, so a value past
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>2</mn><mn>53</mn></msup><annotation encoding="application/x-tex">2^{53}</annotation></semantics></math>
 cannot survive as a <code>numeric</code>. With <code>bit64</code>
-installed it comes back exact, at any depth, including inside a
-<code>struct</code>:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+installed it comes back exact, at any depth: in a <code>struct</code>, a
+<code>list</code> or a <code>map</code>.</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">big</span> <span class="op">&lt;-</span> <span class="fu">bit64</span><span class="fu">::</span><span class="fu"><a href="https://bit64.r-lib.org/reference/as.integer64.character.html" class="external-link">as.integer64</a></span><span class="op">(</span><span class="st">"9007199254740993"</span><span class="op">)</span> <span class="co"># 2^53 + 1</span></span>
 <span><span class="va">long_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.long"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>n <span class="op">=</span> <span class="va">big</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">long_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">long_tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>n <span class="op">=</span> <span class="va">big</span><span class="op">)</span><span class="op">)</span></span>
@@ -260,7 +282,7 @@ installed it comes back exact, at any depth, including inside a
 <span><span class="co">#&gt; [1] "integer64"</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">as.character</a></span><span class="op">(</span><span class="va">got</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "9007199254740993"</span></span></code></pre></div>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">as.character</a></span><span class="op">(</span><span class="va">got</span><span class="op">)</span>, <span class="st">"9007199254740993"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
 <p>Without <code>bit64</code>, Arrow’s <code>int64</code> narrows to a
@@ -294,7 +316,7 @@ actually lost.</p>
 </h3>
 <p><code>struct</code> arrives as a data frame column, which is the
 natural R shape for it:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nested</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span>
 <span><span class="va">nested</span><span class="op">$</span><span class="va">geo</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>lat <span class="op">=</span> <span class="fl">41.79</span>, lon <span class="op">=</span> <span class="op">-</span><span class="fl">87.6</span><span class="op">)</span></span>
 <span></span>
@@ -305,49 +327,80 @@ natural R shape for it:</p>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                           </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id    int                             </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> geo   struct&lt;lat: double, lon: double&gt;</span></span></code></pre></div>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nest_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">nest_tbl</span>, <span class="va">nested</span><span class="op">)</span></span>
 <span><span class="va">got</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">nest_tbl</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/class.html" class="external-link">class</a></span><span class="op">(</span><span class="va">got</span><span class="op">$</span><span class="va">geo</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "data.frame"</span></span>
 <span><span class="va">got</span><span class="op">$</span><span class="va">geo</span><span class="op">$</span><span class="va">lat</span></span>
 <span><span class="co">#&gt; [1] 41.79</span></span></code></pre></div>
-<p>A <code>list</code> column round-trips as a
+<p>A <code>list</code> column holds one vector for each row, or
+<code>NULL</code>, all of one type, and comes back as a
 <code><a href="https://vctrs.r-lib.org/reference/list_of.html" class="external-link">vctrs::list_of</a></code>:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">lst</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span>
-<span><span class="va">lst</span><span class="op">$</span><span class="va">tags</span> <span class="op">&lt;-</span> <span class="fu">vctrs</span><span class="fu">::</span><span class="fu"><a href="https://vctrs.r-lib.org/reference/list_of.html" class="external-link">list_of</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span><span class="op">)</span><span class="op">)</span></span>
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">films</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span></span>
+<span><span class="va">films</span><span class="op">$</span><span class="va">tags</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span>, <span class="cn">NULL</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">lst_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.lst"</span>, <span class="va">lst</span><span class="op">)</span></span>
-<span><span class="va">lst_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">lst_tbl</span>, <span class="va">lst</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">lst_tbl</span><span class="op">)</span><span class="op">$</span><span class="va">tags</span></span>
-<span><span class="co">#&gt; &lt;list_of&lt;character&gt;[1]&gt;</span></span>
+<span><span class="va">films_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.films"</span>, <span class="va">films</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">films_tbl</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"name"</span>, <span class="st">"type"</span><span class="op">)</span><span class="op">]</span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
+<span><span class="co">#&gt;   name  type        </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id    int         </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> tags  list&lt;string&gt;</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">films_tbl</span><span class="op">)</span><span class="op">$</span><span class="va">tags</span></span>
+<span><span class="co">#&gt; &lt;list_of&lt;character&gt;[3]&gt;</span></span>
 <span><span class="co">#&gt; [[1]]</span></span>
-<span><span class="co">#&gt; [1] "a" "b"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "a" "b"</span></span>
+<span><span class="co">#&gt; </span></span>
+<span><span class="co">#&gt; [[2]]</span></span>
+<span><span class="co">#&gt; character(0)</span></span>
+<span><span class="co">#&gt; </span></span>
+<span><span class="co">#&gt; [[3]]</span></span>
+<span><span class="co">#&gt; NULL</span></span></code></pre></div>
+<p>The type is found from the values, so a list of nothing but
+<code>NULL</code> has none. Say what it would hold:
+<code>vctrs::list_of(NULL, .ptype = character())</code>.</p>
 <p>That nesting survives a columnar layout at all because of Dremel’s
 repetition and definition levels <span class="citation">(Melnik et al.
 2010)</span>, which is how Parquet stores a repeated or optional field
 one column at a time.</p>
 <p><strong>Iceberg cannot push a filter or a projection <em>onto</em> a
 nested field.</strong> Read the parent column and subset in R:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/subset.html" class="external-link">subset</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">nest_tbl</span><span class="op">)</span>, <span class="va">geo</span><span class="op">$</span><span class="va">lat</span> <span class="op">&gt;</span> <span class="fl">41</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 2</span></span></span>
 <span><span class="co">#&gt;      id geo$lat  $lon</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     1    41.8 -<span style="color: #BB0000;">87.6</span></span></span></code></pre></div>
-<p>A <code>map</code> column can be created, but writing map
-<em>values</em> from R needs the <code>arrow</code> package, because
-<code>nanoarrow</code> cannot build a map array on its own. If you do,
-<code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">nanoarrow::na_map()</a></code> needs its key type built non-nullable:
-<code>na_map(na_string(nullable = FALSE), …)</code>.</p>
+<p>A <code>map</code> is a list of data frames in R, one for each row,
+with the columns <code>key</code> and <code>value</code>. A data frame
+cannot say that a list column is a map, so create the table from an
+Arrow schema. Keys are never missing:</p>
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://arrow.apache.org/nanoarrow/latest/r/" class="external-link">nanoarrow</a></span><span class="op">)</span></span>
+<span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.scores"</span>, <span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">na_struct</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  id <span class="op">=</span> <span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">na_int32</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  score <span class="op">=</span> <span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">na_map</a></span><span class="op">(</span><span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">na_string</a></span><span class="op">(</span>nullable <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span>, <span class="fu"><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/na_type.html" class="external-link">na_double</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span><span class="va">two</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">2</span><span class="op">)</span></span>
+<span><span class="va">two</span><span class="op">$</span><span class="va">score</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>key <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"maths"</span>, <span class="st">"art"</span><span class="op">)</span>, value <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">9.5</span>, <span class="fl">7</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>key <span class="op">=</span> <span class="st">"art"</span>, value <span class="op">=</span> <span class="fl">8</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">scores</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">scores</span>, <span class="va">two</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">scores</span><span class="op">)</span><span class="op">$</span><span class="va">score</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
+<span><span class="co">#&gt;     key value</span></span>
+<span><span class="co">#&gt; 1 maths   9.5</span></span>
+<span><span class="co">#&gt; 2   art   7.0</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="reading-the-schema-rather-than-guessing-it">Reading the schema rather than guessing it<a class="anchor" aria-label="anchor" href="#reading-the-schema-rather-than-guessing-it"></a>
 </h3>
 <p><code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> reports Iceberg’s own types, with the
 field ids that make schema evolution possible in the format:</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">nest_tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 5</span></span></span>
 <span><span class="co">#&gt;   field_id name  type                             required doc  </span></span>

@@ -3,12 +3,29 @@
 ## icebergr (development version)
 
 Built on the development branch of `iceberg-rust`, 327 commits after
-0.11.0, with thirteen small patches that are listed in `DEVELOPMENT.md`.
+0.11.0, with fourteen small patches that are listed in `DEVELOPMENT.md`.
 0.11.0 returned wrong rows for tables that another engine had changed;
 see the first part of “Bug fixes”.
 
 ### Breaking changes
 
+- **An append stores each value as it is, or is refused.** `1.5` into an
+  `int` column used to become `1`, `2` into a `boolean` one `TRUE`,
+  `1.239` into a `decimal(9, 2)` one `1.24`, a `POSIXct` into a `date`
+  one its day, and a `Date` into an `int` one a number of days, all
+  without a word. Each is now an error that names the column, the row
+  and the value, before anything is written. `cast = "lossy"` in
+  [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
+  and
+  [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+  does what 0.3.0 did.
+- **`NaN` is stored as `NaN`**, not as a missing value, so
+  [`is.nan()`](https://rdrr.io/r/base/is.finite.html) in a filter finds
+  it and other engines see it. `NA` is still a missing value.
+- **A `long` inside a list or a map reads as `integer64`**, as it does
+  in a column of its own, and not as a double that rounds it.
+- **nanoarrow 0.10.0 or later is required**: earlier versions stored
+  every 64-bit integer in a list as 0.
 - **A read uses the table’s columns as they are now.** A column added
   after the last write is there at once, `NA` in every row, where it
   used to appear with the next write. A dropped or renamed column is
@@ -45,6 +62,25 @@ see the first part of “Bug fixes”.
   `status`, `headers` and `response`.
 
 ### Bug fixes
+
+#### Filters and appends that gave wrong answers
+
+- **`filter = x == v` on a `double` column missed about one value in
+  five**, and `%in%` as well, whenever `v` has many digits, such as
+  `0.1 + 0.2`: the number was read back one unit off in its last place
+  on the way to the scan. 0.3.0 and earlier have this bug.
+- **`limit` was ignored when a scan was appended, streamed or read in
+  batches**: `icebergr_append(tbl, icebergr_scan(other, limit = 5))`
+  copied the whole table.
+- **Lists of 64-bit integers were stored as zeros.**
+- A bound that a column cannot hold is answered as R answers it:
+  `id < 3e9`, `id == 1.5` and `id < Inf` on an `int` column, or
+  `amount == 1.239` on a `decimal(9, 2)` one. They were refused, or
+  rounded first and wrong.
+- A `POSIXct` is stored to the nearest microsecond. One in seventy came
+  back a microsecond early. A time of day comes back equal to what was
+  written.
+- A filter on a date or a time before the year 1000 or after 9999 works.
 
 #### Tables destroyed by a change that seemed to fail
 
@@ -143,6 +179,28 @@ see the first part of “Bug fixes”.
   Those two are now reached over HTTPS, as in Java.
 - `ICEBERGR_ADLS_CONNECTION_STRING` works. It was read, and then
   refused.
+
+#### Data frames that failed
+
+- **Ordered factors, plain lists and lists of factors, dates, times,
+  data frames and lists are written**, at any depth, with or without
+  vctrs. A list of data frames with the columns `key` and `value` fills
+  a `map` column.
+- What Iceberg has no type for is refused by the column’s name, with
+  what to do about it, before a table is made or a file written: complex
+  numbers, matrices, value labels from SPSS or Stata, durations,
+  infinite dates and times of day outside a day.
+- More than 2 GB of text in one column can be appended.
+- A column may have any name, `...` and `_file` too.
+- [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+  creates a table from a scan, a table or an Arrow stream, as its help
+  page said.
+- Row names were dropped without a word, and are now with one.
+- `select()` on a table knows the columns’ types, so `where(is.numeric)`
+  works in it. `filter(.by =)` and `slice_head(by =)` are refused
+  instead of ignored.
+- `icebergr_create_table(format_version = 1)` makes a version 1 table on
+  a REST catalog too, where the server allows it.
 
 #### Other fixes
 

@@ -44,9 +44,6 @@ nanoarrow's R conversion does not.
 [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
 converts it for R.
 
-A scan's `limit` is not applied to the stream, which has no row limit of
-its own; stop reading when you have enough.
-
 ## Examples
 
 ``` r

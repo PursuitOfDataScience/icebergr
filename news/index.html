@@ -41,10 +41,18 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
-<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with thirteen small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see the first part of “Bug fixes”.</p>
+<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with fourteen small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see the first part of “Bug fixes”.</p>
 <div class="section level3">
 <h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
 <ul><li>
+<strong>An append stores each value as it is, or is refused.</strong> <code>1.5</code> into an <code>int</code> column used to become <code>1</code>, <code>2</code> into a <code>boolean</code> one <code>TRUE</code>, <code>1.239</code> into a <code>decimal(9, 2)</code> one <code>1.24</code>, a <code>POSIXct</code> into a <code>date</code> one its day, and a <code>Date</code> into an <code>int</code> one a number of days, all without a word. Each is now an error that names the column, the row and the value, before anything is written. <code>cast = "lossy"</code> in <code><a href="../reference/icebergr_append.html">icebergr_append()</a></code> and <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> does what 0.3.0 did.</li>
+<li>
+<strong><code>NaN</code> is stored as <code>NaN</code></strong>, not as a missing value, so <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code> in a filter finds it and other engines see it. <code>NA</code> is still a missing value.</li>
+<li>
+<strong>A <code>long</code> inside a list or a map reads as <code>integer64</code></strong>, as it does in a column of its own, and not as a double that rounds it.</li>
+<li>
+<strong>nanoarrow 0.10.0 or later is required</strong>: earlier versions stored every 64-bit integer in a list as 0.</li>
+<li>
 <strong>A read uses the table’s columns as they are now.</strong> A column added after the last write is there at once, <code>NA</code> in every row, where it used to appear with the next write. A dropped or renamed column is gone or renamed at once, too. A read of a snapshot, a tag or a time shows the columns the table had then.</li>
 <li>
 <strong><code>icebergr_catalog("rest")</code> contacts the server</strong>, so a wrong address or a rejected credential is an error there rather than at the first table.</li>
@@ -62,6 +70,17 @@
 </ul></div>
 <div class="section level3">
 <h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
+<div class="section level4">
+<h4 id="filters-and-appends-that-gave-wrong-answers-development-version">Filters and appends that gave wrong answers<a class="anchor" aria-label="anchor" href="#filters-and-appends-that-gave-wrong-answers-development-version"></a></h4>
+<ul><li>
+<strong><code>filter = x == v</code> on a <code>double</code> column missed about one value in five</strong>, and <code>%in%</code> as well, whenever <code>v</code> has many digits, such as <code>0.1 + 0.2</code>: the number was read back one unit off in its last place on the way to the scan. 0.3.0 and earlier have this bug.</li>
+<li>
+<strong><code>limit</code> was ignored when a scan was appended, streamed or read in batches</strong>: <code>icebergr_append(tbl, icebergr_scan(other, limit = 5))</code> copied the whole table.</li>
+<li><strong>Lists of 64-bit integers were stored as zeros.</strong></li>
+<li>A bound that a column cannot hold is answered as R answers it: <code>id &lt; 3e9</code>, <code>id == 1.5</code> and <code>id &lt; Inf</code> on an <code>int</code> column, or <code>amount == 1.239</code> on a <code>decimal(9, 2)</code> one. They were refused, or rounded first and wrong.</li>
+<li>A <code>POSIXct</code> is stored to the nearest microsecond. One in seventy came back a microsecond early. A time of day comes back equal to what was written.</li>
+<li>A filter on a date or a time before the year 1000 or after 9999 works.</li>
+</ul></div>
 <div class="section level4">
 <h4 id="tables-destroyed-by-a-change-that-seemed-to-fail-development-version">Tables destroyed by a change that seemed to fail<a class="anchor" aria-label="anchor" href="#tables-destroyed-by-a-change-that-seemed-to-fail-development-version"></a></h4>
 <ul><li>
@@ -114,6 +133,21 @@
 <strong>A credential does not travel over plain HTTP by any of the ways it still could</strong>: to <code>gcs.service.host</code>, <code>adls.authority-host</code> or any other address among the properties, to an address that the server names in its configuration, or to an <code>abfs://</code> or <code>wasb://</code> location. Those two are now reached over HTTPS, as in Java.</li>
 <li>
 <code>ICEBERGR_ADLS_CONNECTION_STRING</code> works. It was read, and then refused.</li>
+</ul></div>
+<div class="section level4">
+<h4 id="data-frames-that-failed-development-version">Data frames that failed<a class="anchor" aria-label="anchor" href="#data-frames-that-failed-development-version"></a></h4>
+<ul><li>
+<strong>Ordered factors, plain lists and lists of factors, dates, times, data frames and lists are written</strong>, at any depth, with or without vctrs. A list of data frames with the columns <code>key</code> and <code>value</code> fills a <code>map</code> column.</li>
+<li>What Iceberg has no type for is refused by the column’s name, with what to do about it, before a table is made or a file written: complex numbers, matrices, value labels from SPSS or Stata, durations, infinite dates and times of day outside a day.</li>
+<li>More than 2 GB of text in one column can be appended.</li>
+<li>A column may have any name, <code>...</code> and <code>_file</code> too.</li>
+<li>
+<code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> creates a table from a scan, a table or an Arrow stream, as its help page said.</li>
+<li>Row names were dropped without a word, and are now with one.</li>
+<li>
+<code>select()</code> on a table knows the columns’ types, so <code>where(is.numeric)</code> works in it. <code>filter(.by =)</code> and <code>slice_head(by =)</code> are refused instead of ignored.</li>
+<li>
+<code>icebergr_create_table(format_version = 1)</code> makes a version 1 table on a REST catalog too, where the server allows it.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="other-fixes-development-version">Other fixes<a class="anchor" aria-label="anchor" href="#other-fixes-development-version"></a></h4>

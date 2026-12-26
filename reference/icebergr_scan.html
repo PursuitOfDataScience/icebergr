@@ -146,7 +146,9 @@ per-file statistics, so entire files and row groups are skipped before any
 bytes are read. Inspect the effect with <code><a href="icebergr_scan_plan.html">icebergr_scan_plan()</a></code>.</p>
 <p><code>limit</code> is <strong>not</strong> pushed down: <code>iceberg-rust</code> has no row limit in its scan
 API, so the same files are planned and rows are counted as batches arrive.
-It bounds how much is decoded and converted, not how much is planned.</p>
+It bounds how much is decoded and converted, not how much is planned. Whatever
+reads the scan gets that many rows, another table's <code><a href="icebergr_append.html">icebergr_append()</a></code> and an
+Arrow stream included.</p>
 <p>Filters may use <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>, <code>|</code>, <code>!</code>, <code>%in%</code>,
 <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code> and <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>, and a boolean column on its own
 (<code>filter = active</code> or <code>!active</code>). A bare name is read as a column when the
@@ -166,7 +168,9 @@ is always injection; write a double negation as <code>!(!x)</code>.</p>
 included, although Iceberg's rules for them differ: no comparison matches a
 <code>NaN</code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code> is <code>TRUE</code> for one, <code>x == 0</code> matches <code>-0</code> as well as <code>0</code>, and
 <code>!(x %in% c(1, 2))</code> keeps the rows where <code>x</code> is <code>NA</code>, since <code>%in%</code> is never
-<code>NA</code> in R. The exception is an ordering comparison between strings, which
+<code>NA</code> in R. A value that the column's type cannot hold is compared as R does it:
+<code>id &lt; 2.5</code> and <code>id &lt; Inf</code> work on an <code>int</code> column, and <code>id == 2.5</code> matches
+nothing. The exception is an ordering comparison between strings, which
 follows Iceberg's byte order; that agrees with R only in the C locale.</p>
 <p><code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code> is pushed down only against a <code>string</code> column, since Iceberg
 defines a prefix comparison for no other type.</p>
@@ -257,9 +261,9 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>

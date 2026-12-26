@@ -113,7 +113,9 @@ skipped before any bytes are read. Inspect the effect with
 `limit` is **not** pushed down: `iceberg-rust` has no row limit in its
 scan API, so the same files are planned and rows are counted as batches
 arrive. It bounds how much is decoded and converted, not how much is
-planned.
+planned. Whatever reads the scan gets that many rows, another table's
+[`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
+and an Arrow stream included.
 
 Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
 [`is.na()`](https://rdrr.io/r/base/NA.html),
@@ -140,9 +142,12 @@ A filter keeps the rows R's own evaluation of it would keep, `NA` and
 `NaN` included, although Iceberg's rules for them differ: no comparison
 matches a `NaN`, [`is.na()`](https://rdrr.io/r/base/NA.html) is `TRUE`
 for one, `x == 0` matches `-0` as well as `0`, and `!(x %in% c(1, 2))`
-keeps the rows where `x` is `NA`, since `%in%` is never `NA` in R. The
-exception is an ordering comparison between strings, which follows
-Iceberg's byte order; that agrees with R only in the C locale.
+keeps the rows where `x` is `NA`, since `%in%` is never `NA` in R. A
+value that the column's type cannot hold is compared as R does it:
+`id < 2.5` and `id < Inf` work on an `int` column, and `id == 2.5`
+matches nothing. The exception is an ordering comparison between
+strings, which follows Iceberg's byte order; that agrees with R only in
+the C locale.
 
 [`startsWith()`](https://rdrr.io/r/base/startsWith.html) is pushed down
 only against a `string` column, since Iceberg defines a prefix
@@ -232,9 +237,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1  1001 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…
-#> 2  1002 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…
-#> 3  1003 /tmp/RtmpaiSsTg/icebergr-warehouse2b19277ee369/db/events/data/icebergr-…
+#> 1  1001 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…
+#> 2  1002 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…
+#> 3  1003 /tmp/RtmpymBhL7/icebergr-warehouse28f632449d82/db/events/data/icebergr-…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

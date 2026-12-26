@@ -15,7 +15,8 @@ icebergr_write(
   ...,
   compression = NULL,
   snapshot_properties = NULL,
-  evolve = FALSE
+  evolve = FALSE,
+  cast = c("exact", "lossy")
 )
 ```
 
@@ -51,11 +52,11 @@ icebergr_write(
   `types`, `required`, `doc`, `format_version` and `location`. Ignored,
   with a warning, when it already exists.
 
-- compression, snapshot_properties, evolve:
+- compression, snapshot_properties, evolve, cast:
 
   Passed to
   [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
-  as `compression`, `properties` and `evolve`.
+  as `compression`, `properties`, `evolve` and `cast`.
 
 ## Value
 

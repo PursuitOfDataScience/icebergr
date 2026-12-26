@@ -12,7 +12,8 @@ icebergr_append(
   compression = NULL,
   properties = NULL,
   max_partitions = 1000L,
-  evolve = FALSE
+  evolve = FALSE,
+  cast = c("exact", "lossy")
 )
 ```
 
@@ -63,6 +64,12 @@ icebergr_append(
   in a commit of their own, and the append follows. With `FALSE` (the
   default), an unknown column is an error.
 
+- cast:
+
+  What becomes of a value that the table's type cannot hold as it is:
+  `"exact"` (the default) refuses the append, `"lossy"` cuts off what
+  does not fit. See *Details*.
+
 ## Value
 
 An updated `icebergr_table` handle that sees the new snapshot. The
@@ -73,10 +80,19 @@ handle passed in is unchanged, so reassign it:
 
 Columns are matched to the table by *name*, not position, so column
 order in `data` does not matter. Types are cast where they differ from
-the table's, a value the table's type cannot hold is an error rather
-than a silent `NA`, and a column the table does not have is an error
-rather than being dropped silently. A character column bound for a
-`uuid` column is parsed, and a malformed value is reported with its row.
+the table's, and a value that the table's type cannot hold as it is, is
+an error that names its column and row: 1.5 in an `int` column, 1.239 in
+a `decimal(9, 2)` one, a time of day in a `date` one, 2 in a `boolean`
+one. Two roundings are not a loss: a double in a `float` column, which
+is what that type means, and what arithmetic leaves behind, so that
+`0.1 + 0.2` is 0.3 in a `decimal` column. A column the table does not
+have is an error rather than being dropped silently.
+
+`cast = "lossy"` cuts off what does not fit instead. A number loses its
+fraction, or is rounded to the places of its `decimal` column; a time
+loses its time of day; any number but zero is `TRUE`. A value outside
+the range of its type is still an error, and so is text that does not
+say what the column holds.
 
 A partitioned table gets each row's partition values computed with the
 table's transforms, and one set of files per partition.

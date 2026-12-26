@@ -249,6 +249,7 @@ comes from, and is written so that it can go as soon as upstream has it.
 | `1663c778` | Reads a `uuid` partition column whose value is only in the metadata | \#4027 |
 | `b5d5deb9` | Escapes partition field names in manifests, as Java does | \#3956 |
 | `72a6033a` | Lets a caller read an error’s context, which is where a server’s answer is |  |
+| `8a07b688` | Selects a table’s own column where a metadata column has the same name, such as `_file` |  |
 
 `src/rust/vendor-config.toml` names the same repository and revision,
 because cargo replaces a git source only by an entry that matches it

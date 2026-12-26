@@ -157,9 +157,9 @@ uses: a bare column, <code>year()</code>, <code>month()</code>,
 <span><span class="co">#&gt;      id item    amount day       </span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;date&gt;</span>    </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     4 grinder 60.00  2026-08-01</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     2 kettle  42.00  2026-07-01</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>     3 mug     9.50   2026-07-02</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>     1 mug     9.50   2026-06-30</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     1 mug     9.50   2026-06-30</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>     2 kettle  42.00  2026-07-01</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>     3 mug     9.50   2026-07-02</span></span></code></pre></div>
 <p><code><a href="../reference/icebergr_append.html">icebergr_append()</a></code> returns a <em>new</em> handle,
 pointing at the snapshot the append created. Reassigning is not optional
 bookkeeping; the old handle still reads the old snapshot, by design.</p>
@@ -202,6 +202,15 @@ checked against the table before the first batch is read; a failure
 after that, such as a value in a later batch that does not fit its
 column, removes every file the append had written. A failed append
 leaves the warehouse as it found it.</p>
+</div>
+<div class="section level4">
+<h4 id="values-go-in-as-they-are">Values go in as they are<a class="anchor" aria-label="anchor" href="#values-go-in-as-they-are"></a>
+</h4>
+<p>An append does not change a value to make it fit. <code>2.5</code>
+for an <code>int</code> column, or a time for a <code>date</code> one,
+is refused by its row and value, and <code>cast = "lossy"</code> is
+there for when cutting it off is what you want.
+<code><a href="../articles/types.html">vignette("types")</a></code> has the whole correspondence.</p>
 </div>
 <div class="section level4">
 <h4 id="write-properties">Write properties<a class="anchor" aria-label="anchor" href="#write-properties"></a>

@@ -99,9 +99,9 @@ icebergr_collect(orders, decimal = "character")
 #>      id item    amount day       
 #>   <int> <chr>   <chr>  <date>    
 #> 1     4 grinder 60.00  2026-08-01
-#> 2     2 kettle  42.00  2026-07-01
-#> 3     3 mug     9.50   2026-07-02
-#> 4     1 mug     9.50   2026-06-30
+#> 2     1 mug     9.50   2026-06-30
+#> 3     2 kettle  42.00  2026-07-01
+#> 4     3 mug     9.50   2026-07-02
 ```
 
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
@@ -155,6 +155,14 @@ incoming columns are checked against the table before the first batch is
 read; a failure after that, such as a value in a later batch that does
 not fit its column, removes every file the append had written. A failed
 append leaves the warehouse as it found it.
+
+#### Values go in as they are
+
+An append does not change a value to make it fit. `2.5` for an `int`
+column, or a time for a `date` one, is refused by its row and value, and
+`cast = "lossy"` is there for when cutting it off is what you want.
+[`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md)
+has the whole correspondence.
 
 #### Write properties
 
