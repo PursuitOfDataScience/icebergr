@@ -246,6 +246,11 @@ as soon as upstream has it.
 | `b5d5deb9` | Escapes partition field names in manifests, as Java does | #3956 |
 | `72a6033a` | Lets a caller read an error's context, which is where a server's answer is | |
 | `8a07b688` | Selects a table's own column where a metadata column has the same name, such as `_file` | |
+| `a93345fb` | Reads and filters timestamps in the unit and zone that a file has, and refuses a file's column of another type instead of reading it as null | issues #3616, #3617 |
+| `8ab3e685` | Names the file in every error of reading one, and says when it is not Parquet | |
+| `d098143e` | Says which format version or type in a table's metadata it does not know | |
+| `be778550` | Gives a file bounds that cover all of its row groups, long text included | #3537 |
+| `fdd4c504` | Changes the properties of a namespace on a REST catalog | #3937 |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

@@ -282,6 +282,42 @@ test_that("rows Spark deleted stay deleted", {
   expect_equal(icebergr_count(spark_table("eqdel")), 1)
 })
 
+# --- What files hold that their table does not say --------------------------------
+
+test_that("a timestamp reads in whichever unit and zone its file has", {
+  when <- as.POSIXct(c("2026-01-02 03:04:05", "2026-01-03 00:00:00"), tz = "UTC")
+  long_ago <- as.POSIXct("2000-01-01", tz = "UTC")
+  for (name in c("ts_ms", "ts_ns", "tstz_ms", "tstz_ns")) {
+    tbl <- spark_table(name)
+    expect_equal(icebergr_collect(tbl)$ts, when, label = name)
+    # Nor does a filter lose rows, whichever columns come back.
+    expect_equal(ids(tbl, filter = ts > !!long_ago, select = "id"), 1:2, label = name)
+    expect_equal(ids(tbl, filter = ts < !!long_ago), integer(), label = name)
+    expect_equal(ids(tbl, filter = ts == !!when[2]), 2L, label = name)
+    expect_equal(ids(tbl, filter = ts < !!when[2]), 1L, label = name)
+    expect_equal(icebergr_count(icebergr_scan(tbl, filter = ts >= !!when[2])), 1, label = name)
+  }
+})
+
+test_that("a table that cannot be read says why, and what can be done", {
+  for (name in c("orc", "avro")) {
+    e <- expect_error(icebergr_collect(spark_table(name)), class = "icebergr_error")
+    expect_match(conditionMessage(e), paste("Reading a data file in", name, "format is not supported"))
+    expect_match(conditionMessage(e), paste0("\\(data_file: .*[.]", name, "\\)"))
+    expect_match(conditionMessage(e), "The data is intact")
+    expect_match(conditionMessage(e), "rewrite_data_files")
+  }
+  # Java's readers do not know the column of such a delete either.
+  tbl <- spark_table("eqdel_dropped")
+  e <- expect_error(icebergr_collect(tbl), class = "icebergr_error")
+  expect_match(conditionMessage(e), "a column that has been dropped since")
+  # Dropping it made no snapshot, so both of them still have the column.
+  snapshots <- icebergr_snapshots(tbl)
+  snapshots <- snapshots$snapshot_id[order(snapshots$timestamp)]
+  expect_equal(ids(tbl, snapshot_id = snapshots[1]), 1:3)
+  expect_equal(ids(tbl, snapshot_id = snapshots[2]), 2L)
+})
+
 # --- Format version 3 -------------------------------------------------------------
 
 test_that("the default of a v3 column fills files older than the column", {

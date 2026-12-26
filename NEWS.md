@@ -1,9 +1,8 @@
 # icebergr (development version)
 
 Built on the development branch of `iceberg-rust`, 327 commits after 0.11.0, with
-fourteen small patches that are listed in `DEVELOPMENT.md`. 0.11.0 returned wrong
-rows for tables that another engine had changed; see the first part of "Bug
-fixes".
+the small patches that are listed in `DEVELOPMENT.md`. 0.11.0 returned wrong rows for
+tables that another engine had changed; see "Bug fixes".
 
 ## Breaking changes
 
@@ -45,6 +44,9 @@ fixes".
 * An error from a server says what the server said, and no longer prints its
   headers and its whole answer. They are in the condition, as `status`, `headers`
   and `response`.
+* **A table that icebergr cannot read says why**, that its data is intact, and what
+  does read it: one with ORC or Avro files, of a format version or with a type that is
+  newer than this release, or encrypted. It used to look like a damaged file.
 
 ## Bug fixes
 
@@ -54,6 +56,11 @@ fixes".
   `%in%` as well, whenever `v` has many digits, such as `0.1 + 0.2`: the number was
   read back one unit off in its last place on the way to the scan. 0.3.0 and earlier
   have this bug.
+* **A filter could lose every row of a large append with long text in it.** Where some
+  values of a text column are longer than 64 bytes and an append has more than 1,048,576
+  rows, the file could be given the bounds of its shorter values only, and then
+  `x == "a"` found nothing. Other engines skip such a file as well, so write a large
+  append of long text that 0.3.0 or earlier made once more.
 * **`limit` was ignored when a scan was appended, streamed or read in batches**:
   `icebergr_append(tbl, icebergr_scan(other, limit = 5))` copied the whole table.
 * **Lists of 64-bit integers were stored as zeros.**
@@ -93,6 +100,10 @@ fixes".
 * **Tables migrated from Hive, or built with Spark's `add_files`**: a filter on
   the partition column found nothing, old `INT96` timestamps read as `NA`, and
   nested columns as `NULL`.
+* **Files with timestamps in milliseconds or nanoseconds**, which `add_files` takes as
+  they are: a filter lost their rows, and the column was refused or read as 1970.
+* A file whose column has another type than the table says is an error that names both.
+  The column used to read as `NA`.
 * A column with a default value, in format version 3, was filtered as if it were
   `NA` in the files older than the column.
 * A filter on a time before 1970 lost rows from the last second of a day, where
@@ -118,6 +129,14 @@ fixes".
   `icebergr_update_schema(parent =)` or another engine added it.
 * An append to a table whose partitioning had been removed was refused, and
   several tables whose partitioning had changed could not be read at all.
+* A table can be made from any Arrow stream whose values Iceberg can hold: with a time
+  zone other than UTC, which is what DuckDB sends, or with times in seconds, milliseconds
+  or nanoseconds, half floats, or decimals of another width. A type that it cannot hold
+  is refused by the column's name, with the `types` that would store it.
+* `icebergr_update_namespace()` works on a REST catalog.
+* A new column cannot have a name that Iceberg keeps for metadata, such as `_file`,
+  because Spark does not read a table that has one. Selecting such a column from another
+  writer's table gave the metadata and gives the column now.
 * A format version 3 table with an `unknown`, `geometry` or `geography` column did
   not open. A filter on a `decimal` column partitioned by `truncate()` failed.
   `icebergr_files()` failed on a time with a zone before 1970.

@@ -153,12 +153,6 @@ read_batches <- function(code) {
     # stream that something else was reading.
     if (!is.null(kept) &&
       grepl(substr(kept$message, 1L, 100L), conditionMessage(e), fixed = TRUE)) {
-      if (grepl("index overflow decoding byte array", kept$message, fixed = TRUE)) {
-        kept$message <- paste0(
-          kept$message, "\nA column holds more than 2 GB of text or bytes in one batch. ",
-          "Give icebergr_scan() a smaller `batch_size`."
-        )
-      }
       raise(kept)
     }
     stop(e)

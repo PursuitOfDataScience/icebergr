@@ -151,6 +151,30 @@ test_that("a column whose name Avro cannot hold can be partitioned by, with ever
   }
 })
 
+test_that("a partition can have any name and any value, though both are in a path", {
+  catalog <- local_directory_catalog()
+  # No directory of Windows can have a "*" in its name, and it is the one that Iceberg leaves.
+  values <- c(
+    "x/y", "x=y", "", " ", "..", "a+b", "a%2Fb", "a\nb", "a#?&b", "a\\b", "null", NA, "\u00e9",
+    "\U0001f600", if (.Platform$OS.type != "windows") "*"
+  )
+  d <- data.frame(id = seq_along(values), key = values)
+  for (name in c("a/b", "a=b", "a%2Fb", "..", "a\nb")) {
+    names(d)[2] <- name
+    table <- paste0("db.t", match(name, c("a/b", "a=b", "a%2Fb", "..", "a\nb")))
+    tbl <- icebergr_write(catalog, table, d, partition_by = paste0("`", name, "`"))
+    expect_length(unique(icebergr_files(tbl)$file_path), nrow(d))
+    got <- icebergr_collect(tbl)
+    expect_identical(got[[name]][order(got$id)], values)
+    for (i in which(!is.na(values))) {
+      found <- icebergr_collect(icebergr_scan(tbl, filter = .data[[!!name]] == !!values[i]))
+      expect_equal(found$id, i, info = encodeString(paste(name, values[i])))
+    }
+    icebergr_drop_table(catalog, table, purge = TRUE)
+  }
+  expect_equal(parquet_files(catalog), character())
+})
+
 test_that("partition fields are named as Java names them, and say so when a name is taken", {
   catalog <- local_directory_catalog()
   tbl <- icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")

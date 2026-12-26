@@ -11,8 +11,10 @@ use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use arrow_schema::{DataType, FieldRef, Fields, Schema as ArrowSchema, TimeUnit};
 use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
+use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
     FormatVersion, NestedField, NestedFieldRef, NullOrder, PrimitiveType, Schema,
     SchemaRef as IcebergSchemaRef, SnapshotRetention, SortDirection, SortField, SortOrder,
@@ -277,14 +279,153 @@ pub fn parse_primitive(spelling: &str) -> RResult<PrimitiveType> {
     )
 }
 
+/// The Iceberg schema for data that comes as `arrow`, with the user's `overrides`.
+///
+/// iceberg-rust converts the Arrow types that are an Iceberg type under another name. More of
+/// them fit into one with nothing lost, and those are what other packages send: DuckDB gives
+/// a time the zone of its session.
+pub fn iceberg_schema(
+    arrow: &ArrowSchema,
+    overrides: &HashMap<String, ColumnOverride>,
+    version: FormatVersion,
+) -> RResult<Schema> {
+    let fields = arrow.fields().iter().map(|field| {
+        let chosen = overrides
+            .get(field.name())
+            .is_some_and(|o| o.field_type.is_some());
+        let data_type = if chosen {
+            // Whichever it is, the user's takes its place below.
+            DataType::Boolean
+        } else {
+            storable(field.data_type(), field.name(), false, version)?
+        };
+        Ok(field.as_ref().clone().with_data_type(data_type))
+    });
+    let arrow = ArrowSchema::new(fields.collect::<RResult<Vec<_>>>()?);
+    let schema = arrow_schema_to_schema_auto_assign_ids(&arrow)
+        .map_err(|e| ctx("could not convert the data's types to Iceberg's", e))?;
+    apply_overrides(schema, overrides)
+}
+
+/// The Arrow type that holds every value of `ty` and that iceberg-rust has an Iceberg type for.
+///
+/// `path` is the column, or the field of one that it is `inside` of, which `types` does not
+/// reach.
+fn storable(ty: &DataType, path: &str, inside: bool, version: FormatVersion) -> RResult<DataType> {
+    let within = |field: &FieldRef, name: &str| -> RResult<FieldRef> {
+        let data_type = storable(field.data_type(), &format!("{path}.{name}"), true, version)?;
+        Ok(Arc::new(field.as_ref().clone().with_data_type(data_type)))
+    };
+    let refuse = |what: &str, types: &str| {
+        let error = RError::new(format!("column {path:?} {what}."));
+        Err(if inside {
+            error.with_line("Convert it first.")
+        } else {
+            error.with_line(format!(
+                "Convert it first, or say what to store it as, with {types}."
+            ))
+        })
+    };
+    let spelled = |ty: &str| format!("`types = c({path:?} = {ty:?})`");
+    Ok(match ty {
+        // A zone is how a time was to be shown. The time itself is the same in each.
+        DataType::Timestamp(unit, zone) => {
+            let zone = zone.as_ref().map(|_| Arc::from("+00:00"));
+            if *unit == TimeUnit::Nanosecond && version < FormatVersion::V3 {
+                let to = if zone.is_some() {
+                    "timestamptz"
+                } else {
+                    "timestamp"
+                };
+                return refuse(
+                    "has times to the nanosecond, and tables hold those from format version 3 on",
+                    &format!("{} for microseconds", spelled(to)),
+                );
+            }
+            let unit = match unit {
+                TimeUnit::Nanosecond => TimeUnit::Nanosecond,
+                _ => TimeUnit::Microsecond,
+            };
+            DataType::Timestamp(unit, zone)
+        }
+        // Digits below the microsecond are looked for in the values.
+        DataType::Time32(_) | DataType::Time64(_) => DataType::Time64(TimeUnit::Microsecond),
+        DataType::Date64 => DataType::Date32,
+        DataType::Float16 => DataType::Float32,
+        DataType::Decimal32(_, s)
+        | DataType::Decimal64(_, s)
+        | DataType::Decimal128(_, s)
+        | DataType::Decimal256(_, s)
+            if *s < 0 =>
+        {
+            return refuse(
+                "has decimals with a negative scale, which Iceberg has no type for",
+                &spelled("decimal(38, 0)"),
+            );
+        }
+        DataType::Decimal32(p, s) | DataType::Decimal64(p, s) | DataType::Decimal256(p, s)
+            if *p <= 38 =>
+        {
+            DataType::Decimal128(*p, *s)
+        }
+        DataType::Decimal256(p, _) => {
+            return refuse(
+                &format!("has decimals of {p} digits, and Iceberg's have at most 38"),
+                &format!("{}, \"double\" or \"string\"", spelled("decimal(38, 10)")),
+            );
+        }
+        DataType::UInt64 => {
+            return refuse(
+                "has unsigned 64-bit integers, which Iceberg has no type for",
+                &format!(
+                    "{} for numbers up to 9223372036854775807 or \"decimal(20, 0)\" for all",
+                    spelled("long")
+                ),
+            );
+        }
+        DataType::Duration(_) | DataType::Interval(_) | DataType::Union(..) => {
+            return refuse(
+                &format!("is of the Arrow type {ty}, which Iceberg has no type for"),
+                &format!("{} or \"string\"", spelled("long")),
+            );
+        }
+        DataType::Null if version < FormatVersion::V3 => {
+            return refuse(
+                "has no values, and nothing says what it is to hold",
+                &spelled("string"),
+            );
+        }
+        DataType::Dictionary(_, values) => storable(values, path, inside, version)?,
+        DataType::RunEndEncoded(_, values) => storable(values.data_type(), path, inside, version)?,
+        DataType::List(element)
+        | DataType::LargeList(element)
+        | DataType::FixedSizeList(element, _)
+        | DataType::ListView(element)
+        | DataType::LargeListView(element) => DataType::List(within(element, "element")?),
+        DataType::Struct(fields) => {
+            let fields = fields.iter().map(|f| within(f, f.name()));
+            DataType::Struct(fields.collect::<RResult<_>>()?)
+        }
+        DataType::Map(entries, sorted) => {
+            let data_type = match entries.data_type() {
+                DataType::Struct(pair) if pair.len() == 2 => DataType::Struct(Fields::from(vec![
+                    within(&pair[0], "key")?,
+                    within(&pair[1], "value")?,
+                ])),
+                other => other.clone(),
+            };
+            let entries = entries.as_ref().clone().with_data_type(data_type);
+            DataType::Map(Arc::new(entries), *sorted)
+        }
+        other => other.clone(),
+    })
+}
+
 /// Apply `overrides` to the top-level fields of `schema`.
 ///
 /// Field ids are kept, so this happens after they were assigned and before the
 /// schema reaches the catalog.
-pub fn apply_overrides(
-    schema: Schema,
-    overrides: &HashMap<String, ColumnOverride>,
-) -> RResult<Schema> {
+fn apply_overrides(schema: Schema, overrides: &HashMap<String, ColumnOverride>) -> RResult<Schema> {
     if overrides.is_empty() {
         return Ok(schema);
     }
@@ -435,6 +576,20 @@ pub fn format_version(v: i32) -> RResult<FormatVersion> {
     }
 }
 
+/// Refuse a new column with a name that Iceberg has for a column of metadata, such as
+/// `_file`. Spark does not read a table with one, and says so only when it is read.
+pub fn refuse_metadata_names(new: &Schema) -> RResult<()> {
+    let fields = new.as_struct().fields().iter();
+    let mut names = fields.map(|field| field.name.as_str());
+    match names.find(|name| is_metadata_column_name(name)) {
+        Some(name) => Err(RError::new(format!(
+            "a column cannot be called {name:?}: Iceberg keeps that name for metadata, and other \
+             engines refuse to read a table that uses it."
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Create a table whose schema is taken from an Arrow schema exported by R.
 ///
 /// Field ids are assigned automatically, since a data frame has no concept of
@@ -456,10 +611,10 @@ fn rs_create_table(
     version: i32,
 ) -> RResult<ExternalPtr<RTable>> {
     let arrow_schema = import_schema(schema_addr)?;
-    let schema = arrow_schema_to_schema_auto_assign_ids(&arrow_schema)
-        .map_err(|e| ctx("could not convert the R schema to an Iceberg schema", e))?;
     let overrides: HashMap<String, ColumnOverride> = parse_json(overrides_json, "column types")?;
-    let schema = apply_overrides(schema, &overrides)?;
+    let version = format_version(version)?;
+    let schema = iceberg_schema(&arrow_schema, &overrides, version)?;
+    refuse_metadata_names(&schema)?;
 
     let partition_fields: Vec<PartitionFieldSpec> = parse_json(partition_json, "partition spec")?;
     let sort_fields: Vec<SortFieldSpec> = parse_json(sort_json, "sort order")?;
@@ -488,7 +643,7 @@ fn rs_create_table(
         .partition_spec_opt(spec)
         .sort_order_opt(order)
         .properties(properties)
-        .format_version(format_version(version)?)
+        .format_version(version)
         .build();
 
     let table = block_on(cat.inner.create_table(&ns, creation)).map_err(|e| {
@@ -890,4 +1045,112 @@ extendr_module! {
     fn rs_table_metadata_log;
     fn rs_table_refs;
     fn rs_table_properties;
+}
+
+#[cfg(test)]
+mod tests {
+    use arrow_schema::{Field, IntervalUnit};
+
+    use super::*;
+
+    fn as_iceberg(ty: DataType, version: FormatVersion) -> Result<String, String> {
+        let arrow = ArrowSchema::new(vec![Field::new("x", ty, true)]);
+        iceberg_schema(&arrow, &HashMap::new(), version)
+            .map(|schema| type_label(&schema.as_struct().fields()[0].field_type))
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn every_arrow_type_that_an_iceberg_type_can_hold_becomes_it() {
+        use DataType::*;
+        let field = |ty| Arc::new(Field::new("item", ty, true));
+        let zone = |zone: &str| Some(Arc::from(zone));
+        let pair = Struct(Fields::from(vec![
+            Field::new("k", Utf8, false),
+            Field::new("v", Time32(TimeUnit::Second), true),
+        ]));
+        for (ty, want) in [
+            (Timestamp(TimeUnit::Second, None), "timestamp"),
+            (Timestamp(TimeUnit::Microsecond, zone("UTC")), "timestamptz"),
+            (
+                Timestamp(TimeUnit::Millisecond, zone("America/Chicago")),
+                "timestamptz",
+            ),
+            (Time32(TimeUnit::Second), "time"),
+            (Time64(TimeUnit::Nanosecond), "time"),
+            (Date64, "date"),
+            (Float16, "float"),
+            (UInt32, "long"),
+            (Decimal32(5, 2), "decimal(5, 2)"),
+            (Decimal256(38, 2), "decimal(38, 2)"),
+            (Dictionary(Box::new(Int8), Box::new(Date64)), "date"),
+            (
+                LargeList(field(Timestamp(TimeUnit::Second, zone("GMT")))),
+                "list<timestamptz>",
+            ),
+            (FixedSizeList(field(Float16), 2), "list<float>"),
+            (
+                Struct(Fields::from(vec![Field::new("a", Date64, true)])),
+                "struct<a: date>",
+            ),
+            (
+                Map(Arc::new(Field::new("entries", pair, false)), false),
+                "map<string, time>",
+            ),
+        ] {
+            assert_eq!(
+                as_iceberg(ty.clone(), FormatVersion::V2).as_deref(),
+                Ok(want),
+                "{ty}"
+            );
+        }
+        let fine = Timestamp(TimeUnit::Nanosecond, zone("Asia/Tokyo"));
+        assert_eq!(
+            as_iceberg(fine, FormatVersion::V3).as_deref(),
+            Ok("timestamptz_ns")
+        );
+    }
+
+    #[test]
+    fn an_arrow_type_that_iceberg_cannot_hold_is_refused_with_what_can_be_done() {
+        use DataType::*;
+        let types = [
+            (
+                Timestamp(TimeUnit::Nanosecond, None),
+                "c(\"x\" = \"timestamp\")",
+            ),
+            (UInt64, "c(\"x\" = \"long\")"),
+            (Decimal256(50, 2), "c(\"x\" = \"decimal(38, 10)\")"),
+            (Decimal128(10, -2), "c(\"x\" = \"decimal(38, 0)\")"),
+            (Duration(TimeUnit::Second), "c(\"x\" = \"long\")"),
+            (Interval(IntervalUnit::YearMonth), "c(\"x\" = \"long\")"),
+            (Null, "c(\"x\" = \"string\")"),
+        ];
+        for (ty, advice) in types {
+            let said = as_iceberg(ty.clone(), FormatVersion::V2).unwrap_err();
+            assert!(
+                said.starts_with("column \"x\" ") && said.contains(advice),
+                "{said}"
+            );
+            // `types` does not reach into a column.
+            let inside = Struct(Fields::from(vec![Field::new("a", ty.clone(), true)]));
+            let said = as_iceberg(inside, FormatVersion::V2).unwrap_err();
+            assert!(
+                said.starts_with("column \"x.a\" ") && !said.contains("types"),
+                "{said}"
+            );
+
+            let arrow = ArrowSchema::new(vec![Field::new("x", ty, true)]);
+            let chosen = ColumnOverride {
+                field_type: Some("string".to_string()),
+                ..Default::default()
+            };
+            let overrides = HashMap::from([("x".to_string(), chosen)]);
+            let schema = iceberg_schema(&arrow, &overrides, FormatVersion::V2).unwrap();
+            assert_eq!(
+                type_label(&schema.as_struct().fields()[0].field_type),
+                "string"
+            );
+        }
+    }
 }

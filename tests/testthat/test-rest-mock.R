@@ -75,3 +75,19 @@ test_that("a table in object storage this build cannot reach says which build ca
   expect_error(icebergr_collect(tbl), "ICEBERGR_CARGO_FEATURES=s3")
   expect_error(icebergr_collect(tbl), "r-universe")
 })
+
+test_that("a table from the future says what in it is new", {
+  fixture <- local_rest_table()
+  opened <- function(from, to) {
+    metadata <- sub(from, to, fixture$metadata)
+    expect_false(identical(metadata, fixture$metadata))
+    web <- mock_rest(fixture$location, metadata, env = parent.frame())
+    icebergr_table(icebergr_catalog("rest", uri = sub("/$", "", web$url())), "db.events")
+  }
+  e <- expect_error(opened('"format-version": *[0-9]', '"format-version":4'), class = "icebergr_error")
+  expect_match(conditionMessage(e), "Unsupported table format version: 4", fixed = TRUE)
+  expect_match(conditionMessage(e), "versions 1 to 3. The data is intact", fixed = TRUE)
+  e <- expect_error(opened('"type": *"int"', '"type":"color"'), class = "icebergr_error")
+  expect_match(conditionMessage(e), 'Cannot read the field "id": Unknown type "color"', fixed = TRUE)
+  expect_match(conditionMessage(e), "The data is intact", fixed = TRUE)
+})

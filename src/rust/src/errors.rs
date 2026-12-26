@@ -491,6 +491,70 @@ fn first_cause<'a, T>(
     None
 }
 
+const EXPIRED_TOKEN: &str = "A token is good for a limited time. If the one in \
+     ICEBERGR_REST_TOKEN has expired, set a new one, and open the catalog and its tables again. \
+     With ICEBERGR_REST_CREDENTIAL, icebergr gets its tokens itself and renews them.";
+
+/// What a failure means and what to do about it, by the words that tell it.
+///
+/// For a table that icebergr cannot read, whether its data is intact and what does read it. A
+/// line that is indented is a command.
+const ADVICE: &[(&str, &str)] = &[
+    (
+        "io operation timeout reached",
+        "One request to the storage took longer than its limit, which is 30 seconds unless the \
+         catalog property `opendal.io-timeout-ms` says otherwise. Raise it for a connection that \
+         is slow.",
+    ),
+    (
+        "file in orc format is not supported",
+        "The data is intact, and Spark, Trino and PyIceberg read it. To read it here, let Spark \
+         write the table's files again, as Parquet:\n  \
+         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
+         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
+    ),
+    (
+        "file in avro format is not supported",
+        "The data is intact, and Spark and Trino read it. To read it here, let Spark write the \
+         table's files again, as Parquet:\n  \
+         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
+         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
+    ),
+    (
+        "Equality delete field id",
+        "Rows were deleted by the values of a column that has been dropped since, and icebergr \
+         cannot apply such a delete. The data is intact: DuckDB's iceberg_scan() reads the table, \
+         and a snapshot from before the column was dropped can be read here, with the \
+         `snapshot_id` of icebergr_scan().",
+    ),
+    (
+        ": the file stores it as ",
+        "The file was probably added to the table without a look at its types, as Spark's \
+         `add_files` does it. The data is intact, and the other columns can be read, with the \
+         `select` of icebergr_scan().",
+    ),
+    (
+        "index overflow decoding byte array",
+        "A column holds more than 2 GB of text or bytes in one batch. Give icebergr_scan() a \
+         smaller `batch_size`.",
+    ),
+    (
+        "Unsupported table format version",
+        "This release of icebergr reads the versions 1 to 3. The data is intact, and a later \
+         release may read it.",
+    ),
+    (
+        "Unknown type \"",
+        "This release of icebergr does not know a type that the table uses. The data is intact, \
+         and a later release may read it.",
+    ),
+    (
+        "no KeyManagementClient was provided",
+        "The files of this table are encrypted, and icebergr cannot ask a key management service \
+         for the key. The data is intact: an engine that is set up with that service reads it.",
+    ),
+];
+
 /// Wrap an error with context.
 pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
     let e: &(dyn StdError + 'static) = &e;
@@ -519,7 +583,12 @@ pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
         .as_ref()
         .is_some_and(|a| a.code() == Some(401) && !a.about_token);
     let said = scrub(describe(e));
-    let too_slow = said.contains("io operation timeout reached");
+    let advice = if unauthorized {
+        Some(EXPIRED_TOKEN)
+    } else {
+        let mut known = ADVICE.iter();
+        known.find_map(|(words, advice)| said.contains(words).then_some(*advice))
+    };
     let error = RError {
         message: format!("{what}: {said}"),
         kind: first_cause(e, as_iceberg).map(Kind::of).unwrap_or_default(),
@@ -532,21 +601,10 @@ pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
         }),
         files: Vec::new(),
     };
-    if unauthorized {
-        return error.with_line(
-            "A token is good for a limited time. If the one in ICEBERGR_REST_TOKEN has expired, \
-             set a new one, and open the catalog and its tables again. With \
-             ICEBERGR_REST_CREDENTIAL, icebergr gets its tokens itself and renews them.",
-        );
+    match advice {
+        Some(advice) => error.with_line(advice),
+        None => error,
     }
-    if too_slow {
-        return error.with_line(
-            "One request to the storage took longer than its limit, which is 30 seconds unless the \
-             catalog property `opendal.io-timeout-ms` says otherwise. Raise it for a connection \
-             that is slow.",
-        );
-    }
-    error
 }
 
 /// Report a failure that involves catalog configuration.

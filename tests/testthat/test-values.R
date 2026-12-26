@@ -140,6 +140,40 @@ test_that("a filter on any type keeps the rows that R would, whatever the bound"
   }
 })
 
+test_that("text of any length is found, wherever in a file it is", {
+  catalog <- local_directory_catalog()
+  withr::local_collate("C")
+  # Of a longer text Parquet keeps the first 64 bytes as a statistic, for each group of
+  # rows. Groups of two kinds in one file used to leave it with the bounds of one kind.
+  long <- c(strrep("a", 100), strrep("z", 100), strrep("\u00e9", 100), strrep("\U0010ffff", 40))
+  x <- rep(c("b", "m"), 2000L)
+  x[c(1, 2, 2000, 4000)] <- long
+  few <- c("write.parquet.row-group-size-bytes" = "2000")
+  d <- data.frame(id = seq_along(x), x = x)
+  tbl <- icebergr_write(catalog, "db.t", d, properties = few)
+  tbl <- icebergr_append(tbl, d[rev(seq_along(x)), ])
+  if (requireNamespace("blob", quietly = TRUE)) {
+    d <- tibble::tibble(id = d$id, x = blob::as_blob(lapply(d$x, charToRaw)))
+    bytes <- icebergr_write(catalog, "db.b", d, properties = few)
+    bytes <- icebergr_append(bytes, d[rev(seq_along(x)), ])
+  }
+  all <- icebergr_collect(tbl)
+  for (v in c(long, "b", "m", strrep("a", 64), strrep("z", 65), "\u00e9", "~")) {
+    for (op in c("==", "!=", "<", "<=", ">", ">=")) {
+      expect_identical(
+        icebergr_count(icebergr_scan(tbl, filter = !!rlang::call2(op, quote(x), v))),
+        as.numeric(sum(get(op)(all$x, v))),
+        info = paste(op, substr(v, 1, 5))
+      )
+    }
+    if (exists("bytes")) {
+      expect_identical(
+        icebergr_count(icebergr_scan(bytes, filter = x == !!charToRaw(v))), as.numeric(sum(all$x == v))
+      )
+    }
+  }
+})
+
 test_that("a double is found by its own value, whatever its digits", {
   # The JSON between R and Rust was read to within its last digit, so that one double in
   # five became the number next to it, and `x == 0.30490678913` did not find its own row.
@@ -215,7 +249,7 @@ test_that("any name can be a column's", {
   catalog <- local_directory_catalog()
   names <- c(
     "row", "a.b", "a b", " a", "a-b", "a/b", "a=b", "a%20b", "a`b", "a\"b", "a\\b", "a\nb", "1a", "if", "TRUE",
-    "NA", "NULL", "...", "A", "a", "_file", "\u00e9t\u00e9", "\u65e5\u672c", "\U0001f600"
+    "NA", "NULL", "...", "A", "a", "_id", "\u00e9t\u00e9", "\u65e5\u672c", "\U0001f600"
   )
   d <- as.data.frame(lapply(seq_along(names), function(i) 1:3 * i))
   names(d) <- names
@@ -232,8 +266,76 @@ test_that("any name can be a column's", {
   tbl <- icebergr_write(catalog, "db.nested", nested)
   expect_equal(as.data.frame(collect_in_order(tbl)$s), d[-1], ignore_attr = TRUE)
   sorted <- d[3:1, ]
-  tbl <- icebergr_write(catalog, "db.sorted", sorted, sort_by = c("a.b", "desc(`a b`)", "_file"))
+  tbl <- icebergr_write(catalog, "db.sorted", sorted, sort_by = c("a.b", "desc(`a b`)", "_id"))
   expect_equal(icebergr_collect(tbl)$row, 1:3)
+})
+
+test_that("a stream's times come in whatever unit and zone they have", {
+  catalog <- local_directory_catalog()
+  at <- .POSIXct(c(1790000000.5, NA, -0.5), tz = "UTC")
+  day <- hms::hms(c(1, NA, 86399.5))
+  stream <- function(name, x, type) {
+    d <- stats::setNames(data.frame(x), name)
+    nanoarrow::as_nanoarrow_array_stream(d, schema = nanoarrow::na_struct(stats::setNames(list(type), name)))
+  }
+  for (unit in c("ms", "us", "ns")) {
+    for (zone in c("", "UTC", "America/Chicago", "+02:00")) {
+      name <- paste0("db.", unit, match(zone, c("", "UTC", "America/Chicago", "+02:00")))
+      type <- nanoarrow::na_timestamp(unit, zone)
+      stored <- if (nzchar(zone)) "timestamptz" else "timestamp"
+      types <- NULL
+      if (unit == "ns") {
+        expect_error(
+          icebergr_write(catalog, name, stream("t", at, type)),
+          paste0("`types = c(\"t\" = \"", stored, "\")`"),
+          fixed = TRUE
+        )
+        types <- c(t = stored)
+      }
+      tbl <- icebergr_write(catalog, name, stream("t", at, type), types = types)
+      expect_equal(icebergr_schema(tbl)$type, stored, info = name)
+      expect_same(icebergr_collect(tbl)$t, at, info = name)
+      # And into the column that is there by then.
+      tbl <- icebergr_append(tbl, stream("t", at, type))
+      expect_same(sort(icebergr_collect(tbl)$t), sort(c(at, at)), info = name)
+      # A new column takes the same way.
+      tbl <- icebergr_update_schema(tbl, add = nanoarrow::na_struct(list(u = nanoarrow::na_timestamp("s", zone))))
+      expect_equal(icebergr_schema(tbl)$type, c(stored, stored), info = name)
+    }
+  }
+  tbl <- icebergr_write(catalog, "db.day", stream("t", day, nanoarrow::na_time32("ms")))
+  expect_equal(icebergr_schema(tbl)$type, "time")
+  expect_same(icebergr_collect(tbl)$t, day)
+  schema <- nanoarrow::na_struct(list(n = nanoarrow::na_uint64()))
+  expect_error(icebergr_create_table(catalog, "db.n", schema), "unsigned 64-bit integers")
+  expect_equal(icebergr_schema(icebergr_create_table(catalog, "db.n", schema, types = c(n = "long")))$type, "long")
+})
+
+test_that("a name that Iceberg keeps for metadata is read, and not given to a new column", {
+  catalog <- local_directory_catalog()
+  kept <- c(
+    "_file", "_pos", "_deleted", "_spec_id", "_partition", "_row_id", "_last_updated_sequence_number"
+  )
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+  for (name in kept) {
+    d <- stats::setNames(data.frame("a"), name)
+    expect_error(icebergr_write(catalog, "db.new", d), "Iceberg keeps that name for metadata", info = name)
+    expect_error(icebergr_update_schema(tbl, add = d), "Iceberg keeps that name for metadata", info = name)
+  }
+  expect_false(icebergr_table_exists(catalog, "db.new"))
+  # Below the top level it means nothing.
+  nested <- tibble::tibble(s = tibble::tibble(`_file` = "a"))
+  expect_equal(icebergr_collect(icebergr_write(catalog, "db.nested", nested))$s$`_file`, "a")
+
+  # Another writer's table can have one.
+  warehouse <- withr::local_tempdir()
+  memory <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(memory, "db")
+  seed_table(memory, "db.t", data.frame(id = 1:3, name = c("a", "b", "c")))
+  fields <- paste0("[", schema_field(1L, "id", "int"), ",", schema_field(2L, "_file", "string"), "]")
+  tbl <- with_schema(warehouse, "db.t", fields, 2L)
+  expect_equal(icebergr_collect(icebergr_scan(tbl, select = "_file"))[[1]], c("a", "b", "c"))
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = `_file` == "b"))$id, 2L)
 })
 
 test_that("every data frame that comes with R goes in and comes back", {

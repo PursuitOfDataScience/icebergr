@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 
 use extendr_api::prelude::*;
-use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::spec::Type;
 use iceberg::transaction::{AddColumn, ApplyTransactionAction};
 
@@ -16,7 +15,8 @@ use crate::arrow_bridge::import_schema;
 use crate::commit::commit;
 use crate::errors::{RError, RResult, ctx};
 use crate::table::{
-    ColumnOverride, RTable, SortFieldSpec, apply_overrides, format_version, sort_order,
+    ColumnOverride, RTable, SortFieldSpec, format_version, iceberg_schema, refuse_metadata_names,
+    sort_order,
 };
 
 /// Set and remove table properties in one commit.
@@ -61,12 +61,14 @@ fn rs_update_schema(
     let mut additions = Vec::new();
     if let NotNull(addr) = add_schema_addr {
         let arrow = import_schema(&addr)?;
-        let schema = arrow_schema_to_schema_auto_assign_ids(&arrow)
-            .map_err(|e| ctx("could not convert the new columns to Iceberg types", e))?;
         let overrides: HashMap<String, ColumnOverride> = serde_json::from_str(overrides_json)
             .map_err(|e| ctx("internal error: could not read the column types", e))?;
-        let schema = apply_overrides(schema, &overrides)?;
+        let version = tbl.table.metadata().format_version();
+        let schema = iceberg_schema(&arrow, &overrides, version)?;
         let parent = parent.into_option();
+        if parent.is_none() {
+            refuse_metadata_names(&schema)?;
+        }
         for field in schema.as_struct().fields() {
             if field.required {
                 return Err(RError::new(format!(

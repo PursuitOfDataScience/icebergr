@@ -147,3 +147,26 @@ test_that("appends from several processes at once all arrive", {
   expect_equal(sort(icebergr_collect(tbl)$id), c(0L, sort(outer(1:5, 10L * 1:4, `+`))))
   expect_equal(nrow(icebergr_snapshots(tbl)), 21L)
 })
+
+test_that("the properties of a namespace are set, changed and removed", {
+  on <- rest_server()
+  of <- function(...) {
+    props <- icebergr_namespace_properties(on$catalog, on$namespace)
+    stats::setNames(props$value, props$name)[c(...)]
+  }
+  icebergr_update_namespace(on$catalog, on$namespace, set = c(owner = "me", "a.b/c \u00e9" = "x=1&y"))
+  expect_equal(of("owner", "a.b/c \u00e9"), c(owner = "me", "a.b/c \u00e9" = "x=1&y"))
+  before <- icebergr_namespace_properties(on$catalog, on$namespace)
+  icebergr_update_namespace(on$catalog, on$namespace, set = c(tier = "gold", owner = "you"), unset = "a.b/c \u00e9")
+  expect_equal(of("owner", "tier"), c(owner = "you", tier = "gold"))
+  # What was not named stays.
+  after <- icebergr_namespace_properties(on$catalog, on$namespace)
+  expect_setequal(after$name, c(setdiff(before$name, "a.b/c \u00e9"), "tier"))
+  icebergr_update_namespace(on$catalog, on$namespace, set = c(tier = "gold"), unset = "never there")
+  expect_equal(icebergr_namespace_properties(on$catalog, on$namespace), after)
+  expect_error(
+    icebergr_update_namespace(on$catalog, "absent", set = c(a = "b")),
+    "absent",
+    class = "icebergr_not_found"
+  )
+})
