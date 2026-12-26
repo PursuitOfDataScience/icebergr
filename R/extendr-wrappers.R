@@ -146,12 +146,16 @@ rs_replace_sort_order <- function(tbl, sort_json) {
 
 rs_scan_to_stream <- function(tbl, select, filter_json, snapshot_id, branch,
                               batch_size, case_sensitive, row_group_filtering,
-                              row_selection, concurrency, for_r, stream_addr) {
+                              row_selection, concurrency, limit, for_r, stream_addr) {
   rust(.Call(
     wrap__rs_scan_to_stream, tbl, select, filter_json, snapshot_id, branch,
     batch_size, case_sensitive, row_group_filtering, row_selection, concurrency,
-    for_r, stream_addr
+    limit, for_r, stream_addr
   ))
+}
+
+rs_scan_prototype <- function(tbl, select, snapshot_id, branch, stream_addr) {
+  rust(.Call(wrap__rs_scan_prototype, tbl, select, snapshot_id, branch, stream_addr))
 }
 
 rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sensitive) {
@@ -159,10 +163,11 @@ rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sen
 }
 
 rs_table_append <- function(tbl, stream_addr, compression, property_keys,
-                            property_values, catalog_kind, max_partitions) {
+                            property_values, catalog_kind, max_partitions, lossy,
+                            from_r) {
   rust(.Call(
     wrap__rs_table_append, tbl, stream_addr, compression, property_keys,
-    property_values, catalog_kind, max_partitions
+    property_values, catalog_kind, max_partitions, lossy, from_r
   ))
 }
 

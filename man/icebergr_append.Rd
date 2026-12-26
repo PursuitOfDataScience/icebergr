@@ -10,7 +10,8 @@ icebergr_append(
   compression = NULL,
   properties = NULL,
   max_partitions = 1000L,
-  evolve = FALSE
+  evolve = FALSE,
+  cast = c("exact", "lossy")
 )
 }
 \arguments{
@@ -42,6 +43,10 @@ it is refused before it commits, and its files are removed.}
 \code{TRUE}, they are first added to the table as optional columns with
 \code{\link[=icebergr_update_schema]{icebergr_update_schema()}}, in a commit of their own, and the append
 follows. With \code{FALSE} (the default), an unknown column is an error.}
+
+\item{cast}{What becomes of a value that the table's type cannot hold as it is:
+\code{"exact"} (the default) refuses the append, \code{"lossy"} cuts off what does not
+fit. See \emph{Details}.}
 }
 \value{
 An updated \code{icebergr_table} handle that sees the new snapshot. The
@@ -53,11 +58,18 @@ snapshot. Nothing already in the table is rewritten or removed.
 }
 \details{
 Columns are matched to the table by \emph{name}, not position, so column order in
-\code{data} does not matter. Types are cast where they differ from the table's, a
-value the table's type cannot hold is an error rather than a silent \code{NA}, and
-a column the table does not have is an error rather than being dropped
-silently. A character column bound for a \code{uuid} column is parsed, and a
-malformed value is reported with its row.
+\code{data} does not matter. Types are cast where they differ from the table's, and
+a value that the table's type cannot hold as it is, is an error that names its
+column and row: 1.5 in an \code{int} column, 1.239 in a \code{decimal(9, 2)} one, a time of
+day in a \code{date} one, 2 in a \code{boolean} one. Two roundings are not a loss: a double
+in a \code{float} column, which is what that type means, and what arithmetic leaves
+behind, so that \code{0.1 + 0.2} is 0.3 in a \code{decimal} column. A column the table
+does not have is an error rather than being dropped silently.
+
+\code{cast = "lossy"} cuts off what does not fit instead. A number loses its fraction,
+or is rounded to the places of its \code{decimal} column; a time loses its time of day;
+any number but zero is \code{TRUE}. A value outside the range of its type is still an
+error, and so is text that does not say what the column holds.
 
 A partitioned table gets each row's partition values computed with the
 table's transforms, and one set of files per partition.

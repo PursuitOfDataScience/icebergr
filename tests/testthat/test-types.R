@@ -88,11 +88,10 @@ test_that("a timestamp column comes back labelled UTC, not +00:00", {
 })
 
 test_that("a POSIXct with no zone is normalised rather than left to the session", {
-  # nanoarrow resolves a zone-less POSIXct against the *session's* timezone, so
-  # an untouched naive column would arrive as Timestamp(us, "America/Chicago")
-  # -- which iceberg-rust refuses outright, and which would make the Iceberg
-  # type depend on where the machine happens to be. normalise_timestamps()
-  # relabels it UTC first; the instant is unchanged, only the display zone.
+  # nanoarrow resolves a zone-less POSIXct against the *session's* timezone, so an
+  # untouched naive column would arrive as Timestamp(us, "America/Chicago"), which
+  # iceberg-rust refuses, and which would make the Iceberg type depend on where the
+  # machine happens to be. The instant is unchanged, only the zone it is shown in.
   withr::local_timezone("America/Chicago")
 
   catalog <- local_namespace()
@@ -192,12 +191,10 @@ test_that("without bit64 a long narrows to a double, as documented", {
   events <- data.frame(id = 1:2L, big = bit64::as.integer64(c(exact, "1")))
   tbl <- seed_table(catalog, "db.big", events)
 
-  # bit64 is only suggested, so the type-fidelity table promises that a `long`
-  # falls back to nanoarrow's own conversion when it is absent -- lossily, which
-  # is the whole reason int64_ptype() exists. Nothing covered that branch, and it
-  # cannot be reached by uninstalling a package mid-suite, so the branch point
-  # itself is mocked.
-  local_mocked_bindings(int64_ptype = function(schema) NULL)
+  # bit64 is only suggested, so the type-fidelity table promises that a `long` falls
+  # back to nanoarrow's own conversion, a double, when it is absent. A package cannot
+  # be uninstalled in the middle of a suite, so its absence is mocked.
+  local_mocked_bindings(has_integer64 = function() FALSE)
 
   got <- icebergr_collect(tbl)
   got <- got[order(got$id), ]
@@ -227,11 +224,9 @@ test_that("a struct with no int64 in it is left as nanoarrow converts it", {
 })
 
 test_that("a POSIXct inside a struct is normalised rather than left to the session", {
-  # The write-side twin of the int64-in-a-struct bug above: normalise_timestamps()
-  # relabelled top-level columns only, so a naive POSIXct one level down reached
-  # nanoarrow as the *session's* zone and create_table died with "Unsupported
-  # Arrow data type: Timestamp(us, \"America/Chicago\")" -- on a data frame that
-  # works unchanged on a machine set to UTC.
+  # A naive POSIXct one level down once reached nanoarrow as the *session's* zone, and
+  # create_table died with "Unsupported Arrow data type: Timestamp(us,
+  # \"America/Chicago\")" on a data frame that works on a machine set to UTC.
   withr::local_timezone("America/Chicago")
 
   catalog <- local_namespace()
@@ -248,10 +243,8 @@ test_that("a POSIXct inside a struct is normalised rather than left to the sessi
 })
 
 test_that("a timestamp inside a struct comes back labelled UTC, not +00:00", {
-  # And the read-side twin: canonicalise_utc() also stopped at the top level, so
-  # a nested timestamptz kept iceberg-rust's "+00:00" and comparing it against an
-  # ordinary UTC POSIXct warned "'tzone' attributes are inconsistent" -- the very
-  # warning that function exists to prevent.
+  # Labelled "+00:00", as iceberg-rust does, it warned "'tzone' attributes are
+  # inconsistent" when it was compared with an ordinary POSIXct in UTC.
   catalog <- local_namespace()
   cutoff <- as.POSIXct("2024-06-15 12:00:00", tz = "UTC")
   events <- data.frame(id = 1:2L)
@@ -313,15 +306,8 @@ test_that("special double values survive", {
   expect_true(is.infinite(got$d[[1L]]) && got$d[[1L]] > 0)
   expect_true(is.infinite(got$d[[2L]]) && got$d[[2L]] < 0)
   expect_equal(got$d[[4L]], 0)
-
-  # NaN is the exception, and it cannot be fixed at this layer. R conflates the
-  # two missing values -- is.na(NaN) is TRUE -- so nanoarrow marks NaN as null
-  # when it builds the Arrow array, and a null reads back as NA. Preserving it
-  # would mean writing the validity buffer by hand instead of letting nanoarrow
-  # infer it from the R vector. Asserted rather than skipped so the day the
-  # behaviour changes, this test says so; the README documents it too.
-  expect_true(is.na(got$d[[3L]]))
-  expect_false(is.nan(got$d[[3L]]))
+  # nanoarrow takes NaN for a missing value, as is.na() does; it is not stored as one.
+  expect_true(is.nan(got$d[[3L]]))
 })
 
 test_that("a nested struct column round trips, and its type reads as itself", {
@@ -356,9 +342,6 @@ test_that("a nested struct column round trips, and its type reads as itself", {
 })
 
 test_that("a list column round trips, and a map column can be created", {
-  # A bare R list has no Arrow type nanoarrow can infer, so building a list
-  # column at all needs vctrs::list_of. That is what the type-fidelity table
-  # documents, so it is what the test uses.
   skip_if_not_installed("vctrs")
   catalog <- local_namespace()
 
@@ -381,10 +364,6 @@ test_that("a list column round trips, and a map column can be created", {
   expect_equal(as.integer(got$tags[[1L]]), c(1L, 2L))
   expect_equal(as.integer(got$tags[[2L]]), 3L)
 
-  # A map's *schema* is fine, and renders as itself. Writing map values is not
-  # tested because nanoarrow cannot build a map array without the arrow package,
-  # which is not a dependency -- and that is the honest extent of the support the
-  # feature matrix claims.
   map_tbl <- icebergr_create_table(catalog, "db.maps", nanoarrow::na_struct(list(
     id = nanoarrow::na_int32(),
     # The key type has to be built non-nullable or nanoarrow's own validator
@@ -392,6 +371,23 @@ test_that("a list column round trips, and a map column can be created", {
     attrs = nanoarrow::na_map(nanoarrow::na_string(nullable = FALSE), nanoarrow::na_int32())
   )))
   expect_equal(icebergr_schema(map_tbl)$type, c("int", "map<string, int>"))
+
+  # A map is read as a list of data frames, and those can be written.
+  rows <- tibble::tibble(id = 1:3, attrs = list(
+    data.frame(key = c("a", "b"), value = c(1L, NA)), data.frame(key = character(), value = integer()), NULL
+  ))
+  map_tbl <- icebergr_append(map_tbl, rows)
+  got <- icebergr_collect(map_tbl)
+  got <- got[order(got$id), ]
+  expect_equal(as.list(got$attrs[[1L]]), as.list(rows$attrs[[1L]]))
+  expect_equal(nrow(got$attrs[[2L]]), 0L)
+  expect_null(got$attrs[[3L]])
+  map_tbl <- icebergr_append(map_tbl, got)
+  expect_equal(icebergr_count(map_tbl), 6)
+  # With the names that a map has.
+  rows$attrs[[1L]] <- data.frame(k = "a", v = 1L)
+  rows$attrs[2:3] <- list(NULL)
+  expect_error(icebergr_append(map_tbl, rows), "key")
 })
 
 test_that("a nested field cannot be pushed down, and is told so plainly", {

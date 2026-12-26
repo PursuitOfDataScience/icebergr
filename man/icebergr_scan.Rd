@@ -80,7 +80,9 @@ bytes are read. Inspect the effect with \code{\link[=icebergr_scan_plan]{iceberg
 
 \code{limit} is \strong{not} pushed down: \code{iceberg-rust} has no row limit in its scan
 API, so the same files are planned and rows are counted as batches arrive.
-It bounds how much is decoded and converted, not how much is planned.
+It bounds how much is decoded and converted, not how much is planned. Whatever
+reads the scan gets that many rows, another table's \code{\link[=icebergr_append]{icebergr_append()}} and an
+Arrow stream included.
 
 Filters may use \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>}, \code{>=}, \code{&}, \code{|}, \code{!}, \code{\%in\%},
 \code{is.na()}, \code{is.nan()} and \code{startsWith()}, and a boolean column on its own
@@ -103,7 +105,9 @@ A filter keeps the rows R's own evaluation of it would keep, \code{NA} and \code
 included, although Iceberg's rules for them differ: no comparison matches a
 \code{NaN}, \code{is.na()} is \code{TRUE} for one, \code{x == 0} matches \code{-0} as well as \code{0}, and
 \code{!(x \%in\% c(1, 2))} keeps the rows where \code{x} is \code{NA}, since \code{\%in\%} is never
-\code{NA} in R. The exception is an ordering comparison between strings, which
+\code{NA} in R. A value that the column's type cannot hold is compared as R does it:
+\code{id < 2.5} and \code{id < Inf} work on an \code{int} column, and \code{id == 2.5} matches
+nothing. The exception is an ordering comparison between strings, which
 follows Iceberg's byte order; that agrees with R only in the C locale.
 
 \code{startsWith()} is pushed down only against a \code{string} column, since Iceberg

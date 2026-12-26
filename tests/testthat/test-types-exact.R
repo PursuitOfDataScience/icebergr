@@ -122,9 +122,10 @@ test_that("a time column can be filtered", {
   expect_equal(kept(icebergr_scan(tbl, filter = t %in% !!hms::hms(c(0, 3600)))), 1:2)
   expect_equal(kept(icebergr_scan(tbl, filter = !(t %in% !!hms::hms(c(0, 3600))))), 3:5)
   expect_equal(kept(icebergr_scan(tbl, filter = is.na(t))), 5L)
-  # And it prunes: no file holds a time after the last one.
-  late <- hms::hms(86399.9999995)
-  expect_error(icebergr_scan(tbl, filter = t > !!hms::hms(86400)), "outside a day")
+  # No time of day is later than the last one, and a duration can be.
+  expect_equal(kept(icebergr_scan(tbl, filter = t < !!hms::hms(90000))), 1:4)
+  expect_equal(kept(icebergr_scan(tbl, filter = t > !!hms::hms(86400))), integer())
+  # And it prunes: no file holds a time before the first one.
   expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = t < !!hms::hms(0)))), 0L)
 })
 

@@ -29,6 +29,7 @@ dplyr_tbl_vars <- function(x) {
 #' @noRd
 dplyr_filter <- function(.data, ..., .by = NULL, .preserve = FALSE) {
   scan <- as_lazy_scan(.data)
+  refuse_groups(rlang::enquo(.by), "filter", ".by")
   dots <- rlang::enquos(...)
   if (!length(dots)) {
     return(scan)
@@ -65,13 +66,10 @@ dplyr_filter <- function(.data, ..., .by = NULL, .preserve = FALSE) {
 #' @noRd
 dplyr_select <- function(.data, ...) {
   scan <- as_lazy_scan(.data)
-  vars <- scan_vars(scan)
-  # A zero-row data frame is all tidyselect needs to resolve names, helpers
-  # such as starts_with(), and positions.
-  ptype <- structure(
-    rep(list(logical()), length(vars)),
-    names = vars, class = "data.frame", row.names = integer()
-  )
+  # Without rows, but with the classes that the columns are collected as: where() asks
+  # for those, and given logicals throughout it chose the wrong columns.
+  ptype <- scan_prototype(scan)
+  vars <- names(ptype)
   chosen <- tidyselect::eval_select(rlang::expr(c(...)), data = ptype)
   if (!length(chosen)) {
     abort("`select()` chose no columns, and Iceberg cannot read zero columns.")
@@ -89,6 +87,8 @@ dplyr_select <- function(.data, ...) {
 #' @noRd
 dplyr_slice_head <- function(.data, ..., n, prop, by = NULL) {
   scan <- as_lazy_scan(.data)
+  rlang::check_dots_empty()
+  refuse_groups(rlang::enquo(by), "slice_head", "by")
   if (!missing(prop)) {
     abort("`slice_head(prop = )` needs the row count in advance; use `n`.")
   }
@@ -96,6 +96,21 @@ dplyr_slice_head <- function(.data, ..., n, prop, by = NULL) {
   check_count(n, "n")
   scan$limit <- if (is.null(scan$limit)) n else min(scan$limit, n)
   scan
+}
+
+#' Iceberg reads rows and not groups of them, so the first rows of each group, or the rows
+#' that stand out in theirs, are for dplyr to find
+#' @noRd
+refuse_groups <- function(by, verb, arg, call = rlang::caller_env()) {
+  if (!rlang::quo_is_null(by)) {
+    abort(
+      c(
+        paste0("`", verb, "(", arg, " = )` needs all the rows of each group, which a lazy scan does not have."),
+        i = paste0("Read them first: collect(x) |> ", verb, "(..., ", arg, " = ", rlang::as_label(by), ").")
+      ),
+      call = call
+    )
+  }
 }
 
 #' @noRd
@@ -136,6 +151,13 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
   }, "")
   wt_expr <- rlang::quo_get_expr(rlang::enquo(wt))
   needed <- unique(c(cols, if (is.symbol(wt_expr)) as.character(wt_expr)))
+  absent <- setdiff(needed, scan_vars(scan))
+  if (length(absent)) {
+    abort(c(
+      paste0("`count()` found no column named ", paste(encodeString(absent, quote = "`"), collapse = ", "), "."),
+      i = paste0("Columns are: ", paste(scan_vars(scan), collapse = ", "), ".")
+    ))
+  }
   scan$select <- needed
   data <- icebergr_collect(scan)
   dplyr::count(data, ..., wt = {{ wt }}, sort = sort, name = name)

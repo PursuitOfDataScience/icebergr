@@ -4,13 +4,12 @@
 //! programmatically -- so the R side walks the quoted filter expression and
 //! emits a small JSON tree, which is reassembled here into a `Predicate`.
 //!
-//! Literals are typed from the *column's* declared Iceberg type rather than
-//! guessed from the JSON value. That is what makes `x > 5` work against a
-//! `long` column and `d > "2024-01-01"` work against a `date` column, and it
-//! turns a type error into a clear message here instead of an obscure failure
-//! during scan planning.
+//! A value is given the *column's* declared Iceberg type rather than one guessed from
+//! the JSON. That is what makes `x > 5` work against a `long` column and
+//! `d > "2024-01-01"` against a `date` column, and it turns a type error into a clear
+//! message here instead of an obscure failure during scan planning.
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta, Utc};
 use iceberg::expr::{Predicate, Reference};
 use iceberg::spec::{Datum, PrimitiveLiteral, PrimitiveType, Schema, Type};
 use serde::Deserialize;
@@ -297,18 +296,28 @@ fn comparable(r: &Reference, ty: &PrimitiveType) -> Predicate {
 /// neither for a null, or for a NaN, which compares as NA in R.
 fn compare(op: Cmp, col: &str, value: &Json, schema: &Schema, cs: bool) -> RResult<Truth> {
     let (r, ty) = reference(col, schema, cs)?;
-    let d = datum(value, &ty, col)?;
     let guard = comparable(&r, &ty);
-    if !is_float(&ty) {
-        return Ok(Truth::new(
-            op.apply(r.clone(), d.clone()).and(guard.clone()),
-            op.negate().apply(r, d).and(guard),
-        ));
-    }
-    Ok(Truth::new(
-        float_compare(op, &r, &d, &ty).and(guard.clone()),
-        float_compare(op.negate(), &r, &d, &ty).and(guard),
-    ))
+    let holds = |op: Cmp, d: &Datum| {
+        if is_float(&ty) {
+            float_compare(op, &r, d, &ty)
+        } else {
+            op.apply(r.clone(), d.clone())
+        }
+    };
+    let (t, f) = match place(value, &ty, col)? {
+        Place::At(d) => (holds(op, &d), holds(op.negate(), &d)),
+        Place::Between(below, above) => {
+            let side = |op, d: Option<Datum>| d.map_or(Predicate::AlwaysFalse, |d| holds(op, &d));
+            let (under, over) = (side(Cmp::Lte, below), side(Cmp::Gte, above));
+            match op {
+                Cmp::Lt | Cmp::Lte => (under, over),
+                Cmp::Gt | Cmp::Gte => (over, under),
+                Cmp::Eq => (Predicate::AlwaysFalse, Predicate::AlwaysTrue),
+                Cmp::Ne => (Predicate::AlwaysTrue, Predicate::AlwaysFalse),
+            }
+        }
+    };
+    Ok(Truth::new(t.and(guard.clone()), f.and(guard)))
 }
 
 /// `is.na(col)`, which R makes TRUE for NaN as well as for a missing value.
@@ -333,10 +342,13 @@ fn missing(col: &str, schema: &Schema, cs: bool) -> RResult<Truth> {
 /// is empty and the FALSE half is everything.
 fn membership(col: &str, values: &[Json], schema: &Schema, cs: bool) -> RResult<Truth> {
     let (r, ty) = reference(col, schema, cs)?;
-    let datums = values
-        .iter()
-        .map(|v| datum(v, &ty, col))
-        .collect::<RResult<Vec<_>>>()?;
+    // What the column cannot hold is not in it.
+    let mut datums = Vec::with_capacity(values.len());
+    for value in values {
+        if let Place::At(d) = place(value, &ty, col)? {
+            datums.push(d);
+        }
+    }
     let float = is_float(&ty);
 
     // A zero in the set stands for both zeros, and cannot be looked up as one:
@@ -413,7 +425,10 @@ fn prefix(col: &str, value: &Json, schema: &Schema, cs: bool) -> RResult<Truth> 
              instead."
         )));
     }
-    let d = datum(value, &ty, col)?;
+    let Value::Text(start) = Value::of(value, &ty, col)? else {
+        return Err(mismatch(&ty, col, "a string"));
+    };
+    let d = Datum::string(start);
     let guard = comparable(&r, &ty);
     Ok(Truth::new(
         r.clone().starts_with(d.clone()).and(guard.clone()),
@@ -477,332 +492,389 @@ fn reference(col: &str, schema: &Schema, cs: bool) -> RResult<(Reference, Primit
     }
 }
 
-/// Build a literal of the column's own type from an R-supplied JSON value.
-fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
-    let mismatch = |wanted: &str| -> RError {
-        RError::new(format!(
-            "cannot compare column {col:?} (Iceberg type {ty}) against the value \
-             supplied: expected {wanted}."
-        ))
-    };
-
-    // NA is deliberately rejected. `x == NA` is almost always a mistake, and
-    // Iceberg has no three-valued comparison to express it; is.na(x) maps to
-    // is_null instead.
-    if value.is_null() {
-        return Err(RError::new(format!(
-            "cannot compare column {col:?} against NA. Use is.na({col}) or \
-             !is.na({col}) to test for nulls."
-        )));
-    }
-
-    let as_i64 = || -> RResult<i64> {
-        if let Some(v) = value.as_i64() {
-            return Ok(v);
-        }
-        // bit64::integer64 arrives as a digit string, because an int64 past
-        // 2^53 cannot survive as a JSON number.
-        if let Some(v) = value.as_str().and_then(|s| s.trim().parse::<i64>().ok()) {
-            return Ok(v);
-        }
-        // A whole-numbered double, which is the form R sends anything past 2^53
-        // in. The range check is not decoration: `f as i64` *saturates* in Rust,
-        // so `id == 1e19` silently became `id == 9223372036854775807` and matched
-        // whichever rows happen to hold i64::MAX -- a filter answering a
-        // different question without saying so. The 32-bit branch below already
-        // refuses an out-of-range value rather than clamping it; this is the
-        // 64-bit branch agreeing with it.
-        //
-        // Bounded against 2^63 rather than against i64::MAX, because `i64::MAX as
-        // f64` rounds *up* to 2^63: comparing against it would let the one value
-        // through that cannot be converted. The message names no width for the
-        // column, because this closure serves the timestamp and date arms too.
-        if let Some(f) = value.as_f64().filter(|f| f.fract() == 0.0) {
-            let limit = 9_223_372_036_854_775_808f64; // 2^63
-            if f >= -limit && f < limit {
-                return Ok(f as i64);
-            }
-            return Err(RError::new(format!(
-                "cannot compare column {col:?} (Iceberg type {ty}) against {f}: \
-                 it is outside the range of a 64-bit integer."
-            )));
-        }
-        Err(mismatch("a whole number"))
-    };
-    let as_f64 = || -> RResult<f64> { value.as_f64().ok_or_else(|| mismatch("a number")) };
-    let as_str = || -> RResult<&str> { value.as_str().ok_or_else(|| mismatch("a string")) };
-
-    Ok(match ty {
-        PrimitiveType::Boolean => {
-            Datum::bool(value.as_bool().ok_or_else(|| mismatch("TRUE or FALSE"))?)
-        }
-        PrimitiveType::Int => {
-            let v = as_i64()?;
-            let v = i32::try_from(v).map_err(|_| {
-                RError::new(format!(
-                    "value {v} is out of range for the 32-bit integer column {col:?}."
-                ))
-            })?;
-            Datum::int(v)
-        }
-        PrimitiveType::Long => Datum::long(as_i64()?),
-        PrimitiveType::Float => Datum::float(as_f64()? as f32),
-        PrimitiveType::Double => Datum::double(as_f64()?),
-
-        // Dates and timestamps arrive as ISO-8601 strings from R, which keeps
-        // the conversion unambiguous. Numbers are accepted as the raw Iceberg
-        // representation for callers who already have them.
-        PrimitiveType::Date => match value {
-            Json::String(s) => Datum::date_from_str(s).map_err(|e| ctx("invalid date", e))?,
-            _ => Datum::date(i32::try_from(as_i64()?).map_err(|_| mismatch("a date"))?),
-        },
-        // R has no zone-less datetime, so a POSIXct compared against a
-        // timestamp-without-timezone column arrives normalised to UTC and marked
-        // with a trailing Z. Strip it rather than reject the comparison.
-        PrimitiveType::Timestamp => match value {
-            Json::String(s) => Datum::timestamp_from_str(s.trim_end_matches('Z'))
-                .or_else(|_| Datum::timestamp_from_str(s))
-                .map_err(|e| bad_timestamp(s, col, ty, e))?,
-            _ => Datum::timestamp_micros(as_i64()?),
-        },
-        PrimitiveType::Timestamptz => match value {
-            Json::String(s) => {
-                Datum::timestamptz_from_str(s).map_err(|e| bad_timestamp(s, col, ty, e))?
-            }
-            _ => Datum::timestamptz_micros(as_i64()?),
-        },
-        // Nanosecond columns need a nanosecond literal. Datum::timestamp_from_str
-        // builds a *microsecond* one, and iceberg-rust's Datum::to() explicitly
-        // declines to convert between the two resolutions, so a micros literal
-        // compared against ns file statistics would prune the wrong files. Parse
-        // the ISO-8601 string here instead and scale it ourselves.
-        PrimitiveType::TimestampNs => match value {
-            Json::String(s) => Datum::timestamp_nanos(naive_nanos(s, col, ty)?),
-            _ => Datum::timestamp_nanos(as_i64()?),
-        },
-        PrimitiveType::TimestamptzNs => match value {
-            Json::String(s) => Datum::timestamptz_nanos(utc_nanos(s, col, ty)?),
-            _ => Datum::timestamptz_nanos(as_i64()?),
-        },
-
-        PrimitiveType::String => Datum::string(as_str()?),
-        PrimitiveType::Uuid => {
-            Datum::uuid_from_str(as_str()?).map_err(|e| ctx("invalid UUID", e))?
-        }
-        PrimitiveType::Decimal { scale, .. } => {
-            // Going through the decimal string avoids a binary-float detour that
-            // would silently perturb the value.
-            //
-            // But not through serde_json's own spelling of a float, which uses an
-            // exponent whenever that is shorter: R writes 0.00000002 and 1e20 out
-            // in full, and they arrived here as "2e-8" and "1e+20", which
-            // rescale_decimal() rightly refuses to read, so a decimal(18, 8)
-            // column could not be compared with any value below 1e-5 at all.
-            // Rust's `Display` for f64 never uses an exponent and is the
-            // shortest string that reads back as the same double, which is the
-            // number R sent.
-            let s = match value {
-                Json::String(s) => s.clone(),
-                Json::Number(n) if n.is_f64() => format!("{}", n.as_f64().unwrap_or_default()),
-                other => other.to_string(),
-            };
-            // Datum::decimal_from_str types the literal by however many decimal
-            // places the string happens to carry, so "1.5" against a
-            // decimal(10,2) column yields decimal(38,1). Iceberg compares
-            // mantissas, so a scale that differs from the column's compares the
-            // wrong number outright -- 15 against 150. Pad or trim the string to
-            // the column's own scale first, then narrow the type to the column's
-            // exact precision and scale.
-            let rescaled = rescale_decimal(&s, *scale, col, ty)?;
-            let datum =
-                Datum::decimal_from_str(&rescaled).map_err(|e| ctx("invalid decimal", e))?;
-            datum
-                .to(&Type::Primitive(ty.clone()))
-                .map_err(|e| ctx("invalid decimal", e))?
-        }
-
-        // Microseconds since midnight, which R works out from an hms or a
-        // difftime, or a clock time written out.
-        PrimitiveType::Time => match value {
-            Json::String(s) => Datum::time_from_str(s).map_err(|e| ctx("invalid time", e))?,
-            _ => Datum::time_micros(as_i64()?).map_err(|e| ctx("invalid time", e))?,
-        },
-        // A raw vector or a blob arrives as {"bytes": "<hex>"}.
-        PrimitiveType::Binary | PrimitiveType::Fixed(_) => {
-            let bytes = bytes_literal(value, col, ty)?;
-            match ty {
-                PrimitiveType::Fixed(n) => {
-                    if bytes.len() as u64 != *n {
-                        return Err(RError::new(format!(
-                            "column {col:?} is fixed[{n}], so it can only equal a value of \
-                             exactly {n} bytes, not {}.",
-                            bytes.len()
-                        )));
-                    }
-                    Datum::fixed(bytes)
-                }
-                _ => Datum::binary(bytes),
-            }
-        }
-        // `is.na()` needs no literal and never gets here; nothing else can be
-        // asked of a column that holds only nulls, or of a shape.
-        PrimitiveType::Unknown | PrimitiveType::Geometry(_) | PrimitiveType::Geography(_) => {
-            return Err(RError::new(format!(
-                "cannot compare column {col:?} with a value: Iceberg defines no comparison \
-                 for its type, {ty}. Only is.na() can be pushed down; read the column and \
-                 filter it in R after collecting."
-            )));
-        }
-    })
+/// A value to compare a column with, as R holds it.
+///
+/// JSON has numbers, text, TRUE and FALSE. For the rest an object says in its key what
+/// the value is: `{"days": "20454.5"}`. The numbers in it are text, because JSON has no
+/// infinity and R does.
+#[derive(Debug, Clone, PartialEq)]
+enum Value {
+    Bool(bool),
+    Text(String),
+    Whole(i64),
+    Number(f64),
+    Bytes(Vec<u8>),
+    /// A `Date`: days since 1970, and not always a whole number of them.
+    Days(f64),
+    /// A `POSIXct`: microseconds since 1970.
+    Instant(f64),
+    /// An `hms`: microseconds since midnight.
+    Clock(f64),
 }
 
-/// The bytes of a raw-vector literal, sent by R as `{"bytes": "<hex>"}`.
-fn bytes_literal(value: &Json, col: &str, ty: &PrimitiveType) -> RResult<Vec<u8>> {
-    let hex = value.get("bytes").and_then(|b| b.as_str()).ok_or_else(|| {
-        RError::new(format!(
-            "column {col:?} is {ty}, so it compares with a raw vector or a blob, not {value}."
-        ))
-    })?;
-    if hex.len() % 2 != 0 {
-        return Err(RError::new(
-            "internal error: odd-length hex literal".to_string(),
-        ));
-    }
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&hex[i..i + 2], 16)
-                .map_err(|_| RError::new("internal error: invalid hex literal".to_string()))
+impl Value {
+    fn of(json: &Json, ty: &PrimitiveType, col: &str) -> RResult<Value> {
+        let internal = || {
+            RError::new(format!(
+                "internal error: cannot read the filter value {json}"
+            ))
+        };
+        Ok(match json {
+            // `x == NA` is almost always a mistake, and Iceberg has no comparison with
+            // three values to express it.
+            Json::Null => {
+                return Err(RError::new(format!(
+                    "cannot compare column {col:?} ({ty}) against NA. Use is.na({col}) or \
+                     !is.na({col}) to test for nulls."
+                )));
+            }
+            Json::Bool(b) => Value::Bool(*b),
+            Json::String(s) => Value::Text(s.clone()),
+            Json::Number(n) => match n.as_i64() {
+                Some(whole) => Value::Whole(whole),
+                None => Value::Number(n.as_f64().ok_or_else(internal)?),
+            },
+            Json::Object(tagged) => {
+                let (tag, text) = tagged.iter().next().ok_or_else(internal)?;
+                let text = text.as_str().ok_or_else(internal)?;
+                let number = || text.parse::<f64>().map_err(|_| internal());
+                match tag.as_str() {
+                    "bytes" => Value::Bytes(from_hex(text).ok_or_else(internal)?),
+                    // An integer64, which can hold more than a JSON number.
+                    "int64" => Value::Whole(text.trim().parse().map_err(|_| internal())?),
+                    "number" => Value::Number(number()?),
+                    "days" => Value::Days(number()?),
+                    "instant" => Value::Instant(number()?),
+                    "clock" => Value::Clock(number()?),
+                    _ => return Err(internal()),
+                }
+            }
+            Json::Array(_) => return Err(internal()),
         })
+    }
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
         .collect()
 }
 
-/// Report a timestamp literal that would not parse.
+/// Where a value is among those that a column can hold.
 ///
-/// Comparing a timestamp column against a `Date` is a natural thing for an R
-/// user to write and an unhelpful thing to be told about: the literal reaches
-/// iceberg-rust as "2024-06-01" and comes back as "Can't parse datetime., source:
-/// premature end of input", which describes its parser rather than the mistake.
-/// Widening the date to midnight is not the answer either -- which midnight, and
-/// in `==` a whole day is almost certainly what was meant rather than one instant
-/// -- so name the problem and the fix and let the caller choose.
+/// Iceberg compares a column with a value of its own type and R with any number, so R's
+/// answer to `id < 1.5` for an `int` column is that of `id <= 1`, and nothing in the
+/// column equals 1.5.
+#[derive(Debug, Clone, PartialEq)]
+enum Place {
+    At(Datum),
+    /// Between two neighbours, or beyond the last value in either direction.
+    Between(Option<Datum>, Option<Datum>),
+}
+
+impl Place {
+    /// Among whole numbers from `least` to `most`: at `below` if `above` is the same.
+    fn among(
+        below: i128,
+        above: i128,
+        least: i128,
+        most: i128,
+        make: impl Fn(i128) -> RResult<Datum>,
+    ) -> RResult<Place> {
+        if below == above && (least..=most).contains(&below) {
+            return Ok(Place::At(make(below)?));
+        }
+        Ok(Place::Between(
+            (below >= least)
+                .then(|| make(below.min(most)))
+                .transpose()?,
+            (above <= most)
+                .then(|| make(above.max(least)))
+                .transpose()?,
+        ))
+    }
+
+    /// Among 64-bit counts of `unit`s, of which a number says how many there are.
+    fn counted(
+        v: f64,
+        range: (i64, i64),
+        unit: i128,
+        make: impl Fn(i64) -> Datum,
+    ) -> RResult<Place> {
+        // A float too large for the integer becomes the largest one, infinity too.
+        let count = |v: f64| (v as i128).saturating_mul(unit);
+        Place::among(
+            count(v.floor()),
+            count(v.ceil()),
+            i128::from(range.0),
+            i128::from(range.1),
+            // Within the range, so nothing is lost.
+            |n| Ok(make(n as i64)),
+        )
+    }
+
+    fn whole(n: i64, range: (i64, i64), make: impl Fn(i64) -> Datum) -> RResult<Place> {
+        let n = i128::from(n);
+        Place::among(n, n, i128::from(range.0), i128::from(range.1), |n| {
+            Ok(make(n as i64))
+        })
+    }
+
+    /// Among the numbers that 32 bits can hold. R reads a `float` column as doubles, and
+    /// 0.1 is not one of them: what a `float` makes of it is greater.
+    fn float(v: f64) -> Place {
+        let near = v as f32;
+        let (below, above) = match f64::from(near).partial_cmp(&v) {
+            Some(std::cmp::Ordering::Less) => (near, near.next_up()),
+            Some(std::cmp::Ordering::Greater) => (near.next_down(), near),
+            _ => return Place::At(Datum::float(near)),
+        };
+        Place::Between(Some(Datum::float(below)), Some(Datum::float(above)))
+    }
+
+    /// Among the decimals of a precision and scale, for a number written out in full.
+    /// `None` if it is not one.
+    fn decimal(text: &str, precision: u32, scale: u32) -> Option<RResult<Place>> {
+        let text = text.trim();
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let are_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        if whole.len() + fraction.len() == 0 || !are_digits(whole) || !are_digits(fraction) {
+            return None;
+        }
+        // Iceberg compares the digits without the point, so there have to be exactly as
+        // many behind it as the column has.
+        let scale = scale as usize;
+        let (kept, cut) = fraction.split_at(fraction.len().min(scale));
+        let count = format!("{whole}{kept}{}", "0".repeat(scale - kept.len()));
+        let count = count.trim_start_matches('0');
+        // More digits than an i128 has are more than any precision has.
+        let count = if count.is_empty() {
+            0
+        } else {
+            count.parse::<i128>().unwrap_or(i128::MAX - 1)
+        };
+        let next = count + i128::from(cut.bytes().any(|b| b != b'0'));
+        let (below, above) = if negative {
+            (-next, -count)
+        } else {
+            (count, next)
+        };
+        let most = 10i128.pow(precision) - 1;
+        Some(Place::among(below, above, -most, most, |mantissa| {
+            Datum::decimal_from_mantissa(mantissa, precision, scale as u32)
+                .map_err(|e| ctx("invalid decimal", e))
+        }))
+    }
+}
+
+const INT: (i64, i64) = (i32::MIN as i64, i32::MAX as i64);
+const LONG: (i64, i64) = (i64::MIN, i64::MAX);
+
+fn mismatch(ty: &PrimitiveType, col: &str, wanted: &str) -> RError {
+    RError::new(format!(
+        "cannot compare column {col:?} (Iceberg type {ty}) against the value supplied: \
+         expected {wanted}."
+    ))
+}
+
+/// Find a value from R among those of a column's type.
+///
+/// The column decides what a value means, so that `day > "2024-01-01"` works on a `date`
+/// column, and text on a number is told what is wrong with it here and not somewhere in
+/// the planning of a scan.
+fn place(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Place> {
+    let value = Value::of(value, ty, col)?;
+    let wanted = |what: &str| Err(mismatch(ty, col, what));
+    let instants = |make: fn(i64) -> Datum, unit: i128, parse: &dyn Fn(&str) -> RResult<Datum>| {
+        match &value {
+            Value::Instant(micros) => Place::counted(*micros, LONG, unit, make),
+            // The raw count, for a caller who has it.
+            Value::Whole(n) => Place::whole(*n, LONG, make),
+            Value::Number(v) => Place::counted(*v, LONG, 1, make),
+            Value::Text(s) => parse(s).map(Place::At),
+            Value::Days(d) => Err(date_for_instant(&show_day(*d), col, ty)),
+            _ => wanted("a time, such as as.POSIXct(\"2024-06-01 12:00:00\", tz = \"UTC\")"),
+        }
+    };
+
+    match ty {
+        PrimitiveType::Boolean => match value {
+            Value::Bool(b) => Ok(Place::At(Datum::bool(b))),
+            _ => wanted("TRUE or FALSE"),
+        },
+        PrimitiveType::Int | PrimitiveType::Long => {
+            let make = |n: i64| match ty {
+                PrimitiveType::Int => Datum::int(n as i32),
+                _ => Datum::long(n),
+            };
+            let range = if *ty == PrimitiveType::Int { INT } else { LONG };
+            match value {
+                Value::Whole(n) => Place::whole(n, range, make),
+                Value::Number(v) => Place::counted(v, range, 1, make),
+                Value::Text(s) => match s.trim().parse::<i64>() {
+                    Ok(n) => Place::whole(n, range, make),
+                    Err(_) => wanted("a number"),
+                },
+                _ => wanted("a number"),
+            }
+        }
+        PrimitiveType::Float => match value {
+            Value::Whole(n) => Ok(Place::float(n as f64)),
+            Value::Number(v) => Ok(Place::float(v)),
+            _ => wanted("a number"),
+        },
+        PrimitiveType::Double => match value {
+            Value::Whole(n) => Ok(Place::At(Datum::double(n as f64))),
+            Value::Number(v) => Ok(Place::At(Datum::double(v))),
+            _ => wanted("a number"),
+        },
+        PrimitiveType::Decimal { precision, scale } => {
+            let text = match &value {
+                Value::Whole(n) => n.to_string(),
+                // More digits than any decimal has.
+                Value::Number(v) if v.is_infinite() => {
+                    let sign = if *v < 0.0 { "-" } else { "" };
+                    format!("{sign}{}", "9".repeat(40))
+                }
+                // The shortest text that reads back as the same double, and so the number
+                // that R sent. `Display` never writes an exponent.
+                Value::Number(v) => format!("{v}"),
+                Value::Text(s) => s.clone(),
+                _ => return wanted("a number"),
+            };
+            match Place::decimal(&text, *precision, *scale) {
+                Some(place) => place,
+                None if text.contains(['e', 'E']) => {
+                    wanted("a number written out in full, without an exponent")
+                }
+                None => wanted("a number"),
+            }
+        }
+        PrimitiveType::Date => {
+            let make = |n: i64| Datum::date(n as i32);
+            match &value {
+                Value::Days(d) => Place::counted(*d, INT, 1, make),
+                Value::Whole(n) => Place::whole(*n, INT, make),
+                Value::Number(v) => Place::counted(*v, INT, 1, make),
+                Value::Text(s) => Datum::date_from_str(s)
+                    .map(Place::At)
+                    .map_err(|e| ctx("invalid date", e)),
+                Value::Instant(_) => Err(RError::new(format!(
+                    "cannot compare column {col:?} (Iceberg type {ty}) against a time: which \
+                     day that is depends on the time zone.\n\
+                     Give the date that is meant, for example with as.Date(x, tz = \"UTC\")."
+                ))),
+                _ => wanted("a date"),
+            }
+        }
+        PrimitiveType::Time => match &value {
+            Value::Clock(micros) => {
+                let (below, above) = (micros.floor() as i128, micros.ceil() as i128);
+                Place::among(below, above, 0, 86_400_000_000 - 1, |n| {
+                    Datum::time_micros(n as i64).map_err(|e| ctx("invalid time", e))
+                })
+            }
+            Value::Text(s) => Datum::time_from_str(s)
+                .map(Place::At)
+                .map_err(|e| ctx("invalid time", e)),
+            _ => wanted("a time of day, such as hms::as_hms(\"12:00:00\")"),
+        },
+        PrimitiveType::Timestamp => instants(Datum::timestamp_micros, 1, &|s| {
+            Datum::timestamp_from_str(s.trim_end_matches('Z'))
+                .map_err(|e| bad_timestamp(s, col, ty, e))
+        }),
+        PrimitiveType::Timestamptz => instants(Datum::timestamptz_micros, 1, &|s| {
+            Datum::timestamptz_from_str(s).map_err(|e| bad_timestamp(s, col, ty, e))
+        }),
+        // Datum has only a parser that counts microseconds, and does not convert between
+        // the two: a bound in microseconds would leave out the wrong files.
+        PrimitiveType::TimestampNs => instants(Datum::timestamp_nanos, 1000, &|s| {
+            let at = s.trim_end_matches('Z').parse::<NaiveDateTime>();
+            let at = at.map_err(|e| bad_timestamp(s, col, ty, e))?;
+            nanos(at.and_utc(), s, col, ty).map(Datum::timestamp_nanos)
+        }),
+        PrimitiveType::TimestamptzNs => instants(Datum::timestamptz_nanos, 1000, &|s| {
+            let at = s.parse::<DateTime<Utc>>();
+            let at = at.map_err(|e| bad_timestamp(s, col, ty, e))?;
+            nanos(at, s, col, ty).map(Datum::timestamptz_nanos)
+        }),
+        PrimitiveType::String => match value {
+            Value::Text(s) => Ok(Place::At(Datum::string(s))),
+            _ => wanted("a string"),
+        },
+        PrimitiveType::Uuid => match value {
+            Value::Text(s) => Datum::uuid_from_str(s)
+                .map(Place::At)
+                .map_err(|e| ctx("invalid UUID", e)),
+            _ => wanted("a uuid as a string"),
+        },
+        PrimitiveType::Binary => match value {
+            Value::Bytes(b) => Ok(Place::At(Datum::binary(b))),
+            _ => wanted("a raw vector or a blob"),
+        },
+        PrimitiveType::Fixed(n) => match value {
+            Value::Bytes(b) if b.len() as u64 == *n => Ok(Place::At(Datum::fixed(b))),
+            Value::Bytes(b) => Err(RError::new(format!(
+                "column {col:?} is fixed[{n}], so it can only equal a value of exactly {n} \
+                 bytes, not {}.",
+                b.len()
+            ))),
+            _ => wanted("a raw vector or a blob"),
+        },
+        // `is.na()` needs no value and never gets here; nothing else can be asked of a
+        // column that holds only nulls, or of a shape.
+        PrimitiveType::Unknown | PrimitiveType::Geometry(_) | PrimitiveType::Geography(_) => {
+            Err(RError::new(format!(
+                "cannot compare column {col:?} with a value: Iceberg defines no comparison \
+                 for its type, {ty}. Only is.na() can be pushed down; read the column and \
+                 filter it in R after collecting."
+            )))
+        }
+    }
+}
+
+/// Report a time that would not parse.
 fn bad_timestamp<E: std::error::Error + 'static>(
     s: &str,
     col: &str,
     ty: &PrimitiveType,
     e: E,
 ) -> RError {
-    let b = s.as_bytes();
-    let looks_like_a_date = b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter().enumerate().all(|(i, c)| {
-            if i == 4 || i == 7 {
-                true
-            } else {
-                c.is_ascii_digit()
-            }
-        });
-
-    if looks_like_a_date {
-        return RError::new(format!(
-            "cannot compare column {col:?} (Iceberg type {ty}) against the date \
-             {s:?}: Iceberg does not widen a date to a timestamp, so the \
-             comparison has no unambiguous meaning.\nGive the instant instead, \
-             e.g. as.POSIXct(\"{s} 00:00:00\", tz = \"UTC\")."
-        ));
+    if NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok() {
+        return date_for_instant(s, col, ty);
     }
     ctx("invalid timestamp", e)
 }
 
-fn out_of_ns_range(s: &str, col: &str, ty: &PrimitiveType) -> RError {
+/// Comparing a column of times with a date is a natural thing to write, and has no one
+/// meaning: which midnight is it, and in `==` is it the whole day? So the caller is asked.
+fn date_for_instant(day: &str, col: &str, ty: &PrimitiveType) -> RError {
     RError::new(format!(
-        "cannot compare column {col:?} (Iceberg type {ty}) against {s:?}: a \
-         nanosecond timestamp only spans 1677-09-21 to 2262-04-11."
+        "cannot compare column {col:?} (Iceberg type {ty}) against the date {day:?}: Iceberg \
+         does not widen a date to a timestamp, so the comparison has no unambiguous \
+         meaning.\n\
+         Give the instant instead, e.g. as.POSIXct(\"{day} 00:00:00\", tz = \"UTC\")."
     ))
 }
 
-/// Nanoseconds since the epoch, for a zone-less ISO-8601 timestamp.
-fn naive_nanos(s: &str, col: &str, ty: &PrimitiveType) -> RResult<i64> {
-    // R has no zone-less datetime, so a POSIXct compared against a
-    // timestamp-without-timezone column arrives normalised to UTC and marked
-    // with a trailing Z. Drop the marker rather than reject the comparison.
-    let dt = s
-        .trim_end_matches('Z')
-        .parse::<NaiveDateTime>()
-        .or_else(|_| s.parse::<NaiveDateTime>())
-        .map_err(|e| bad_timestamp(s, col, ty, e))?;
-    dt.and_utc()
-        .timestamp_nanos_opt()
-        .ok_or_else(|| out_of_ns_range(s, col, ty))
+fn show_day(days: f64) -> String {
+    NaiveDate::from_ymd_opt(1970, 1, 1)
+        .and_then(|d| d.checked_add_signed(TimeDelta::try_days(days as i64)?))
+        .map_or_else(|| "Inf".to_string(), |d| d.to_string())
 }
 
-/// Nanoseconds since the epoch, for an RFC-3339 timestamp with a zone.
-fn utc_nanos(s: &str, col: &str, ty: &PrimitiveType) -> RResult<i64> {
-    let dt = s
-        .parse::<DateTime<Utc>>()
-        .map_err(|e| bad_timestamp(s, col, ty, e))?;
-    dt.timestamp_nanos_opt()
-        .ok_or_else(|| out_of_ns_range(s, col, ty))
-}
-
-/// Rewrite a decimal string so that it carries exactly `scale` decimal places.
-///
-/// Iceberg stores a decimal as an unscaled mantissa plus a scale, and compares
-/// mantissas. A literal whose scale differs from the column's is therefore not
-/// merely imprecise, it is a different number: 1.5 at scale 1 is the mantissa
-/// 15, while the column at scale 2 holds 150.
-fn rescale_decimal(s: &str, scale: u32, col: &str, ty: &PrimitiveType) -> RResult<String> {
-    let s = s.trim();
-    let reject = |why: &str| -> RError {
+fn nanos(at: DateTime<Utc>, s: &str, col: &str, ty: &PrimitiveType) -> RResult<i64> {
+    at.timestamp_nanos_opt().ok_or_else(|| {
         RError::new(format!(
-            "cannot compare column {col:?} (Iceberg type {ty}) against {s:?}: {why}"
+            "cannot compare column {col:?} (Iceberg type {ty}) against {s:?}: a nanosecond \
+             timestamp only spans 1677-09-21 to 2262-04-11."
         ))
-    };
-
-    if s.contains(['e', 'E']) {
-        return Err(reject(
-            "exponent notation cannot be read as a decimal. Write the value out in full.",
-        ));
-    }
-
-    let (sign, rest) = match s.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", s.strip_prefix('+').unwrap_or(s)),
-    };
-    let (int_part, frac_part) = rest.split_once('.').unwrap_or((rest, ""));
-
-    let digits_only = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
-    if (int_part.is_empty() && frac_part.is_empty())
-        || !digits_only(int_part)
-        || !digits_only(frac_part)
-    {
-        return Err(reject("it is not a decimal number."));
-    }
-
-    let int_part = if int_part.is_empty() { "0" } else { int_part };
-    let scale = scale as usize;
-
-    let frac = if frac_part.len() > scale {
-        let (keep, dropped) = frac_part.split_at(scale);
-        // Trailing zeros are not information, so trimming them is lossless.
-        if dropped.bytes().any(|b| b != b'0') {
-            return Err(reject(&format!(
-                "it has {} decimal places but the column has scale {scale}. Round \
-                 the value first, or filter in R after collecting.",
-                frac_part.len()
-            )));
-        }
-        keep.to_string()
-    } else {
-        format!("{frac_part}{}", "0".repeat(scale - frac_part.len()))
-    };
-
-    if frac.is_empty() {
-        Ok(format!("{sign}{int_part}"))
-    } else {
-        Ok(format!("{sign}{int_part}.{frac}"))
-    }
+    })
 }
 
 #[cfg(test)]
@@ -813,77 +885,153 @@ mod tests {
         serde_json::from_str(text).expect("test literal is valid JSON")
     }
 
+    fn at(text: &str, ty: PrimitiveType) -> Datum {
+        match place(&json(text), &ty, "x").unwrap() {
+            Place::At(d) => d,
+            other => panic!("{text} is not a value of {ty}: {other:?}"),
+        }
+    }
+
+    fn between(text: &str, ty: PrimitiveType) -> (Option<String>, Option<String>) {
+        match place(&json(text), &ty, "x").unwrap() {
+            Place::Between(a, b) => (a.map(|d| d.to_string()), b.map(|d| d.to_string())),
+            other => panic!("{text} is a value of {ty}: {other:?}"),
+        }
+    }
+
+    fn some(below: &str, above: &str) -> (Option<String>, Option<String>) {
+        let one = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        (one(below), one(above))
+    }
+
+    fn decimal(precision: u32, scale: u32) -> PrimitiveType {
+        PrimitiveType::Decimal { precision, scale }
+    }
+
     #[test]
-    fn a_long_literal_past_i64_is_refused_rather_than_clamped() {
-        // The exact text R emits for 1e19: format(1e19, digits = 17,
-        // scientific = FALSE, trim = TRUE). serde_json holds it as a u64, so
-        // as_i64() declines it and the f64 fallback used to saturate to
-        // i64::MAX -- turning `id == 1e19` into a filter that matches rows
-        // holding 9223372036854775807 and reports nothing amiss.
-        let err = datum(&json("10000000000000000000"), &PrimitiveType::Long, "id")
-            .expect_err("1e19 does not fit an i64");
+    fn a_number_is_read_to_its_last_digit() {
+        // serde_json reads the third as the number after it, unless it is told not to.
+        for v in [0.1 + 0.2, f64::MAX, 0.304_906_789_123_456_7, 5e-324] {
+            assert_eq!(
+                at(&format!("{v:.340}"), PrimitiveType::Double),
+                Datum::double(v)
+            );
+        }
+    }
+
+    #[test]
+    fn whole_numbers_are_found_or_lie_between_two() {
+        use PrimitiveType::{Int, Long};
+        assert_eq!(at("7", Int), Datum::int(7));
+        assert_eq!(at("-9223372036854775808", Long), Datum::long(i64::MIN));
+        // Past 2^53, so it arrives as a double.
+        assert_eq!(at("1e18", Long), Datum::long(1_000_000_000_000_000_000i64));
+        // An integer64 is exact.
+        let exact = r#"{"int64":"9007199254740993"}"#;
+        assert_eq!(at(exact, Long), Datum::long(9_007_199_254_740_993i64));
+        assert_eq!(between("2.5", Int), some("2", "3"));
+        assert_eq!(between("-2.5", Long), some("-3", "-2"));
+        // Beyond the last value, and not equal to it.
+        assert_eq!(between("3000000000", Int), some("2147483647", ""));
+        assert_eq!(between("-1e19", Long), some("", "-9223372036854775808"));
+        // 2^63, which is what i64::MAX is as a double.
+        assert_eq!(
+            between("9223372036854775808", Long),
+            some("9223372036854775807", "")
+        );
+        assert_eq!(
+            between(r#"{"number":"-Inf"}"#, Int),
+            some("", "-2147483648")
+        );
+    }
+
+    #[test]
+    fn a_double_lies_between_two_floats() {
+        assert_eq!(at("0.5", PrimitiveType::Float), Datum::float(0.5f32));
+        assert_eq!(
+            between("0.1", PrimitiveType::Float),
+            some("0.099999994", "0.1")
+        );
+        assert_eq!(
+            at(r#"{"number":"Inf"}"#, PrimitiveType::Float),
+            Datum::float(f32::INFINITY)
+        );
+        let (below, above) = between("1e300", PrimitiveType::Float);
+        assert_eq!(below, Some(f32::MAX.to_string()));
+        assert_eq!(above, Some("inf".to_string()));
+    }
+
+    #[test]
+    fn a_decimal_has_the_places_of_its_column() {
+        let mantissa = |m: i128, p, s| Datum::decimal_from_mantissa(m, p, s).unwrap();
+        // The text that R writes for 2e-8, and serde_json would write as "2e-8".
+        assert_eq!(
+            at("0.000000020000000000000001", decimal(18, 8)),
+            mantissa(2, 18, 8)
+        );
+        assert_eq!(
+            at("100000000000000000000", decimal(38, 2)),
+            mantissa(10i128.pow(22), 38, 2)
+        );
+        assert_eq!(at("\"-1.50\"", decimal(9, 1)), mantissa(-15, 9, 1));
+        assert_eq!(at("\".5\"", decimal(9, 2)), mantissa(50, 9, 2));
+        assert_eq!(between("1.239", decimal(9, 2)), some("1.23", "1.24"));
+        assert_eq!(between("-1.239", decimal(9, 2)), some("-1.24", "-1.23"));
+        assert_eq!(between("1000", decimal(3, 0)), some("999", ""));
+        assert_eq!(
+            between(r#"{"number":"Inf"}"#, decimal(3, 1)),
+            some("99.9", "")
+        );
+        let long = format!("\"-{}\"", "9".repeat(60));
+        assert_eq!(between(&long, decimal(3, 0)), some("", "-999"));
+        for (text, why) in [("\"1e5\"", "without an exponent"), ("\"x\"", "a number")] {
+            let e = place(&json(text), &decimal(9, 2), "x").unwrap_err();
+            assert!(e.to_string().contains(why), "{e}");
+        }
+    }
+
+    #[test]
+    fn dates_and_times_are_counts() {
+        use PrimitiveType::{Date, Time, Timestamp, TimestampNs, Timestamptz};
+        assert_eq!(at(r#"{"days":"1"}"#, Date), Datum::date(1));
+        assert_eq!(at("\"1970-01-02\"", Date), Datum::date(1));
+        assert_eq!(
+            between(r#"{"days":"0.5"}"#, Date),
+            some("1970-01-01", "1970-01-02")
+        );
+        assert_eq!(
+            at(r#"{"instant":"-1"}"#, Timestamp),
+            Datum::timestamp_micros(-1)
+        );
+        assert_eq!(
+            at(r#"{"instant":"2"}"#, Timestamptz),
+            Datum::timestamptz_micros(2)
+        );
+        assert_eq!(
+            at(r#"{"instant":"2"}"#, TimestampNs),
+            Datum::timestamp_nanos(2000)
+        );
+        // The year 1, which nanoseconds do not reach.
+        let first = r#"{"instant":"-62135596800000000"}"#;
+        assert_eq!(
+            at(first, Timestamp),
+            Datum::timestamp_micros(-62_135_596_800_000_000)
+        );
+        assert!(matches!(
+            place(&json(first), &TimestampNs, "x").unwrap(),
+            Place::Between(None, Some(_))
+        ));
+        assert_eq!(at(r#"{"clock":"5"}"#, Time), Datum::time_micros(5).unwrap());
+        assert_eq!(
+            between(r#"{"clock":"86400000000"}"#, Time),
+            some("23:59:59.999999", "")
+        );
+        let e = place(&json(r#"{"days":"19875"}"#), &Timestamptz, "x").unwrap_err();
         assert!(
-            err.to_string()
-                .contains("outside the range of a 64-bit integer"),
-            "{err}"
+            e.to_string().contains("against the date \"2024-06-01\""),
+            "{e}"
         );
-    }
-
-    #[test]
-    fn a_long_literal_inside_the_range_still_converts() {
-        // Past 2^53, so it arrives as a double and takes the fallback -- the
-        // path the range check guards. It has to keep working.
-        assert_eq!(
-            datum(&json("1e18"), &PrimitiveType::Long, "id").unwrap(),
-            Datum::long(1_000_000_000_000_000_000i64)
-        );
-        // And the boundaries themselves convert rather than being refused.
-        assert_eq!(
-            datum(&json("-9223372036854775808"), &PrimitiveType::Long, "id").unwrap(),
-            Datum::long(i64::MIN)
-        );
-    }
-
-    #[test]
-    fn an_integer64_digit_string_is_still_exact() {
-        // bit64::integer64 comes over as a string precisely so that this value
-        // does not become 9007199254740992 on the way.
-        assert_eq!(
-            datum(&json("\"9007199254740993\""), &PrimitiveType::Long, "id").unwrap(),
-            Datum::long(9_007_199_254_740_993i64)
-        );
-    }
-
-    #[test]
-    fn a_fractional_long_literal_names_the_mismatch() {
-        let err =
-            datum(&json("2.5"), &PrimitiveType::Long, "id").expect_err("2.5 is not a whole number");
-        assert!(err.to_string().contains("expected a whole number"), "{err}");
-    }
-
-    #[test]
-    fn a_decimal_literal_is_read_as_r_wrote_it_not_as_serde_would() {
-        // The exact text R sends for 2e-8 and for 1e20. serde_json holds both
-        // as f64, and its own to_string() gave "2e-8" and "1e+20", which were
-        // then refused as exponent notation.
-        let small = PrimitiveType::Decimal {
-            precision: 18,
-            scale: 8,
-        };
-        assert_eq!(
-            datum(&json("0.000000020000000000000001"), &small, "rate").unwrap(),
-            datum(&json("\"0.00000002\""), &small, "rate").unwrap()
-        );
-        let big = PrimitiveType::Decimal {
-            precision: 38,
-            scale: 2,
-        };
-        assert_eq!(
-            datum(&json("100000000000000000000"), &big, "amount").unwrap(),
-            datum(&json("\"100000000000000000000\""), &big, "amount").unwrap()
-        );
-        // A value with more places than the scale is still refused, as before.
-        let err = datum(&json("0.000000025"), &small, "rate").expect_err("9 places, scale 8");
-        assert!(err.to_string().contains("decimal places"), "{err}");
+        let e = place(&json(r#"{"instant":"0"}"#), &Date, "x").unwrap_err();
+        assert!(e.to_string().contains("as.Date"), "{e}");
     }
 }

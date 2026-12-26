@@ -5,9 +5,7 @@
 //! absent from iceberg-rust's transaction API, so they are absent here too.
 //!
 //! Incoming batches are realigned onto the table's own Arrow schema before being
-//! written. A data frame exported from R carries no Iceberg field ids, and the
-//! Parquet writer needs them, so matching by column name and casting where types
-//! differ is what makes an ordinary data frame appendable.
+//! written; see `align.rs`.
 //!
 //! The write streams: the incoming schema is checked against the table before
 //! the first batch is read, each batch is aligned and handed to the writer as
@@ -18,17 +16,14 @@
 //! knows; see `commit.rs`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
-use arrow_array::{Array, RecordBatch, RecordBatchReader};
-use arrow_cast::CastOptions;
-use arrow_schema::{DataType, Schema as ArrowSchema, SchemaRef};
+use arrow_array::cast::AsArray;
+use arrow_array::{Array, ArrayRef, RecordBatch, RecordBatchReader, UInt64Array};
+use arrow_schema::{ArrowError, DataType};
 use extendr_api::prelude::*;
 use iceberg::arrow::RecordBatchPartitionSplitter;
 use iceberg::compression::CompressionCodec;
-use iceberg::spec::{
-    DataFile, DataFileFormat, PartitionKey, PrimitiveType, Struct, TableMetadata, Type,
-};
+use iceberg::spec::{DataFile, DataFileFormat, PartitionKey, Struct, TableMetadata};
 use iceberg::transaction::ApplyTransactionAction;
 use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
 use iceberg::writer::file_writer::ParquetWriterBuilder;
@@ -43,9 +38,9 @@ use iceberg::writer::{IcebergWriter, IcebergWriterBuilder};
 use parquet::basic::{BrotliLevel, Compression, GzipLevel, ZstdLevel};
 use parquet::file::properties::WriterProperties;
 
+use crate::align::Aligner;
 use crate::arrow_bridge::import_reader;
 use crate::commit::{Written, check_same_table, commit};
-use crate::convert::strings_to_uuid;
 use crate::errors::{RError, RResult, ctx};
 use crate::runtime::{block_on, check_interrupt};
 use crate::table::RTable;
@@ -174,141 +169,6 @@ impl<L: LocationGenerator> LocationGenerator for Recording<L> {
     }
 }
 
-/// Check the incoming columns against the table before any batch is read.
-///
-/// Every check that depends only on the names is made here, so a typo or a
-/// stale data frame is refused before a single file exists.
-fn check_columns(incoming: &ArrowSchema, target: &SchemaRef) -> RResult<()> {
-    // Columns are looked up by name, and a name lookup finds the first of two
-    // columns that share one: `data.frame(a = 1, a = 2, check.names = FALSE)`
-    // appended the first `a` and dropped the second without a word.
-    let mut seen = HashSet::new();
-    let mut repeated: Vec<&str> = incoming
-        .fields()
-        .iter()
-        .map(|f| f.name().as_str())
-        .filter(|n| !seen.insert(*n))
-        .collect();
-    if !repeated.is_empty() {
-        repeated.sort_unstable();
-        repeated.dedup();
-        return Err(RError::new(format!(
-            "the data has more than one column named {}.\n\
-             Each column of the table has to be supplied exactly once.",
-            repeated
-                .iter()
-                .map(|n| format!("{n:?}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-    }
-
-    // A column the table does not have is almost always a typo or a stale
-    // data frame, and silently dropping it would lose data without a word.
-    let mut unexpected: Vec<&str> = incoming
-        .fields()
-        .iter()
-        .map(|f| f.name().as_str())
-        .filter(|n| target.field_with_name(n).is_err())
-        .collect();
-    if !unexpected.is_empty() {
-        unexpected.sort_unstable();
-        let mut expected: Vec<&str> = target.fields().iter().map(|f| f.name().as_str()).collect();
-        expected.sort_unstable();
-        return Err(RError::new(format!(
-            "the data has {} column(s) that the table does not: {}.\n\
-             Table columns are: {}.\n\
-             To add them to the table first, use icebergr_update_schema(), or \
-             icebergr_append(evolve = TRUE).",
-            unexpected.len(),
-            unexpected.join(", "),
-            expected.join(", ")
-        )));
-    }
-
-    // Every column has to be present, because guessing that an absent one
-    // meant NA turns a mistyped name into a silent column of nulls.
-    for field in target.fields() {
-        if incoming.index_of(field.name()).is_err() {
-            return Err(RError::new(format!(
-                "the data is missing column {:?}, which the table has.\n\
-                 Every column of the table must appear in the data; supply it as \
-                 NA if there is no value for it.",
-                field.name()
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Reshape a batch from R onto the table's Arrow schema.
-///
-/// Columns are matched by name, not by position, so column order in the data
-/// frame does not matter; `check_columns` has already made sure every name is
-/// there exactly once. Types are cast when they differ, which is what lets an R
-/// `Date` or `POSIXct` land in the right Iceberg type, and a character column
-/// bound for a `uuid` column is parsed.
-fn align_batch(
-    batch: &RecordBatch,
-    target: &SchemaRef,
-    uuids: &HashSet<String>,
-) -> RResult<RecordBatch> {
-    let incoming = batch.schema();
-    let mut columns = Vec::with_capacity(target.fields().len());
-    for field in target.fields() {
-        let idx = incoming
-            .index_of(field.name())
-            .map_err(|_| RError::new(format!("the data is missing column {:?}", field.name())))?;
-        let column = batch.column(idx);
-
-        let is_text = matches!(
-            column.data_type(),
-            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
-        );
-        let column = if column.data_type() == field.data_type() {
-            column.clone()
-        } else if uuids.contains(field.name()) && is_text {
-            strings_to_uuid(column, field.name()).map_err(RError::new)?
-        } else {
-            // safe = false, deliberately. The default cast replaces a value it
-            // cannot represent with a *null*: appending 3e9 to an `int` column,
-            // or "abc" to any numeric one, would otherwise write NA over the
-            // caller's data and commit it without a word. Refusing the append is
-            // the only answer that does not silently lose data.
-            arrow_cast::cast_with_options(
-                column,
-                field.data_type(),
-                &CastOptions {
-                    safe: false,
-                    ..CastOptions::default()
-                },
-            )
-            .map_err(|e| {
-                RError::new(format!(
-                    "column {:?} is {} in the data but {} in the table, and the \
-                     two cannot be reconciled: {e}",
-                    field.name(),
-                    column.data_type(),
-                    field.data_type()
-                ))
-            })?
-        };
-        // A required column refuses NA with the row, rather than with Arrow's
-        // "declared as non-nullable but contains null values".
-        if !field.is_nullable() && column.null_count() > 0 {
-            let row = (0..column.len()).find(|i| column.is_null(*i)).unwrap_or(0) + 1;
-            return Err(RError::new(format!(
-                "column {:?} is required, and the data has NA in it (row {row} of a batch).",
-                field.name()
-            )));
-        }
-        columns.push(column);
-    }
-
-    RecordBatch::try_new(target.clone(), columns)
-        .map_err(|e| ctx("the data does not fit the table schema", e))
-}
-
 /// Whether a catalog of this kind names the next metadata file itself.
 ///
 /// The memory and Glue catalogs commit by running `TableCommit::apply`, which
@@ -348,6 +208,8 @@ fn rs_table_append(
     property_values: Vec<String>,
     catalog_kind: &str,
     max_partitions: i32,
+    lossy: bool,
+    from_r: bool,
 ) -> RResult<ExternalPtr<RTable>> {
     if property_keys.len() != property_values.len() {
         return Err("internal error: snapshot property keys and values differ in length".into());
@@ -397,22 +259,9 @@ fn rs_table_append(
         )));
     }
 
-    // The Iceberg schema converted to Arrow carries the field-id metadata that
-    // the Parquet writer needs.
-    let target: SchemaRef = Arc::new(
-        ArrowSchema::try_from(iceberg_schema.as_ref())
-            .map_err(|e| ctx("could not convert the table schema to Arrow", e))?,
-    );
-    let uuids: HashSet<String> = iceberg_schema
-        .as_struct()
-        .fields()
-        .iter()
-        .filter(|f| matches!(*f.field_type, Type::Primitive(PrimitiveType::Uuid)))
-        .map(|f| f.name.clone())
-        .collect();
-
+    let mut aligner = Aligner::new(iceberg_schema.clone(), lossy, from_r)?;
     let mut reader = import_reader(stream_addr)?;
-    check_columns(reader.schema().as_ref(), &target)?;
+    aligner.check_columns(reader.schema().as_ref())?;
     check_same_table(&tbl, "could not append")?;
 
     let writer_props = writer_properties(metadata, compression.into_option().as_deref())?;
@@ -459,8 +308,7 @@ fn rs_table_append(
                 builder,
                 &spec,
                 &iceberg_schema,
-                &target,
-                &uuids,
+                &mut aligner,
                 max_partitions,
             )
         }};
@@ -506,8 +354,7 @@ fn write_all<B>(
     builder: B,
     spec: &iceberg::spec::PartitionSpecRef,
     schema: &iceberg::spec::SchemaRef,
-    target: &SchemaRef,
-    uuids: &HashSet<String>,
+    aligner: &mut Aligner,
     max_partitions: usize,
 ) -> RResult<Option<Vec<DataFile>>>
 where
@@ -518,12 +365,21 @@ where
     let mut sink: Option<Sink<B>> = None;
     let mut builder = Some(builder);
 
-    for batch in reader.by_ref() {
-        let batch = batch.map_err(|e| ctx("could not read the data from R", e))?;
+    let pieces = reader.by_ref().flat_map(|batch| match batch {
+        Ok(batch) => halve_large(batch, i32::MAX.into())
+            .into_iter()
+            .map(Ok)
+            .collect(),
+        Err(e) => vec![Err(e)],
+    });
+    for batch in pieces {
+        let batch = batch
+            .and_then(|b| count_from_zero(b, i32::MAX.into()))
+            .map_err(|e| ctx("could not read the data from R", e))?;
         if batch.num_rows() == 0 {
             continue;
         }
-        let batch = align_batch(&batch, target, uuids)?;
+        let batch = aligner.align(&batch)?;
 
         // Built on the first non-empty batch, so an empty append opens no file.
         if sink.is_none() {
@@ -607,6 +463,76 @@ where
     Ok(Some(files))
 }
 
+/// A batch cut in halves until no column has more in it than `most`.
+///
+/// A data frame is a single batch, however large it is, and a column with more than two
+/// gigabytes of text needs offsets of 64 bits, where Iceberg's have 32.
+fn halve_large(batch: RecordBatch, most: i64) -> Vec<RecordBatch> {
+    let rows = batch.num_rows();
+    if rows < 2 || long_offsets(batch.columns()).0 <= most {
+        return vec![batch];
+    }
+    let half = rows / 2;
+    let mut pieces = halve_large(batch.slice(0, half), most);
+    pieces.extend(halve_large(batch.slice(half, rows - half), most));
+    pieces
+}
+
+/// The batch with its offsets counted from zero again, if one of them is above `most`.
+///
+/// A piece keeps the offsets that the whole had, and arrow wants each to fit into 32 bits.
+fn count_from_zero(batch: RecordBatch, most: i64) -> Result<RecordBatch, ArrowError> {
+    if long_offsets(batch.columns()).1 <= most {
+        return Ok(batch);
+    }
+    let rows = UInt64Array::from_iter_values(0..batch.num_rows() as u64);
+    arrow::compute::take_record_batch(&batch, &rows)
+}
+
+/// How much the offsets of 64 bits span in the rows of these columns, and the last of
+/// them: the largest of each, at any depth.
+fn long_offsets(columns: &[ArrayRef]) -> (i64, i64) {
+    let ends = |offsets: &[i64]| (offsets[0], offsets[offsets.len() - 1]);
+    let one = |a: &ArrayRef| -> (i64, i64) {
+        let (first, last, elements) = match a.data_type() {
+            DataType::LargeUtf8 => {
+                let (first, last) = ends(a.as_string::<i64>().value_offsets());
+                (first, last, vec![])
+            }
+            DataType::LargeBinary => {
+                let (first, last) = ends(a.as_binary::<i64>().value_offsets());
+                (first, last, vec![])
+            }
+            DataType::LargeList(_) => {
+                let list = a.as_list::<i64>();
+                let (first, last) = ends(list.value_offsets());
+                let elements = list.values().slice(first as usize, (last - first) as usize);
+                (first, last, vec![elements])
+            }
+            DataType::List(_) => {
+                let list = a.as_list::<i32>();
+                let (first, last) = (list.value_offsets()[0], list.value_offsets()[list.len()]);
+                let elements = list.values().slice(first as usize, (last - first) as usize);
+                (0, 0, vec![elements])
+            }
+            DataType::Map(..) => {
+                let map = a.as_map();
+                let (first, last) = (map.value_offsets()[0], map.value_offsets()[map.len()]);
+                let entries = map.entries().slice(first as usize, (last - first) as usize);
+                (0, 0, entries.columns().to_vec())
+            }
+            DataType::Struct(_) => (0, 0, a.as_struct().columns().to_vec()),
+            _ => (0, 0, vec![]),
+        };
+        let inside = long_offsets(&elements);
+        (inside.0.max(last - first), inside.1.max(last))
+    };
+    columns
+        .iter()
+        .map(one)
+        .fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+}
+
 extendr_module! {
     mod write;
     fn rs_table_append;
@@ -614,9 +540,49 @@ extendr_module! {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use arrow_array::{ArrayRef, Int32Array, LargeListArray, LargeStringArray, RecordBatch};
+    use arrow_schema::{DataType, Field};
+
     use super::{
-        derives_next_metadata_location, metadata_name_is_committable, uncommittable_because,
+        count_from_zero, derives_next_metadata_location, halve_large, long_offsets,
+        metadata_name_is_committable, uncommittable_because,
     };
+
+    #[test]
+    fn a_batch_with_more_text_than_a_column_can_count_is_cut() {
+        let text: ArrayRef = Arc::new(LargeStringArray::from(vec![
+            "aaaa", "bb", "", "c", "dddddd",
+        ]));
+        let words = Arc::new(Field::new("item", DataType::LargeUtf8, true));
+        let lists: ArrayRef = Arc::new(LargeListArray::new(
+            words,
+            arrow::buffer::OffsetBuffer::new(vec![0i64, 2, 2, 3, 4, 5].into()),
+            text.clone(),
+            None,
+        ));
+        let row: ArrayRef = Arc::new(Int32Array::from_iter_values(0..5));
+        for column in [text, lists] {
+            let whole =
+                RecordBatch::try_from_iter(vec![("row", row.clone()), ("x", column)]).unwrap();
+            let sizes = |most| -> Vec<usize> {
+                let mut pieces = halve_large(whole.clone(), most);
+                for piece in &mut pieces {
+                    *piece = count_from_zero(piece.clone(), most).unwrap();
+                    let (span, last) = long_offsets(piece.columns());
+                    assert!((span <= most && last <= most) || piece.num_rows() == 1);
+                }
+                let again = arrow::compute::concat_batches(&whole.schema(), &pieces);
+                assert_eq!(again.unwrap(), whole);
+                pieces.iter().map(|b| b.num_rows()).collect()
+            };
+            assert_eq!(sizes(13), [5]);
+            assert_eq!(sizes(12), [2, 3]);
+            // A single row cannot be cut, however much is in it.
+            assert_eq!(sizes(5), [1, 1, 1, 1, 1]);
+        }
+    }
 
     const UUID: &str = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 

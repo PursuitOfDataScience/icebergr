@@ -408,8 +408,8 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
                              name = "icebergr") {
   ensure_rust()
 
-  type <- match.arg(type)
-  storage <- match.arg(storage)
+  type <- rlang::arg_match(type)
+  storage <- rlang::arg_match(storage)
   check_string(uri, "uri")
   check_string(warehouse, "warehouse")
   check_string(name, "name", allow_null = FALSE)

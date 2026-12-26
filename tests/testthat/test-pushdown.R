@@ -176,12 +176,12 @@ test_that("a decimal filter returns the rows it should", {
   # binary floating point.
   expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price > "2.25"))$id, c(3L, 4L))
 
-  # More decimal places than the column's scale cannot be compared without
-  # rounding, so it is refused rather than silently truncated.
-  expect_error(
-    icebergr_collect(icebergr_scan(tbl, filter = price > 2.255)),
-    "decimal places"
-  )
+  # Nothing in the column has three places, and what is greater than 2.255 is known.
+  expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price > 2.255))$id, c(3L, 4L))
+  expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price <= 2.255))$id, 1:2)
+  expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price == 2.255))$id, integer())
+  expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price < 1e12))$id, 1:4)
+  expect_error(icebergr_collect(icebergr_scan(tbl, filter = price > "1e2")), "without an exponent")
 })
 
 test_that("%in% with an empty set matches nothing rather than everything", {
@@ -267,26 +267,24 @@ test_that("startsWith on a non-string column is refused, not turned into nonsens
   )
 })
 
-test_that("a bound past what a long can hold is refused, not clamped to i64::MAX", {
+test_that("a bound past what a long can hold is not taken for i64::MAX", {
   skip_if_not_installed("bit64")
   catalog <- local_namespace()
   events <- data.frame(id = 1:2L, big = bit64::as.integer64(c("1", "9223372036854775807")))
   tbl <- seed_table(catalog, "db.big", events)
 
-  # 1e19 is past i64::MAX, and R sends anything past 2^53 as a plain JSON
-  # number, so the Rust side reached it as a double. Casting a double to i64
-  # *saturates*, so this used to become `big == 9223372036854775807` and return
-  # the row holding i64::MAX -- a filter that quietly answered a different
-  # question. The 32-bit column has always refused an out-of-range bound; this
-  # is the 64-bit one agreeing.
-  expect_error(
-    icebergr_collect(icebergr_scan(tbl, filter = big == 1e19)),
-    "outside the range of a 64-bit integer"
-  )
-  expect_error(
-    icebergr_collect(icebergr_scan(tbl, filter = big > -1e19)),
-    "outside the range of a 64-bit integer"
-  )
+  # 1e19 is past i64::MAX, and casting a double to i64 *saturates*, so this once became
+  # `big == 9223372036854775807` and returned the row that holds it. Nothing in the
+  # column equals 1e19, and all of it is less.
+  kept <- function(...) sort(icebergr_collect(icebergr_scan(tbl, ...))$id)
+  expect_equal(kept(filter = big == 1e19), integer())
+  expect_equal(kept(filter = big != 1e19), 1:2)
+  expect_equal(kept(filter = big < 1e19), 1:2)
+  expect_equal(kept(filter = big > -1e19), 1:2)
+  expect_equal(kept(filter = big %in% c(1, 1e19)), 1L)
+  # The same for the column of 32 bits.
+  expect_equal(kept(filter = id <= 3e9), 1:2)
+  expect_equal(kept(filter = id == 3e9), integer())
 
   # A bound that does fit still pushes down, including one past 2^53.
   in_range <- icebergr_collect(icebergr_scan(tbl, filter = big > 1e18))

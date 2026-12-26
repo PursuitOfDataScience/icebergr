@@ -58,12 +58,12 @@ extendr-api = { version = "0.9", features = ["result_condition"] }
 # named here, for all four crates, because every build has to compile the same
 # code: only a CRAN build reads vendor.tar.xz, and [patch.crates-io] would be
 # ignored, since main still calls itself 0.10.1.
-iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753" }
-iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753" }
-iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753", optional = true }
+iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8a07b688366dace6c3e25c2e41a5eab3603c3daf" }
+iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8a07b688366dace6c3e25c2e41a5eab3603c3daf" }
+iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8a07b688366dace6c3e25c2e41a5eab3603c3daf", optional = true }
 # default-features = false so that each storage feature above selects only its
 # own opendal service.
-iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753", optional = true, default-features = false }
+iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8a07b688366dace6c3e25c2e41a5eab3603c3daf", optional = true, default-features = false }
 # Direct only to install its HTTP transport; see http.rs.
 opendal = { version = "0.59", optional = true, default-features = false, features = ["http-transport-reqwest"] }
 
@@ -102,7 +102,9 @@ uuid = "~1.26"
 # Filters arrive from R as a small JSON predicate tree, because iceberg-rust has
 # no expression parser: predicates must be constructed programmatically.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Without `float_roundtrip` a number is read to within its last digit, so one `double` in
+# five became its neighbour and `x == 0.3049` did not find its own row.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 # iceberg-rust depends on reqwest with default-features = false and no TLS
 # backend at all, so HTTPS to a REST catalog needs one selected here. rustls

@@ -470,46 +470,30 @@ json_string <- function(x) {
   paste0('"', x, '"')
 }
 
-#' An instant as ISO-8601 in UTC, to the nearest microsecond
-#'
-#' Normalised to UTC and marked with `Z`, so there is no ambiguity about which
-#' zone the comparison happens in.
-#'
-#' Rounded rather than formatted with `%OS6`, which *truncates*. A `POSIXct` is
-#' a double of seconds, and the double nearest a microsecond timestamp is as
-#' often just below it as just above, so truncation sent `...00.009689` for an
-#' instant stored as `...00.009690`. A timestamp read back out of a table then
-#' failed to match itself: `ts == x` found no row for 83% of the values
-#' measured, and `>=` or `<` moved the boundary by a microsecond.
-#'
-#' Through `as.POSIXct(v)` with no `tz`, so that a `POSIXlt` (which is what
-#' `strptime()` returns) is read in its own zone. `as.POSIXct(v, tz = "UTC")`
-#' instead reinterprets its wall-clock fields *as* UTC, and moved
-#' `strptime("2024-06-01 09:00", tz = "America/New_York")` by four hours.
+#' A number written out in full, to the last digit that tells it from its neighbours
 #' @noRd
-iso_utc <- function(v) {
-  micros <- round(as.numeric(as.POSIXct(v)) * 1e6)
-  whole <- floor(micros / 1e6)
-  paste0(
-    format(.POSIXct(whole, tz = "UTC"), "%Y-%m-%dT%H:%M:%S", tz = "UTC"),
-    sprintf(".%06.0fZ", micros - whole * 1e6)
-  )
+json_number <- function(x) {
+  format(x, digits = 17L, scientific = FALSE, trim = TRUE)
 }
 
+#' A value to compare with, in the form that predicate.rs reads
+#'
+#' A date, a time and a number that JSON has no way to write go as `{"days": "20454.5"}`,
+#' with what they are in the key.
 #' @noRd
 json_scalar <- function(v, call = rlang::caller_env()) {
+  tagged <- function(tag, text) paste0('{"', tag, '":"', text, '"}')
   # Bytes, for a binary, fixed or uuid column: a raw vector is one value.
   if (is.raw(v)) {
-    return(paste0('{"bytes":"', paste(format(v), collapse = ""), '"}'))
+    return(tagged("bytes", paste(format(v), collapse = "")))
   }
   if (length(v) != 1L) {
     abort("Internal error: expected a scalar filter value.", call = call)
   }
-  # NaN and Inf are only meaningful for a plain double. bit64::integer64 is also
-  # a double underneath, and the int64 bit pattern of a large value can look like
-  # NaN, so classed values must not be tested this way.
-  bare_double <- is.double(v) && is.null(attr(v, "class"))
-  if (bare_double && is.nan(v)) {
+  # NaN is only meaningful for a plain double. bit64::integer64 is also a double
+  # underneath, and the int64 bit pattern of a large value can look like NaN, so
+  # classed values must not be tested this way.
+  if (is.double(v) && is.null(attr(v, "class")) && is.nan(v)) {
     abort(
       c(
         "A filter compared a column against NaN.",
@@ -527,50 +511,23 @@ json_scalar <- function(v, call = rlang::caller_env()) {
       call = call
     )
   }
-  # JSON has no token for an infinity, so letting one through would emit a
-  # document the Rust side cannot parse. A Date or a POSIXct can be infinite
-  # too, and format() spells that "Inf", which reached iceberg-rust as a date
-  # to parse and came back as "Can't parse date from string: Inf".
-  infinite <- if (bare_double) {
-    is.infinite(v)
-  } else if (inherits(v, "Date") || inherits(v, "POSIXt")) {
-    is.infinite(as.numeric(v))
-  } else {
-    FALSE
-  }
-  if (infinite) {
-    abort(
-      c(
-        "A filter compared a column against an infinite value.",
-        i = "An Iceberg literal cannot be infinite, so it cannot be pushed down.",
-        i = "Drop the bound, or apply it in R after icebergr_collect()."
-      ),
-      call = call
-    )
-  }
 
   if (inherits(v, "Date")) {
-    return(json_string(format(v, "%Y-%m-%d")))
+    # Not always whole: the mean of two dates often lies within a day.
+    return(tagged("days", json_number(as.numeric(v))))
   }
   if (inherits(v, "hms")) {
-    # A time of day as Iceberg spells one, to the microsecond.
-    micros <- round(as.numeric(v, units = "secs") * 1e6)
-    if (micros < 0 || micros >= 86400e6) {
-      abort("A filter compared a time column against a value outside a day.", call = call)
-    }
-    secs <- micros %/% 1e6
-    return(json_string(sprintf(
-      "%02d:%02d:%02d.%06d",
-      as.integer(secs %/% 3600), as.integer(secs %% 3600 %/% 60),
-      as.integer(secs %% 60), as.integer(micros %% 1e6)
-    )))
+    return(tagged("clock", json_number(round(as.numeric(v, units = "secs") * 1e6))))
   }
   if (inherits(v, "POSIXt")) {
-    return(json_string(iso_utc(v)))
+    # To the nearest microsecond, because the double nearest to one is as often just
+    # below it as above, and a time read from a table has to find its own row. Through
+    # as.POSIXct() without a zone, so that a POSIXlt is read in its own.
+    return(tagged("instant", json_number(round(as.numeric(as.POSIXct(v)) * 1e6))))
   }
   if (inherits(v, "integer64")) {
-    # As a digit string: an int64 beyond 2^53 cannot survive as a JSON number.
-    return(json_string(format(v, scientific = FALSE)))
+    # More digits than a JSON number has.
+    return(tagged("int64", format(v, scientific = FALSE)))
   }
   if (is.factor(v)) {
     return(json_string(as.character(v)))
@@ -582,13 +539,7 @@ json_scalar <- function(v, call = rlang::caller_env()) {
     return(json_string(v))
   }
   if (is.numeric(v)) {
-    if (is.integer(v)) {
-      return(format(v, scientific = FALSE))
-    }
-    if (v == trunc(v) && abs(v) <= 2^53) {
-      return(format(v, scientific = FALSE, trim = TRUE))
-    }
-    return(format(v, digits = 17, scientific = FALSE, trim = TRUE))
+    return(if (is.finite(v)) json_number(v) else tagged("number", json_number(v)))
   }
 
   abort(

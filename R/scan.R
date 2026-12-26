@@ -52,7 +52,9 @@
 #'
 #' `limit` is **not** pushed down: `iceberg-rust` has no row limit in its scan
 #' API, so the same files are planned and rows are counted as batches arrive.
-#' It bounds how much is decoded and converted, not how much is planned.
+#' It bounds how much is decoded and converted, not how much is planned. Whatever
+#' reads the scan gets that many rows, another table's [icebergr_append()] and an
+#' Arrow stream included.
 #'
 #' Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
 #' `is.na()`, `is.nan()` and `startsWith()`, and a boolean column on its own
@@ -75,7 +77,9 @@
 #' included, although Iceberg's rules for them differ: no comparison matches a
 #' `NaN`, `is.na()` is `TRUE` for one, `x == 0` matches `-0` as well as `0`, and
 #' `!(x %in% c(1, 2))` keeps the rows where `x` is `NA`, since `%in%` is never
-#' `NA` in R. The exception is an ordering comparison between strings, which
+#' `NA` in R. A value that the column's type cannot hold is compared as R does it:
+#' `id < 2.5` and `id < Inf` work on an `int` column, and `id == 2.5` matches
+#' nothing. The exception is an ordering comparison between strings, which
 #' follows Iceberg's byte order; that agrees with R only in the C locale.
 #'
 #' `startsWith()` is pushed down only against a `string` column, since Iceberg
@@ -429,10 +433,24 @@ scan_stream <- function(scan, for_r = TRUE) {
     row_group_filtering = TRUE,
     row_selection = TRUE,
     concurrency = if (is.null(scan$concurrency)) NULL else as.integer(scan$concurrency),
+    limit = if (is.null(scan$limit)) NULL else as.numeric(scan$limit),
     for_r = for_r,
     stream_addr = holder$addr
   )
   holder$stream
+}
+
+#' What a scan collects to, without its rows
+#' @noRd
+scan_prototype <- function(scan) {
+  holder <- new_stream()
+  rs_scan_prototype(
+    scan$tbl$ptr, scan$select, scan$snapshot_id, scan$branch, holder$addr
+  )
+  schema <- holder$stream$get_schema()
+  decimal <- check_decimal(getOption("icebergr.decimal", "double"))
+  ptype <- collect_ptype(schema, decimal = decimal)
+  if (is.null(ptype)) nanoarrow::convert_array_stream(holder$stream) else ptype
 }
 
 #' Materialise a scan or a table
@@ -479,7 +497,7 @@ icebergr_collect <- function(x, ...) {
 icebergr_collect.icebergr_scan <- function(x, ..., decimal = getOption("icebergr.decimal", "double")) {
   x <- check_scan(x)
   decimal <- check_decimal(decimal)
-  collect_stream(scan_stream(x), limit = x$limit, decimal = decimal)
+  collect_stream(scan_stream(x), decimal = decimal)
 }
 
 #' @rdname icebergr_collect
@@ -527,9 +545,6 @@ as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, 
 #' The stream carries Iceberg's own Arrow types: a `uuid` column stays
 #' `fixed_size_binary(16)`, which Arrow and DuckDB read natively and nanoarrow's
 #' R conversion does not. [icebergr_collect()] converts it for R.
-#'
-#' A scan's `limit` is not applied to the stream, which has no row limit of its
-#' own; stop reading when you have enough.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -592,29 +607,20 @@ icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
   }
   x <- check_scan(x)
   fun <- match.fun(fun)
-  as <- match.arg(as)
+  as <- rlang::arg_match(as)
   decimal <- check_decimal(decimal)
 
   stream <- scan_stream(x, for_r = as == "tibble")
   schema <- stream$get_schema()
-  ptype <- if (as == "tibble") collect_ptype(schema, decimal = decimal)
+  if (as == "tibble") {
+    note_decimal_precision(schema, decimal)
+    ptype <- collect_ptype(schema, decimal = decimal)
+  }
   out <- list()
-  seen <- 0
   repeat {
     array <- read_batches(stream$get_next())
     if (is.null(array)) break
-    if (!is.null(x$limit) && seen >= x$limit) break
-    batch <- if (as == "tibble") {
-      piece <- convert_batch(array, ptype)
-      if (!is.null(x$limit) && seen + nrow(piece) > x$limit) {
-        piece <- piece[seq_len(x$limit - seen), , drop = FALSE]
-      }
-      seen <- seen + nrow(piece)
-      tibble::as_tibble(canonicalise_utc(piece))
-    } else {
-      seen <- seen + array$length
-      array
-    }
+    batch <- if (as == "tibble") convert_batch(array, ptype) else array
     # list() so that a NULL result still takes its place.
     out[length(out) + 1L] <- list(fun(batch, ...))
   }

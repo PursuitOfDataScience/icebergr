@@ -203,8 +203,11 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
   check_string(location, "location")
   ident <- parse_identifier(table)
 
-  if (!is.data.frame(data) && !inherits(data, "nanoarrow_schema")) {
-    abort("`data` must be a data frame, or an Arrow schema.")
+  if (!is.data.frame(data)) {
+    data <- as_arrow_schema(data)
+    if (is.null(data)) {
+      abort("`data` must be a data frame, or an Arrow schema.")
+    }
   }
   if (!is.numeric(format_version) || length(format_version) != 1L ||
     !format_version %in% c(1, 2)) {
@@ -233,10 +236,19 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
   }
 
   columns <- if (is.data.frame(data)) names(data) else names(data$children)
+  if (!length(columns)) {
+    abort("`data` has no columns, and a table needs at least one.")
+  }
   partition_json <- partition_spec_json(partition_by, columns = columns)
   sort_json <- sort_order_json(sort_by, columns = columns)
   props <- check_named_chr(properties, "properties")
   check_table_properties(names(props), "properties")
+  if (identical(catalog$type, "rest")) {
+    # A request to create a table has no field for the version, so REST servers take it
+    # from this property, which iceberg-rust leaves out: a table asked for in version 1
+    # came back in version 2.
+    props <- c(props, "format-version" = as.character(as.integer(format_version)))
+  }
   overrides_json <- column_overrides_json(types, required, doc)
 
   # The schema object has to outlive the call: Rust only borrows it.
@@ -519,17 +531,27 @@ is_reserved_summary_key <- function(keys) {
 #'   `TRUE`, they are first added to the table as optional columns with
 #'   [icebergr_update_schema()], in a commit of their own, and the append
 #'   follows. With `FALSE` (the default), an unknown column is an error.
+#' @param cast What becomes of a value that the table's type cannot hold as it is:
+#'   `"exact"` (the default) refuses the append, `"lossy"` cuts off what does not
+#'   fit. See *Details*.
 #'
 #' @return An updated `icebergr_table` handle that sees the new snapshot. The
 #'   handle passed in is unchanged, so reassign it: `tbl <- icebergr_append(tbl, x)`.
 #'
 #' @details
 #' Columns are matched to the table by *name*, not position, so column order in
-#' `data` does not matter. Types are cast where they differ from the table's, a
-#' value the table's type cannot hold is an error rather than a silent `NA`, and
-#' a column the table does not have is an error rather than being dropped
-#' silently. A character column bound for a `uuid` column is parsed, and a
-#' malformed value is reported with its row.
+#' `data` does not matter. Types are cast where they differ from the table's, and
+#' a value that the table's type cannot hold as it is, is an error that names its
+#' column and row: 1.5 in an `int` column, 1.239 in a `decimal(9, 2)` one, a time of
+#' day in a `date` one, 2 in a `boolean` one. Two roundings are not a loss: a double
+#' in a `float` column, which is what that type means, and what arithmetic leaves
+#' behind, so that `0.1 + 0.2` is 0.3 in a `decimal` column. A column the table
+#' does not have is an error rather than being dropped silently.
+#'
+#' `cast = "lossy"` cuts off what does not fit instead. A number loses its fraction,
+#' or is rounded to the places of its `decimal` column; a time loses its time of day;
+#' any number but zero is `TRUE`. A value outside the range of its type is still an
+#' error, and so is text that does not say what the column holds.
 #'
 #' A partitioned table gets each row's partition values computed with the
 #' table's transforms, and one set of files per partition.
@@ -588,8 +610,10 @@ icebergr_append <- function(tbl,
                             compression = NULL,
                             properties = NULL,
                             max_partitions = 1000L,
-                            evolve = FALSE) {
+                            evolve = FALSE,
+                            cast = c("exact", "lossy")) {
   tbl <- live_table(tbl)
+  cast <- rlang::arg_match(cast)
   if (!is.null(compression)) {
     codecs <- c("zstd", "snappy", "gzip", "lz4", "uncompressed")
     if (!is.character(compression) || length(compression) != 1L ||
@@ -649,11 +673,15 @@ icebergr_append <- function(tbl,
   if (evolve && is.data.frame(data)) {
     extra <- setdiff(names(data), read_schema(tbl)$name)
     if (length(extra)) {
-      tbl <- icebergr_update_schema(tbl, add = data[0, extra, drop = FALSE])
+      tbl <- icebergr_update_schema(tbl, add = data[extra])
     }
   }
 
-  data <- sort_for_table(tbl, data)
+  from_r <- is.data.frame(data)
+  if (from_r) {
+    note_row_names(data)
+    data <- sort_for_table(tbl, data)
+  }
 
   before <- rs_table_current_snapshot(tbl$ptr)
 
@@ -668,7 +696,9 @@ icebergr_append <- function(tbl,
     # Whether the commit derives the next metadata file from the current one,
     # which only some catalogs do; see derives_next_metadata_location().
     catalog_kind = tbl$catalog$type,
-    max_partitions = as.integer(max_partitions)
+    max_partitions = as.integer(max_partitions),
+    lossy = cast == "lossy",
+    from_r = from_r
   ))
 
   # Reported from what Rust actually did rather than from nrow(data), which only
@@ -680,13 +710,26 @@ icebergr_append <- function(tbl,
   out
 }
 
+# Row names are not a column, and were dropped without a word: `mtcars` lost the names
+# of its cars.
+#' @noRd
+note_row_names <- function(data) {
+  if (is.character(attr(data, "row.names")) && !isTRUE(the$row_names_noted)) {
+    the$row_names_noted <- TRUE
+    rlang::inform(c(
+      "Row names are not written, since an Iceberg table has only columns.",
+      i = "To keep them, make them one with tibble::rownames_to_column()."
+    ))
+  }
+}
+
 # Order a data frame by the table's sort order, so the files icebergr writes
 # keep the promise the order makes. Strings sort by their bytes, as Iceberg
 # compares them, not by the session's collation; a stream is written as it
 # arrives.
 #' @noRd
 sort_for_table <- function(tbl, data) {
-  if (!is.data.frame(data) || nrow(data) < 2L) {
+  if (nrow(data) < 2L) {
     return(data)
   }
   order_spec <- rs_table_sort_order(tbl$ptr)
@@ -697,6 +740,9 @@ sort_for_table <- function(tbl, data) {
   }
   keys <- lapply(cols, function(col) {
     v <- data[[col]]
+    if (inherits(v, "POSIXlt")) {
+      v <- as.POSIXct(v)
+    }
     if (is.data.frame(v) || is.list(v)) {
       return(NULL)
     }
@@ -719,14 +765,15 @@ sort_for_table <- function(tbl, data) {
   }
   descending <- order_spec$direction == "desc"
   # na.last applies to the whole call, so NULLs-first on one key and last on
-  # another are honoured by ranking each key's NAs explicitly.
+  # another are honoured by ranking each key's NAs explicitly. NaN, which order()
+  # takes for NA as well, is Iceberg's largest number.
   ranked <- Map(function(v, desc, nulls) {
-    na_key <- is.na(v)
-    first <- nulls == "first"
-    list(if (first) !na_key else na_key, v)
+    nan <- if (is.double(v)) is.nan(v) else logical(length(v))
+    null <- is.na(v) & !nan
+    list(if (nulls == "first") !null else null, nan, v)
   }, keys, descending, order_spec$null_order)
   args <- unlist(ranked, recursive = FALSE)
-  decreasing <- as.vector(rbind(FALSE, descending))
+  decreasing <- as.vector(rbind(FALSE, descending, descending))
   idx <- do.call(order, c(args, list(method = "radix", decreasing = decreasing, na.last = TRUE)))
   out <- data[idx, , drop = FALSE]
   rownames(out) <- NULL
@@ -756,8 +803,8 @@ package_version_string <- function() {
 #'   `partition_by`, `sort_by`, `properties`, `types`, `required`, `doc`,
 #'   `format_version` and `location`. Ignored, with a warning, when it already
 #'   exists.
-#' @param compression,snapshot_properties,evolve Passed to [icebergr_append()]
-#'   as `compression`, `properties` and `evolve`.
+#' @param compression,snapshot_properties,evolve,cast Passed to [icebergr_append()]
+#'   as `compression`, `properties`, `evolve` and `cast`.
 #'
 #' @return An `icebergr_table` handle that sees the new rows.
 #'
@@ -778,9 +825,10 @@ package_version_string <- function() {
 #' @export
 icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "append"),
                            ..., compression = NULL, snapshot_properties = NULL,
-                           evolve = FALSE) {
+                           evolve = FALSE, cast = c("exact", "lossy")) {
   catalog <- live_catalog(catalog)
-  mode <- match.arg(mode)
+  mode <- rlang::arg_match(mode)
+  cast <- rlang::arg_match(cast)
   ident <- parse_identifier(table)
   exists <- rs_table_exists(catalog$ptr, ident$namespace, ident$name)
   create_args <- list(...)
@@ -816,7 +864,12 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
     if (!rs_namespace_exists(catalog$ptr, ident$namespace)) {
       icebergr_create_namespace(catalog, ident$namespace)
     }
-    prototype <- if (is.data.frame(data)) data[0, , drop = FALSE] else nanoarrow::infer_nanoarrow_schema(data)
+    # All of a data frame, and not its first no rows: what a list holds is seen in it.
+    prototype <- data
+    if (!is.data.frame(data)) {
+      data <- as_stream(data)
+      prototype <- data$get_schema()
+    }
     tbl <- do.call(icebergr_create_table, c(list(catalog, table, prototype), create_args))
   }
 
@@ -824,6 +877,7 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
     tbl, data,
     compression = compression,
     properties = snapshot_properties,
-    evolve = evolve
+    evolve = evolve,
+    cast = cast
   )
 }

@@ -79,6 +79,21 @@ test_that("a table can go back to a schema and a sort order that it had before",
   expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 4L, g = "b"))), 4)
 })
 
+test_that("a table has the format version that was asked for", {
+  on <- rest_server()
+  for (version in 1:2) {
+    name <- on$table(paste0("v", version))
+    icebergr_create_table(on$catalog, name, data.frame(id = 1L), format_version = version)
+    tbl <- icebergr_table(on$catalog, name)
+    expect_equal(summary(tbl)$format_version, version)
+    expect_false("format-version" %in% icebergr_properties(tbl)$name)
+    expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 1L))), 1)
+  }
+  tbl <- icebergr_upgrade_format(icebergr_table(on$catalog, on$table("v1")), 2)
+  expect_equal(summary(tbl)$format_version, 2L)
+  expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 2L))), 2)
+})
+
 test_that("namespaces inside namespaces hold tables", {
   on <- rest_server()
   inner <- on$table("inner")

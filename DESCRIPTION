@@ -37,7 +37,7 @@ Roxygen: list(markdown = TRUE)
 Depends:
     R (>= 4.2)
 Imports:
-    nanoarrow (>= 0.8.0),
+    nanoarrow (>= 0.10.0),
     rlang (>= 1.1.0),
     tibble,
     utils

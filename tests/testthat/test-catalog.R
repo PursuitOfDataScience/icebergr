@@ -23,7 +23,7 @@ test_that("a REST catalog requires a uri", {
 
 test_that("there is no hadoop catalog, and the error says what to use", {
   # iceberg-rust does not implement one, so promising it would be a lie.
-  expect_error(icebergr_catalog("hadoop"), "'arg' should be one of")
+  expect_error(icebergr_catalog("hadoop"), "must be one of")
 })
 
 test_that("namespaces can be created, listed and nested", {

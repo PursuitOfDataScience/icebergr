@@ -35,3 +35,42 @@ test_that("head() and limit read only as much as asked", {
   expect_equal(nrow(icebergr_collect(head(tbl, 3))), 3L)
   expect_equal(nrow(icebergr_collect(head(icebergr_scan(tbl, limit = 2), 5))), 2L)
 })
+
+test_that("whatever reads a limited scan gets that many rows", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.from", data.frame(id = 1:20))
+  tbl <- icebergr_append(tbl, data.frame(id = 21:40))
+  rows <- function(stream) sum(vapply(nanoarrow::collect_array_stream(stream), function(a) a$length, 1))
+  for (limit in c(0, 1, 5, 20, 23, 40, 41, 1e12)) {
+    want <- min(limit, 40)
+    scan <- icebergr_scan(tbl, limit = limit, batch_size = 7)
+    expect_equal(nrow(icebergr_collect(scan)), want)
+    expect_equal(rows(nanoarrow::as_nanoarrow_array_stream(scan)), want)
+    for (as in c("arrow", "tibble")) {
+      sizes <- unlist(icebergr_scan_batches(scan, function(b) if (as == "arrow") b$length else nrow(b), as = as))
+      expect_equal(sum(sizes), want)
+      expect_true(all(sizes > 0))
+    }
+    if (limit > 0) {
+      copy <- icebergr_write(catalog, paste0("db.to", format(limit, scientific = FALSE)), scan)
+      expect_equal(icebergr_count(copy), want)
+    }
+  }
+})
+
+test_that("a table can be made from a scan, with the types it has", {
+  catalog <- local_directory_catalog()
+  from <- icebergr_write(catalog, "db.from",
+    data.frame(id = c("f79c3e09-677c-4bbd-a479-3f349cb785e7", NA), amount = c(1.25, NA), n = 1:2),
+    types = c(id = "uuid", amount = "decimal(38, 2)"), required = "n"
+  )
+  to <- icebergr_write(catalog, "db.to", from)
+  expect_equal(icebergr_schema(to)$type, c("uuid", "decimal(38, 2)", "int"))
+  expect_equal(icebergr_schema(to)$required, c(FALSE, FALSE, TRUE))
+  expect_equal(icebergr_collect(to, decimal = "character"), icebergr_collect(from, decimal = "character"))
+  # A stream can be read once. The second time there is nothing in it.
+  stream <- nanoarrow::as_nanoarrow_array_stream(from)
+  to <- icebergr_append(to, stream)
+  expect_equal(icebergr_count(to), 4)
+  expect_error(icebergr_append(to, stream), "released|already")
+})

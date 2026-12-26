@@ -1,0 +1,371 @@
+# Every type at the edges of what it holds, everywhere that a value can be, and what
+# becomes of a value that a column cannot hold.
+
+# The rows in the order they were written, which a table does not promise.
+collect_in_order <- function(tbl, ...) {
+  got <- icebergr_collect(tbl, ...)
+  got[order(got$row), setdiff(names(got), "row"), drop = FALSE]
+}
+
+# Every element twice, in place.
+rep_each <- function(x) {
+  i <- rep(seq_len(NROW(x)), each = 2L)
+  if (is.data.frame(x)) x[i, , drop = FALSE] else x[i]
+}
+
+test_that("every value of every type comes back as it was, wherever it is", {
+  catalog <- local_directory_catalog()
+  all <- edge_values()
+  for (type in names(all)) {
+    x <- all[[type]]
+    n <- length(x)
+    d <- tibble::tibble(
+      row = seq_len(n),
+      plain = x,
+      struct = tibble::tibble(a = x, b = tibble::tibble(c = rev(x))),
+      list = lapply(row, function(i) if (i %% 2) x[seq_len(i)] else if (i == 2) NULL else x[0]),
+      nested = lapply(row, function(i) list(x[i], NULL, x)),
+      structs = lapply(row, function(i) if (i == 1) NULL else data.frame(v = x)),
+      pairs = lapply(row, function(i) tibble::tibble(key = c("one", "all"), value = list(x[i], x)))
+    )
+    tbl <- icebergr_write(catalog, paste0("db.", type), d)
+    expect_equal(
+      icebergr_schema(tbl)$type[-1],
+      gsub("T", type, fixed = TRUE, c(
+        "T", "struct<a: T, b: struct<c: T>>", "list<T>", "list<list<T>>", "list<struct<v: T>>",
+        "list<struct<key: string, value: list<T>>>"
+      ))
+    )
+    got <- collect_in_order(tbl)
+    for (col in names(got)) expect_same(got[[col]], d[[col]], info = paste(type, col))
+
+    # What came back goes in again.
+    tbl <- icebergr_append(tbl, icebergr_collect(tbl))
+    got <- collect_in_order(tbl)
+    for (col in names(got)) {
+      expect_same(got[[col]], rep_each(d[[col]]), info = paste(type, col, "again"))
+    }
+  }
+})
+
+test_that("a column is written as the type that its table was made with", {
+  # Two functions find it, one without converting anything.
+  formats <- function(schema) c(schema$format, unlist(lapply(unname(schema$children), formats)))
+  for (x in edge_values()) {
+    d <- tibble::tibble(plain = x, struct = tibble::tibble(a = x), list = lapply(seq_along(x), function(i) x[i]))
+    d$structs <- lapply(seq_along(x), function(i) d[i, ])
+    before <- icebergr:::column_schema(d, "", NULL)
+    after <- nanoarrow::infer_nanoarrow_schema(icebergr:::column_array(d, "", NULL))
+    expect_identical(formats(before), formats(after))
+  }
+})
+
+test_that("a map holds any type, and comes back as pairs", {
+  catalog <- local_directory_catalog()
+  icebergr_create_namespace(catalog, "db")
+  int32 <- nanoarrow::na_int32
+  for (type in names(edge_values())) {
+    x <- edge_values()[[type]]
+    pairs <- tibble::tibble(key = as.character(seq_along(x)), value = x)
+    d <- tibble::tibble(row = 1:3, m = list(pairs, NULL, pairs[0, ]))
+    schema <- nanoarrow::na_struct(list(
+      row = int32(),
+      m = nanoarrow::na_map(nanoarrow::na_string(nullable = FALSE), icebergr:::column_schema(x, "x", NULL))
+    ))
+    tbl <- icebergr_append(icebergr_create_table(catalog, paste0("db.", type), schema), d)
+    expect_equal(icebergr_schema(tbl)$type[[2L]], paste0("map<string, ", type, ">"))
+    expect_same(collect_in_order(tbl)$m, d$m, info = type)
+  }
+})
+
+test_that("every value of the types that R has no vector for comes back as it was", {
+  catalog <- local_directory_catalog()
+  float <- c(0, -0, 1.5, 2^-149, 2^127, -2^127, Inf, -Inf, NaN, NA)
+  exact <- c("0.0000000000", "-0.0000000001", "9999999999999999999999999999.9999999999", "-1.5000000000", NA)
+  uuid <- c("00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff", NA)
+  wall <- .POSIXct(c(0, -1e-6, 1790000000.123456, 253402300799, NA), tz = "UTC")
+  given <- list(
+    float = float, "decimal(38, 10)" = exact, "decimal(1, 0)" = c("-9", "0", "9", NA),
+    uuid = uuid, timestamp = wall
+  )
+  if (requireNamespace("blob", quietly = TRUE)) {
+    given[["fixed[2]"]] <- blob::blob(as.raw(c(0, 0)), as.raw(c(255, 255)), NULL)
+  }
+  for (type in names(given)) {
+    d <- tibble::tibble(row = seq_along(given[[type]]), x = given[[type]])
+    tbl <- icebergr_write(catalog, paste0("db.t", match(type, names(given))), d, types = c(x = type))
+    expect_same(collect_in_order(tbl, decimal = "character")$x, d$x, info = type)
+    tbl <- icebergr_append(tbl, icebergr_collect(tbl, decimal = "character"))
+    expect_same(collect_in_order(tbl, decimal = "character")$x, rep_each(d$x), info = type)
+  }
+})
+
+test_that("a filter on any type keeps the rows that R would, whatever the bound", {
+  catalog <- local_directory_catalog()
+  # R compares text as the locale says and Iceberg by its bytes, which is the C locale.
+  withr::local_collate("C")
+  all <- edge_values()
+  for (type in setdiff(names(all), c("boolean", "binary"))) {
+    x <- all[[type]]
+    d <- tibble::tibble(row = seq_along(x), x = x)
+    # One file for each value, so that the statistics of files decide as well as the rows.
+    tbl <- icebergr_write(catalog, paste0("db.", type), d[1, ])
+    for (i in seq_along(x)[-1]) tbl <- icebergr_append(tbl, d[i, ])
+    ids <- function(...) sort(icebergr_collect(icebergr_scan(tbl, ..., select = "row"))$row)
+    # No bound can be infinite, and none missing.
+    bounds <- if (is.double(x) && type != "long") x[is.finite(x)] else x[!is.na(x)]
+    if (type == "date") bounds <- c(bounds, bounds + 0.5)
+    for (i in seq_along(bounds)) {
+      v <- bounds[i]
+      for (op in c("==", "!=", "<", "<=", ">", ">=")) {
+        f <- get(op)
+        filter <- rlang::call2(op, quote(x), v)
+        expect_identical(
+          ids(filter = !!filter), d$row[which(f(x, v))],
+          info = paste(type, op, format(v))
+        )
+        expect_identical(
+          ids(filter = !(!!filter)), d$row[which(!f(x, v))],
+          info = paste(type, "not", op, format(v))
+        )
+      }
+    }
+    some <- bounds[c(1L, length(bounds))]
+    expect_identical(ids(filter = x %in% !!some), d$row[x %in% some], info = type)
+    expect_identical(ids(filter = !(x %in% !!some)), d$row[!x %in% some], info = type)
+    expect_identical(ids(filter = is.na(x)), d$row[is.na(x)], info = type)
+  }
+})
+
+test_that("a double is found by its own value, whatever its digits", {
+  # The JSON between R and Rust was read to within its last digit, so that one double in
+  # five became the number next to it, and `x == 0.30490678913` did not find its own row.
+  withr::local_seed(20261226)
+  x <- c(stats::runif(500), stats::rnorm(500) * 10^stats::runif(500, -30, 30))
+  tbl <- seed_table(local_namespace(), "db.t", data.frame(row = seq_along(x), x = x))
+  ids <- function(...) sort(icebergr_collect(icebergr_scan(tbl, ..., select = "row"))$row)
+  expect_equal(ids(filter = x %in% !!x), seq_along(x))
+  for (i in c(1:10, 501:510)) {
+    expect_equal(ids(filter = x == !!x[[i]]), i)
+    expect_equal(ids(filter = x < !!x[[i]]), which(x < x[[i]]))
+  }
+})
+
+test_that("a bound that the column cannot hold is where R puts it", {
+  catalog <- local_directory_catalog()
+  # 0.1 is not among the numbers that a float holds, and R reads what it holds as doubles.
+  d <- data.frame(
+    row = 1:5, int = c(-2L, 0L, 1L, .Machine$integer.max, NA), float = c(0.1, 0.5, -0.1, Inf, NA),
+    amount = c(-1.25, 0, 1.23, 1.24, NA)
+  )
+  tbl <- icebergr_write(catalog, "db.t", d, types = c(float = "float", amount = "decimal(5, 2)"))
+  back <- icebergr_collect(tbl)
+  back <- back[order(back$row), ]
+  bounds <- c(-Inf, -1e300, -3e9, -1.5, -0.1, 0.1, 0.5, 1.235, 1.24, 3e9, 1e300, Inf)
+  for (col in c("int", "float", "amount")) {
+    for (v in bounds) {
+      for (op in c("==", "!=", "<", "<=", ">", ">=")) {
+        filter <- rlang::call2(op, as.name(col), v)
+        expect_identical(
+          sort(icebergr_collect(icebergr_scan(tbl, filter = !!filter))$row),
+          back$row[which(eval(filter, back))],
+          info = deparse1(filter)
+        )
+      }
+    }
+    set <- call("%in%", as.name(col), bounds)
+    expect_identical(
+      sort(icebergr_collect(icebergr_scan(tbl, filter = !!set))$row),
+      back$row[eval(set, back)],
+      info = deparse1(set)
+    )
+  }
+  # Dates and times can be open-ended too.
+  d <- data.frame(row = 1:2, day = as.Date("2026-01-01") + 0:1, at = as.POSIXct("2026-01-01", tz = "UTC") + 0:1)
+  tbl <- icebergr_write(catalog, "db.u", d)
+  kept <- function(...) sort(icebergr_collect(icebergr_scan(tbl, ...))$row)
+  expect_equal(kept(filter = day < as.Date(Inf) & at > .POSIXct(-Inf)), 1:2)
+  expect_equal(kept(filter = day >= as.Date(Inf) | at == .POSIXct(Inf)), integer())
+})
+
+test_that("times come back to the microsecond, and equal to what was written", {
+  skip_if_not_installed("hms")
+  withr::local_seed(16)
+  # The double nearest to a microsecond is as often below it as above, and one that was
+  # cut off came back a microsecond early.
+  n <- 20000L
+  d <- data.frame(
+    row = seq_len(n),
+    at = .POSIXct((1.7e15 + sample(1e13, n)) / 1e6, tz = "UTC"),
+    clock = hms::hms(sample(86400e6, n) / 1e6 - 1e-6)
+  )
+  got <- collect_in_order(seed_table(local_namespace(), "db.t", d))
+  expect_identical(got$at, d$at)
+  expect_identical(as.numeric(got$clock), round(as.numeric(d$clock) * 1e6) / 1e6)
+  # More digits than microseconds have go to the nearest one.
+  late <- data.frame(row = 1:2, at = .POSIXct(c(0.9999996, 0.9999994), tz = "UTC"))
+  got <- collect_in_order(seed_table(local_namespace(), "db.t", late))
+  expect_equal(as.numeric(got$at), c(1, 0.999999), tolerance = 0)
+})
+
+test_that("any name can be a column's", {
+  catalog <- local_directory_catalog()
+  names <- c(
+    "row", "a.b", "a b", " a", "a-b", "a/b", "a=b", "a%20b", "a`b", "a\"b", "a\\b", "a\nb", "1a", "if", "TRUE",
+    "NA", "NULL", "...", "A", "a", "_file", "\u00e9t\u00e9", "\u65e5\u672c", "\U0001f600"
+  )
+  d <- as.data.frame(lapply(seq_along(names), function(i) 1:3 * i))
+  names(d) <- names
+  tbl <- icebergr_write(catalog, "db.t", d)
+  expect_equal(icebergr_schema(tbl)$name, names)
+  expect_equal(as.data.frame(collect_in_order(tbl)), d[-1], ignore_attr = TRUE)
+  for (i in seq_along(names)) {
+    name <- names[[i]]
+    got <- icebergr_collect(icebergr_scan(tbl, filter = .data[[name]] == !!(2L * i), select = name))
+    expect_identical(as.list(got), stats::setNames(list(2L * i), name))
+  }
+  # The same names one level down, where a dot separates a column from its fields.
+  nested <- tibble::tibble(row = 1:3, s = d[-1])
+  tbl <- icebergr_write(catalog, "db.nested", nested)
+  expect_equal(as.data.frame(collect_in_order(tbl)$s), d[-1], ignore_attr = TRUE)
+  sorted <- d[3:1, ]
+  tbl <- icebergr_write(catalog, "db.sorted", sorted, sort_by = c("a.b", "desc(`a b`)", "_file"))
+  expect_equal(icebergr_collect(tbl)$row, 1:3)
+})
+
+test_that("every data frame that comes with R goes in and comes back", {
+  catalog <- local_directory_catalog()
+  known <- utils::data(package = "datasets")$results[, "Item"]
+  frames <- list()
+  for (name in unique(sub(" .*", "", known))) {
+    x <- get(name, envir = asNamespace("datasets"))
+    if (is.data.frame(x)) frames[[name]] <- x
+  }
+  expect_gt(length(frames), 40L)
+  for (name in names(frames)) {
+    x <- frames[[name]]
+    want <- lapply(as.list(x), function(col) {
+      if (is.factor(col)) {
+        as.character(col)
+      } else if (inherits(col, "ts")) {
+        as.vector(col)
+      } else {
+        col
+      }
+    })
+    # A matrix is no column.
+    if (any(vapply(x, is.matrix, NA))) {
+      expect_error(icebergr_write(catalog, paste0("db.", name), x), "is a matrix", info = name)
+      next
+    }
+    got <- suppressMessages(icebergr_collect(icebergr_write(catalog, paste0("db.", name), x)))
+    expect_equal(as.list(got), want, ignore_attr = TRUE, info = name)
+  }
+})
+
+test_that("a column that Iceberg has no type for is refused by its name, before anything is written", {
+  catalog <- local_directory_catalog()
+  icebergr_create_namespace(catalog, "db")
+  refused <- function(x, ...) {
+    d <- tibble::tibble(row = seq_len(NROW(x)), bad = x)
+    expect_error(icebergr_write(catalog, "db.t", d), ..., fixed = TRUE)
+    # And one level down, by its whole name.
+    nested <- tibble::tibble(row = seq_len(NROW(x)), s = tibble::tibble(bad = x))
+    expect_error(icebergr_write(catalog, "db.t", nested), "`s.bad`", fixed = TRUE)
+  }
+  labelled <- structure(c(1, 2), labels = c(no = 1, yes = 2), class = c("haven_labelled", "vctrs_vctr", "double"))
+  refused(labelled, "haven::as_factor()")
+  refused(matrix(1:4, 2), "Column `bad` is a matrix")
+  refused(array(1:8, c(2, 2, 2)), "is a matrix")
+  refused(c(1i, 2), "is complex")
+  refused(as.raw(1:2), "a list of raw vectors")
+  refused(as.difftime(1:2, units = "hours"), "Iceberg has no duration type")
+  refused(numeric_version(c("1.2", "1.10")), "of class numeric_version")
+  refused(data.frame(row.names = 1:2), "without columns")
+  refused(list(1, "a"), "whose elements are of different types: double, character")
+  refused(list(mean, 1), "not vectors")
+  refused(list(data.frame(a = 1), data.frame(b = 1)), "do not all have the same columns")
+  refused(list(NULL, NULL), "it holds nothing but NULL")
+  expect_false(icebergr_table_exists(catalog, "db.t"))
+
+  expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", "a"))), "more than one column named \"a\"")
+  expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", ""))), "Column 2 of the data has no name")
+  expect_error(icebergr_write(catalog, "db.t", data.frame()), "has no columns")
+  expect_false(icebergr_table_exists(catalog, "db.t"))
+
+  # Values of a type that Iceberg has, beyond those that it can store.
+  refused(as.Date(c(1, Inf)), "an infinite date (row 2)")
+  icebergr_drop_table(catalog, "db.t", purge = TRUE)
+  refused(.POSIXct(c(-Inf, 0)), "an infinite time (row 1)")
+  icebergr_drop_table(catalog, "db.t", purge = TRUE)
+  refused(.POSIXct(c(0, 1e13)), "beyond those that Iceberg can store (row 2)")
+  icebergr_drop_table(catalog, "db.t", purge = TRUE)
+  refused(as.Date(c(0, 3e9)), "beyond those that Iceberg can store (row 2)")
+  expect_equal(parquet_files(catalog), character())
+})
+
+test_that("something that is not data is told apart from data", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(a = 1L))
+  for (x in list(1:3, NULL, list(a = 1L), "a", mean, matrix(1:2), quote(a))) {
+    expect_error(icebergr_append(tbl, x), "rows come from a data frame or an Arrow stream", info = deparse1(x))
+    expect_error(icebergr_write(catalog, "db.u", x), "rows come from a data frame or an Arrow stream")
+  }
+  unknown <- structure(list(), class = "unheard_of")
+  expect_error(icebergr_append(tbl, unknown), "of class unheard_of")
+  expect_error(icebergr_create_table(catalog, "db.u", 1:3), "a data frame, or an Arrow schema")
+  expect_false(icebergr_table_exists(catalog, "db.u"))
+})
+
+test_that("a value that does not fit is refused, or cut off when that is asked for", {
+  catalog <- local_directory_catalog()
+  types <- c(n = "int", d = "date", amount = "decimal(9, 2)")
+  good <- data.frame(n = 1L, d = as.Date("2026-01-01"), amount = 0.1 + 0.2)
+  tbl <- icebergr_write(catalog, "db.t", good, types = types["amount"])
+  bad <- data.frame(n = c(1, 2.5), d = .POSIXct(c(0, 86399), tz = "UTC"), amount = c(1, 1.239))
+  files <- parquet_files(catalog)
+  one <- function(col) {
+    x <- data.frame(n = 1:2, d = as.Date("2026-01-01"), amount = 1)
+    x[[col]] <- bad[[col]]
+    x
+  }
+  err <- expect_error(icebergr_append(tbl, one("n")), "\"n\" is int in the table, which cannot hold 2.5 exactly (row 2)", fixed = TRUE)
+  expect_match(conditionMessage(err), "cast = \"lossy\"", fixed = TRUE)
+  expect_error(icebergr_append(tbl, one("d")), "\"d\" is date in the table, which cannot hold 1970-01-01T23:59:59Z exactly (row 2)", fixed = TRUE)
+  expect_error(icebergr_append(tbl, one("amount")), "\"amount\" is decimal(9, 2) in the table, which cannot hold 1.239 exactly (row 2)", fixed = TRUE)
+  expect_equal(parquet_files(catalog), files)
+
+  tbl <- icebergr_append(tbl, bad, cast = "lossy")
+  got <- icebergr_collect(tbl, decimal = "character")
+  expect_equal(got$n[got$n > 1], 2L)
+  expect_equal(sort(got$d), as.Date(c("1970-01-01", "1970-01-01", "2026-01-01")))
+  expect_setequal(got$amount, c("0.30", "1.00", "1.24"))
+  # Out of range is not a matter of digits.
+  expect_error(icebergr_append(tbl, data.frame(n = 3e9, d = good$d, amount = 1), cast = "lossy"), "cannot hold 3000000000")
+  expect_error(icebergr_append(tbl, good, cast = "round"), "`cast` must be one of")
+  tbl <- icebergr_write(catalog, "db.t", bad, cast = "lossy")
+  expect_equal(icebergr_count(tbl), 5)
+})
+
+test_that("a column of lists needs no vctrs, and a factor's labels are what is stored", {
+  catalog <- local_directory_catalog()
+  d <- tibble::tibble(
+    row = 1:3,
+    films = list(c("A New Hope", "Return"), character(), NULL),
+    size = factor(c("L", "S", NA), levels = c("S", "L"), ordered = TRUE),
+    sizes = list(factor("b"), factor(c("a", NA)), factor())
+  )
+  got <- collect_in_order(icebergr_write(catalog, "db.t", d))
+  expect_same(got$films, d$films)
+  expect_equal(got$size, c("L", "S", NA))
+  expect_same(got$sizes, list("b", c("a", NA), character()))
+})
+
+test_that("row names are not written, and that is said once", {
+  withr::defer(assign("row_names_noted", NULL, envir = icebergr:::the))
+  assign("row_names_noted", NULL, envir = icebergr:::the)
+  catalog <- local_directory_catalog()
+  expect_message(tbl <- icebergr_write(catalog, "db.t", datasets::mtcars), "rownames_to_column")
+  expect_no_message(icebergr_append(tbl, datasets::mtcars))
+  expect_equal(names(icebergr_collect(tbl)), names(datasets::mtcars))
+})

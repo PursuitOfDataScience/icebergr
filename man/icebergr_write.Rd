@@ -12,7 +12,8 @@ icebergr_write(
   ...,
   compression = NULL,
   snapshot_properties = NULL,
-  evolve = FALSE
+  evolve = FALSE,
+  cast = c("exact", "lossy")
 )
 }
 \arguments{
@@ -33,8 +34,8 @@ and appends either way; \code{"create"} requires that it does not exist yet;
 \code{format_version} and \code{location}. Ignored, with a warning, when it already
 exists.}
 
-\item{compression, snapshot_properties, evolve}{Passed to \code{\link[=icebergr_append]{icebergr_append()}}
-as \code{compression}, \code{properties} and \code{evolve}.}
+\item{compression, snapshot_properties, evolve, cast}{Passed to \code{\link[=icebergr_append]{icebergr_append()}}
+as \code{compression}, \code{properties}, \code{evolve} and \code{cast}.}
 }
 \value{
 An \code{icebergr_table} handle that sees the new rows.

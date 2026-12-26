@@ -67,7 +67,7 @@ test_that("a failure in a later batch leaves no data files behind", {
   # written; 3e9 does not fit, and the third batch's cast refuses it.
   batch <- function(x) nanoarrow::as_nanoarrow_array(data.frame(id = x))
   stream <- nanoarrow::basic_array_stream(list(batch(c(1, 2, 3)), batch(c(4, 5, 6)), batch(3e9)))
-  expect_error(icebergr_append(tbl, stream), "cannot be reconciled")
+  expect_error(icebergr_append(tbl, stream), "\"id\" is int in the table, which cannot hold 3000000000 (row 7)", fixed = TRUE)
   expect_equal(parquet_files(catalog), before)
   expect_equal(nrow(icebergr_snapshots(icebergr_reload(tbl))), 1L)
 })

@@ -1,4 +1,4 @@
-//! Arrow types R cannot hold, converted to ones it can, and back.
+//! Arrow types R cannot hold, converted to ones it can.
 //!
 //! iceberg-rust reads Iceberg `uuid` and `fixed[n]` columns as Arrow
 //! `FixedSizeBinary`, and nanoarrow has no R conversion for that type at all:
@@ -14,14 +14,10 @@
 //! every Arrow consumer reads that encoding, and it is an artefact of how
 //! iceberg-rust builds a constant column rather than a type Iceberg defines, so
 //! it is decoded to the plain values type on both paths.
-//!
-//! On the way in, a character column bound for a `uuid` column is parsed, and a
-//! malformed value refuses the append before anything is written.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow_array::builder::FixedSizeBinaryBuilder;
 use arrow_array::cast::AsArray;
 use arrow_array::{
     Array, ArrayRef, LargeListArray, ListArray, MapArray, RecordBatch, StringArray, StructArray,
@@ -273,34 +269,6 @@ fn uuid_to_strings(array: &ArrayRef) -> Result<ArrayRef, ArrowError> {
     Ok(Arc::new(out))
 }
 
-/// Parse a string column into the 16-byte form of Iceberg's `uuid`.
-///
-/// Every value is checked, and the first that is not a uuid is reported with
-/// its row, so a typo refuses the append rather than writing garbage bytes.
-pub fn strings_to_uuid(array: &ArrayRef, column: &str) -> Result<ArrayRef, String> {
-    let strings = arrow_cast::cast(array, &DataType::Utf8).map_err(|e| e.to_string())?;
-    let strings = strings.as_string::<i32>();
-    let mut builder = FixedSizeBinaryBuilder::with_capacity(strings.len(), 16);
-    for i in 0..strings.len() {
-        if strings.is_null(i) {
-            builder.append_null();
-            continue;
-        }
-        let text = strings.value(i);
-        let parsed = uuid::Uuid::parse_str(text.trim()).map_err(|_| {
-            format!(
-                "column {column:?} is a uuid column, and row {} holds {text:?}, which is \
-                 not a uuid",
-                i + 1
-            )
-        })?;
-        builder
-            .append_value(parsed.as_bytes())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(Arc::new(builder.finish()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,21 +403,5 @@ mod tests {
             assert_eq!(files.value(4), "b.parquet");
             assert_eq!(out.schema().field(0).data_type(), &DataType::Utf8);
         }
-    }
-
-    #[test]
-    fn a_malformed_uuid_names_its_row() {
-        let col: ArrayRef = Arc::new(StringArray::from(vec![
-            Some("f79c3e09-677c-4bbd-a479-3f349cb785e7"),
-            None,
-            Some("not-a-uuid"),
-        ]));
-        let err = strings_to_uuid(&col, "id").unwrap_err();
-        assert!(err.contains("row 3"), "{err}");
-        let ok: ArrayRef = Arc::new(StringArray::from(vec![Some(
-            "F79C3E09677C4BBDA4793F349CB785E7",
-        )]));
-        let parsed = strings_to_uuid(&ok, "id").unwrap();
-        assert_eq!(parsed.as_fixed_size_binary().value(0)[0], 0xf7);
     }
 }

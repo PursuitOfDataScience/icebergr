@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use arrow_array::RecordBatchIterator;
 use arrow_schema::{Field, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::TryStreamExt;
@@ -189,6 +190,7 @@ fn rs_scan_to_stream(
     row_group_filtering: bool,
     row_selection: bool,
     concurrency: Nullable<i32>,
+    limit: Nullable<f64>,
     for_r: bool,
     stream_addr: &str,
 ) -> RResult<()> {
@@ -216,9 +218,30 @@ fn rs_scan_to_stream(
         block_on(scan.to_arrow(options)).map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, &at)?;
     let converter = ForR::new(tbl.schema_at(&at)?.as_ref(), for_r);
-    let reader = BlockingBatchReader::new(stream, fallback, Some(converter))?;
+    // A double, because R's integers stop at 2^31. R has checked that it is a count.
+    let limit = limit.into_option().map(|n| n as usize);
+    let reader = BlockingBatchReader::new(stream, fallback, Some(converter), limit)?;
 
     export_reader(stream_addr, Box::new(reader))
+}
+
+/// The columns that a scan returns, as a stream without a row in it, for R to convert
+/// as it converts one that has rows: what class a column gets is for R to say.
+#[extendr]
+fn rs_scan_prototype(
+    tbl: ExternalPtr<RTable>,
+    select: Nullable<Vec<String>>,
+    snapshot_id: Nullable<String>,
+    branch: Nullable<String>,
+    stream_addr: &str,
+) -> RResult<()> {
+    let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
+    let schema = fallback_schema(&tbl, &select.into_option(), &at)?;
+    let schema = ForR::new(tbl.schema_at(&at)?.as_ref(), true).convert_schema(&schema);
+    export_reader(
+        stream_addr,
+        Box::new(RecordBatchIterator::new(std::iter::empty(), schema)),
+    )
 }
 
 /// The planned file list for a scan, without reading any data.
@@ -341,5 +364,6 @@ fn rs_scan_plan(
 extendr_module! {
     mod scan;
     fn rs_scan_to_stream;
+    fn rs_scan_prototype;
     fn rs_scan_plan;
 }

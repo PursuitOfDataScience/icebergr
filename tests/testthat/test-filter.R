@@ -138,44 +138,42 @@ test_that("control characters are escaped rather than emitted raw", {
   expect_equal(js(label == "a\fb"), '{"op":"eq","col":"label","value":"a\\fb"}')
 })
 
-test_that("infinite and NaN bounds are refused, not turned into invalid JSON", {
+test_that("an infinite bound is written as JSON can hold it, and NaN is refused", {
   # "Inf" and "NaN" are not JSON tokens; emitting them fails obscurely in Rust.
-  expect_error(js(amount < Inf), "infinite")
-  expect_error(js(amount > -Inf), "infinite")
+  expect_equal(js(amount < Inf), '{"op":"lt","col":"amount","value":{"number":"Inf"}}')
+  expect_equal(js(amount > -Inf), '{"op":"gt","col":"amount","value":{"number":"-Inf"}}')
+  expect_equal(js(day < as.Date(Inf)), '{"op":"lt","col":"day","value":{"days":"Inf"}}')
+  forever <- .POSIXct(-Inf, tz = "UTC")
+  expect_equal(js(ts > forever), '{"op":"gt","col":"ts","value":{"instant":"-Inf"}}')
   expect_error(js(amount == NaN), "NaN")
   expect_error(js(amount == NaN), "is.nan")
-  # A Date or a POSIXct can be infinite as well. format() spells one "Inf",
-  # which used to reach iceberg-rust as a date to parse.
-  never <- as.Date(Inf)
-  expect_error(js(day < never), "infinite")
-  forever <- .POSIXct(-Inf, tz = "UTC")
-  expect_error(js(ts > forever), "infinite")
-  # A finite one is unaffected.
-  expect_equal(js(day < as.Date("2024-01-02")), '{"op":"lt","col":"day","value":"2024-01-02"}')
 })
 
-test_that("dates and timestamps are sent as unambiguous ISO-8601", {
+test_that("a number is written to its last digit", {
+  number <- function(x) sub('.*"value":(.*)}$', "\\1", filter_to_json(list(op = "eq", col = "x", value = x)))
+  for (x in c(0.1 + 0.2, 1 / 3, 1e-7, 1e22, 123456789012345678, .Machine$double.xmax, 2^-1074)) {
+    expect_identical(as.numeric(number(x)), x)
+  }
+})
+
+test_that("dates and times are counts since 1970, whatever the zone", {
   expect_equal(
     js(day == as.Date("2024-03-01")),
-    '{"op":"eq","col":"day","value":"2024-03-01"}'
+    '{"op":"eq","col":"day","value":{"days":"19783"}}'
   )
-  # Normalised to UTC and marked with Z, so the comparison zone is explicit.
-  out <- js(ts > as.POSIXct("2024-03-01 12:00:00", tz = "UTC"))
-  expect_match(out, '"value":"2024-03-01T12:00:00\\.0*Z"')
-})
-
-test_that("a timestamp in a non-UTC zone is converted, not relabelled", {
-  ts_est <- as.POSIXct("2024-03-01 07:00:00", tz = "America/New_York")
-  out <- js(ts > ts_est)
-  # 07:00 EST is 12:00 UTC.
-  expect_match(out, '"value":"2024-03-01T12:00:00')
+  # A date can lie within a day.
+  expect_match(js(day == as.Date("2024-03-01") + 0.5), '{"days":"19783.5"}', fixed = TRUE)
+  noon <- '{"instant":"1709294400000000"}'
+  expect_match(js(ts > as.POSIXct("2024-03-01 12:00:00", tz = "UTC")), noon, fixed = TRUE)
+  # 07:00 in New York is 12:00 UTC.
+  expect_match(js(ts > as.POSIXct("2024-03-01 07:00:00", tz = "America/New_York")), noon, fixed = TRUE)
 })
 
 test_that("large integers are not silently truncated", {
   skip_if_not_installed("bit64")
   # Beyond 2^53 a double has already lost precision, so it must go as a string.
   big <- bit64::as.integer64("9007199254740993")
-  expect_match(js(id == big), '"value":"9007199254740993"')
+  expect_match(js(id == big), '"value":{"int64":"9007199254740993"}', fixed = TRUE)
 })
 
 test_that("factors compare as their labels", {
@@ -230,30 +228,27 @@ test_that("a column on the value side is refused, not read as a local variable",
 })
 
 test_that("a timestamp goes out to the nearest microsecond, not truncated", {
-  # The double nearest 2024-01-01 00:00:00.009690 UTC is 4.4e-8 s *below* it,
-  # which is how nanoarrow hands that instant back from a table, and %OS6
-  # truncates: the literal used to say .009689, a microsecond early, so
-  # `ts == x` missed the very row `x` was read from.
+  # The double nearest 2024-01-01 00:00:00.009690 UTC is 4.4e-8 s *below* it, which is
+  # how that instant comes back from a table. Cut short it is a microsecond early, and
+  # `ts == x` missed the very row that `x` was read from.
   x <- .POSIXct(1704067200.009689808, tz = "UTC")
   expect_lt(as.numeric(x) - 1704067200, 0.00969)
-  expect_match(js(ts == x), '"2024-01-01T00:00:00.009690Z"', fixed = TRUE)
+  expect_match(js(ts == x), '{"instant":"1704067200009690"}', fixed = TRUE)
 
-  # Rounding carries into the seconds rather than writing .1000000.
   y <- .POSIXct(1704067259.9999998, tz = "UTC")
-  expect_match(js(ts == y), '"2024-01-01T00:01:00.000000Z"', fixed = TRUE)
+  expect_match(js(ts == y), '{"instant":"1704067260000000"}', fixed = TRUE)
 
-  # Before the epoch the fraction still counts forwards from the second.
+  # Before 1970 as well.
   z <- as.POSIXct("1969-12-31 23:59:59", tz = "UTC") + 0.25
-  expect_match(js(ts == z), '"1969-12-31T23:59:59.250000Z"', fixed = TRUE)
+  expect_match(js(ts == z), '{"instant":"-750000"}', fixed = TRUE)
 })
 
 test_that("a POSIXlt is read in its own zone, as strptime() returns one", {
-  # as.POSIXct(x, tz = "UTC") reads a POSIXlt's wall-clock fields *as* UTC, so
-  # these went out as 07:00Z and 09:00Z.
+  # as.POSIXct(x, tz = "UTC") reads a POSIXlt's wall-clock fields *as* UTC.
   lt <- as.POSIXlt("2024-03-01 07:00:00", tz = "America/New_York")
-  expect_match(js(ts > lt), '"2024-03-01T12:00:00.000000Z"', fixed = TRUE)
+  expect_match(js(ts > lt), '{"instant":"1709294400000000"}', fixed = TRUE)
   parsed <- strptime("2024-06-01 09:00:00", "%Y-%m-%d %H:%M:%S", tz = "America/New_York")
-  expect_match(js(ts > parsed), '"2024-06-01T13:00:00.000000Z"', fixed = TRUE)
+  expect_match(js(ts > parsed), '{"instant":"1717246800000000"}', fixed = TRUE)
 })
 
 test_that("%in% with NaN points at is.nan(), not at is.na()", {

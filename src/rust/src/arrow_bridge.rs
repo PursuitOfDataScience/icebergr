@@ -53,6 +53,10 @@ pub struct BlockingBatchReader {
     /// Decodes run-end encoding, and for R rewrites the types it cannot hold
     /// (uuid, fixed) into ones it can.
     for_r: Option<ForR>,
+    /// How many rows may still be handed over. Counted here and not by whoever reads
+    /// the stream, because not all of them are R: an append of a scan drains it in
+    /// Rust, and wrote every row of a scan that was limited to five.
+    left: Option<usize>,
 }
 
 impl BlockingBatchReader {
@@ -62,6 +66,7 @@ impl BlockingBatchReader {
         stream: ArrowRecordBatchStream,
         fallback_schema: SchemaRef,
         for_r: Option<ForR>,
+        limit: Option<usize>,
     ) -> RResult<Self> {
         let mut stream = stream;
 
@@ -82,6 +87,7 @@ impl BlockingBatchReader {
                     pending: Some(batch),
                     stream: Some(stream),
                     for_r,
+                    left: limit,
                 })
             }
             Some(Err(e)) => Err(ctx("scan failed", e)),
@@ -93,12 +99,33 @@ impl BlockingBatchReader {
                 pending: None,
                 stream: None,
                 for_r,
+                left: limit,
             }),
         }
     }
 
     /// The body of `next`, minus the panic guard around it.
     fn next_batch(&mut self) -> Option<RResult<RecordBatch>> {
+        if self.left == Some(0) {
+            return None;
+        }
+        let batch = match self.read_batch()? {
+            Ok(batch) => batch,
+            Err(e) => return Some(Err(e)),
+        };
+        let Some(left) = &mut self.left else {
+            return Some(Ok(batch));
+        };
+        let rows = batch.num_rows().min(*left);
+        *left -= rows;
+        if *left == 0 {
+            // Whatever is still being read ahead is for nobody.
+            self.stream = None;
+        }
+        Some(Ok(batch.slice(0, rows)))
+    }
+
+    fn read_batch(&mut self) -> Option<RResult<RecordBatch>> {
         if let Some(batch) = self.pending.take() {
             return Some(Ok(batch));
         }
