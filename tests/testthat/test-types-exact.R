@@ -107,8 +107,25 @@ test_that("hms columns round trip as Iceberg time, and difftime is refused", {
     icebergr_write(catalog, "db.v", data.frame(d = as.difftime(5, units = "secs"))),
     "no duration type"
   )
-  # Iceberg cannot evaluate a time literal, which is said at the call.
-  expect_error(icebergr_scan(tbl, filter = t > !!hms::hms(1)), "time column", class = "icebergr_unsupported_filter")
+})
+
+test_that("a time column can be filtered", {
+  skip_if_not_installed("hms")
+  catalog <- local_directory_catalog()
+  times <- hms::hms(c(0, 3600, 3600.000001, 86399.999999, NA))
+  tbl <- icebergr_write(catalog, "db.t", data.frame(n = 1:5, t = times))
+  kept <- function(scan) sort(icebergr_collect(scan)$n)
+  one <- hms::hms(3600)
+  expect_equal(kept(icebergr_scan(tbl, filter = t == one)), 2L)
+  expect_equal(kept(icebergr_scan(tbl, filter = t > one)), 3:4)
+  expect_equal(kept(icebergr_scan(tbl, filter = t <= one)), 1:2)
+  expect_equal(kept(icebergr_scan(tbl, filter = t %in% !!hms::hms(c(0, 3600)))), 1:2)
+  expect_equal(kept(icebergr_scan(tbl, filter = !(t %in% !!hms::hms(c(0, 3600))))), 3:5)
+  expect_equal(kept(icebergr_scan(tbl, filter = is.na(t))), 5L)
+  # And it prunes: no file holds a time after the last one.
+  late <- hms::hms(86399.9999995)
+  expect_error(icebergr_scan(tbl, filter = t > !!hms::hms(86400)), "outside a day")
+  expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = t < !!hms::hms(0)))), 0L)
 })
 
 test_that("required columns refuse NA before anything is written", {

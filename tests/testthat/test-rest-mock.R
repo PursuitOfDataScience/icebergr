@@ -36,7 +36,7 @@ mock_rest <- function(location, metadata, env = parent.frame()) {
     res$set_type("application/json")
     res$send(body)
   })
-  webfakes::local_app_process(app, .local_envir = env)
+  local_web(app, env)
 }
 
 local_rest_table <- function(env = parent.frame()) {

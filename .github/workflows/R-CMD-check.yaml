@@ -223,12 +223,11 @@ jobs:
           # delta of a few tens of KB is toolchain noise rather than growth.
           # Real growth is a crate arriving or leaving, which moves this by
           # hundreds of KB at least.
-          # Reset for 0.3.0, deliberately: iceberg-rust 0.11's own crate is
-          # larger than 0.10's (encryption, Variant, more metadata tables) and
-          # brings one proc-macro crate, +213,580 bytes over 0.2.0's archive.
-          # No other subtree arrived; the compiled set went 270 -> 273 crates.
+          # The ceiling was raised for 0.4.0, deliberately. iceberg-rust's main reads
+          # Avro data files and geospatial types and has its own HTTP and TLS stack in
+          # reqwest 0.13, and the compiled set went from 273 crates to 307: +1.4 MB.
           BASELINE=11474752   # 0.3.0, derived locally 2026-12-16 (0.1.0 released: 10970960)
-          CEILING=12058624    # 11.5 MiB, ~5% of headroom over that
+          CEILING=13631488    # 13 MiB, 5% over what 0.4.0 needs
           bytes=$(stat -c%s src/rust/vendor.tar.xz)
           delta=$(( bytes - BASELINE ))
           crates=$(grep -c '^Name:' LICENSE.note || echo "unknown")
@@ -353,11 +352,10 @@ jobs:
           # RELEASED is the tarball CRAN actually accepted, which is the
           # comparison worth making. Note ~13 KB of the delta is the vendored
           # archive being re-derived rather than reused -- see the vendor job.
-          # Reset for 0.3.0, deliberately: 12,037,529 bytes locally, of which
-          # +213,580 is the vendored archive (see the vendor job) and the rest
-          # 18 new functions, their tests and the vignettes describing them.
-          RELEASED=11730910   # 0.2.0, the tarball CRAN accepted
-          CEILING=12582912    # 12 MiB, ~4.5% of headroom over 0.3.0
+          # The ceiling was raised for 0.4.0, deliberately, and nearly all of it is
+          # the vendored archive: see the vendor job.
+          RELEASED=12052023   # 0.3.0, the tarball CRAN accepted
+          CEILING=14417920    # 13.75 MiB
           tarball=$(ls -1 icebergr_*.tar.gz | head -1)
           bytes=$(stat -c%s "$tarball")
           vendor=$(stat -c%s src/rust/vendor.tar.xz)
@@ -366,15 +364,15 @@ jobs:
           {
             echo "### Source tarball"
             echo ""
-            printf -- '- `%s`: **%s** bytes (%+d vs the 0.2.0 release of %s)\n' \
+            printf -- '- `%s`: **%s** bytes (%+d vs the 0.3.0 release of %s)\n' \
               "$tarball" "$bytes" "$delta" "$RELEASED"
             printf -- '- vendored Rust %s, everything else %s\n' "$vendor" "$other"
             printf -- '- ceiling %s bytes\n' "$CEILING"
           } >> "$GITHUB_STEP_SUMMARY"
-          printf '%s: %s bytes (%+d vs 0.2.0); vendor %s, other %s; ceiling %s\n' \
+          printf '%s: %s bytes (%+d vs 0.3.0); vendor %s, other %s; ceiling %s\n' \
             "$tarball" "$bytes" "$delta" "$vendor" "$other" "$CEILING"
           if [ "$bytes" -gt "$CEILING" ]; then
-            echo "::error title=Source tarball grew::${tarball} is ${bytes} bytes, over the ${CEILING} ceiling (${delta} vs the 0.2.0 release). vendored=${vendor}, other=${other} -- whichever moved tells you where to look."
+            echo "::error title=Source tarball grew::${tarball} is ${bytes} bytes, over the ${CEILING} ceiling (${delta} vs the 0.3.0 release). vendored=${vendor}, other=${other} -- whichever moved tells you where to look."
             exit 1
           fi
         shell: bash
@@ -517,6 +515,120 @@ jobs:
           stopifnot(icebergr_count(tbl) == 3)
         shell: Rscript {0}
 
+  # What the checks above cannot do, because it takes other programs. Spark and
+  # PyIceberg write tables that icebergr reads and appends to; DuckDB, PyIceberg
+  # and Spark read what icebergr wrote; Apache's own REST server takes its
+  # commits; and moto plays S3 and Glue. A file that R reads back correctly can
+  # still be wrong, and only another reader notices. The servers, the disk and the
+  # clock in tests/faults go wrong in the ways that lose data.
+  #
+  # Installed from an unoptimised build, which compiles in a fraction of the time.
+  # That build is without link-time optimisation too, and so the one that notices
+  # when nothing installs object storage's HTTP transport: the linker then drops the
+  # constructor that opendal registers it from, and every request to S3 fails.
+  engines:
+    runs-on: ubuntu-latest
+    if: inputs.rust_only != true
+    name: other engines, a REST server, S3 and Glue
+    timeout-minutes: 60
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tests/engines/requirements.txt
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          needs: check
+
+      - name: Install icebergr with S3 and Glue
+        run: R CMD INSTALL --no-docs .
+        env:
+          DEBUG: 'true'
+          ICEBERGR_CARGO_FEATURES: s3,glue
+
+      - name: Install the other engines
+        run: |
+          set -euo pipefail
+          pip install --quiet -r tests/engines/requirements.txt
+          jar=iceberg-spark-runtime-3.5_2.12-1.12.0.jar
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$jar" \
+            "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/1.12.0/$jar"
+          echo "8dd8c90e54ed1a20f2461309d047a255ee56382eb7c0a46162b27a4936fd86dc  $RUNNER_TEMP/$jar" |
+            sha256sum --check
+          {
+            echo "ICEBERGR_TEST_ENGINES=$RUNNER_TEMP/engines"
+            echo "ICEBERGR_TEST_FAULTS=$GITHUB_WORKSPACE/tests/faults"
+            echo "ICEBERGR_TEST_PYTHON=$(which python)"
+            echo "ICEBERGR_TEST_SPARK_JAR=$RUNNER_TEMP/$jar"
+            echo "ICEBERGR_TEST_REST_URI=http://127.0.0.1:8181"
+            echo "ICEBERGR_TEST_S3_ENDPOINT=http://127.0.0.1:5555"
+          } >> "$GITHUB_ENV"
+
+      - name: Have Spark and PyIceberg write tables
+        run: |
+          set -euo pipefail
+          python tests/engines/pyiceberg_tables.py "$ICEBERGR_TEST_ENGINES"
+          python tests/engines/spark_tables.py "$ICEBERGR_TEST_ENGINES" "$ICEBERGR_TEST_SPARK_JAR"
+
+      # The server runs as this job's own user, in a directory that has the same
+      # name inside the container and outside it: R and the server read and write
+      # each other's files. A `services:` entry can do neither.
+      - name: Start a REST server, S3 and Glue
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rest"
+          docker run -d --name rest --user "$(id -u):$(id -g)" \
+            -p 127.0.0.1:8181:8181 -v "$RUNNER_TEMP/rest:$RUNNER_TEMP/rest" \
+            -e CATALOG_WAREHOUSE="file://$RUNNER_TEMP/rest" \
+            apache/iceberg-rest-fixture:1.10.1@sha256:f7d679d30ac9c640bdeb2c015dff533cd3c8f1c7d491ebcb5d436f9a42db1d6f
+          nohup moto_server -H 127.0.0.1 -p 5555 > "$RUNNER_TEMP/moto.log" 2>&1 &
+          retry="--retry 60 --retry-delay 1 --retry-all-errors"
+          curl -fsS $retry -o /dev/null "$ICEBERGR_TEST_REST_URI/v1/config"
+          curl -fsS $retry -o /dev/null -X PUT "$ICEBERGR_TEST_S3_ENDPOINT/icebergr"
+
+      # A skipped test means that something above did not get its answer across, so
+      # it counts as a failure here.
+      - name: Test with all of them
+        run: |
+          library(testthat)
+          library(icebergr)
+          results <- as.data.frame(test_dir(
+            "tests/testthat",
+            filter = "^(engines|engines-read|rest-server|object-storage|faults)$",
+            package = "icebergr", load_package = "installed"
+          ))
+          stopifnot(length(unique(results$file)) == 5L, !any(results$skipped))
+        shell: Rscript {0}
+        env:
+          NOT_CRAN: 'true'
+
+      - name: Show what the servers said on failure
+        if: failure()
+        run: |
+          docker logs rest 2>&1 | tail -100 || true
+          tail -100 "$RUNNER_TEMP/moto.log" || true
+
   # The filter translator and argument checking are pure R. Running them without
   # a Rust build gives a fast signal, and proves the "Rust artefacts missing"
   # path degrades gracefully rather than crashing.
@@ -562,7 +674,7 @@ jobs:
   # build so its result lands as soon as it is known rather than after another
   # half-hour of compiling.
   #
-  # Our crate compiles last, after ~263 dependencies, so a type error in
+  # Our crate compiles last, after ~300 dependencies, so a type error in
   # src/rust/ only surfaces near the end. Budget accordingly.
   cargo-check:
     runs-on: ubuntu-latest

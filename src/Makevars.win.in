@@ -27,11 +27,11 @@ tls_relocs: $(SHLIB)
 CARGOTMP = $(CURDIR)/.cargo
 VENDOR_DIR = vendor
 
-# --ignore-rust-version: iceberg, iceberg-catalog-rest, iceberg-catalog-glue and
-# fastnum declare rust-version = "1.94" under iceberg-rust's rolling-MSRV policy,
-# and cargo rejects a build outright when a dependency declares more than the
-# active toolchain. None of them needs it, and CRAN's Windows build farm carries
-# 1.92, so the declaration alone would make this platform unbuildable.
+# --ignore-rust-version: the iceberg crates declare rust-version = "1.95" under
+# their rolling-MSRV policy and fastnum declares 1.94, and cargo rejects a build
+# outright when a dependency declares more than the active toolchain. None of
+# them needs it, and CRAN's Windows build farm carries 1.92, so the declaration
+# alone would make this platform unbuildable.
 # tools/msrv.R remains the gate on the real floor, which DESCRIPTION states.
 #
 # tools/config.R decides @USE_VENDOR@: true for a CRAN build that has
@@ -39,7 +39,7 @@ VENDOR_DIR = vendor
 # and @CRAN_FLAGS@ carries --offline. It is false when NOT_CRAN is set, when the
 # archive is absent, and when @FEATURES@ asks for an optional backend -- the
 # archive is pruned down to the crates the default build compiles, so a feature
-# build has to resolve from crates.io.
+# build has to download the rest.
 $(STATLIB):
 	# Rtools' gcc does not ship libgcc_eh.a where the gnu target expects it, so
 	# an empty stand-in is provided.

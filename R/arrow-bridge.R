@@ -371,7 +371,7 @@ collect_stream <- function(stream, limit = NULL, decimal = "double") {
   }
 
   if (is.null(limit)) {
-    return(as_tbl(convert_stream(stream)))
+    return(as_tbl(read_batches(convert_stream(stream))))
   }
 
   # A double, not as.integer(): a limit past .Machine$integer.max coerced to NA,
@@ -391,7 +391,7 @@ collect_stream <- function(stream, limit = NULL, decimal = "double") {
   # count that would fit in memory.
   seen <- 0
   repeat {
-    array <- stream$get_next()
+    array <- read_batches(stream$get_next())
     if (is.null(array)) break
     piece <- convert_batch(array, ptype)
     chunks[[length(chunks) + 1L]] <- piece

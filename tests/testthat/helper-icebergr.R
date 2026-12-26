@@ -253,7 +253,95 @@ local_directory_catalog <- function(env = parent.frame()) {
   icebergr_catalog("directory", warehouse = warehouse)
 }
 
+# A mock server, given longer to start than webfakes' five seconds.
+local_web <- function(app, env = parent.frame()) {
+  webfakes::local_app_process(app, process_timeout = 60000L, .local_envir = env)
+}
+
+# Let icebergr_catalog("rest") build a handle with no server to answer it.
+#
+# Connecting asks the server for its configuration, so a test of what R does
+# around that call, and not of the call, needs it to succeed without one.
+local_offline_rest <- function(env = parent.frame()) {
+  ptr <- local_catalog(env = env)$ptr
+  testthat::local_mocked_bindings(
+    rs_catalog_connect = function(...) ptr,
+    .package = "icebergr", .env = env
+  )
+}
+
+# Every function that changes a table, for the promises that all of them have to keep.
+# `data` is what to append. An upgrade is a change only for a table in format 1.
+table_changes <- function(data) {
+  list(
+    append = function(tbl) icebergr_append(tbl, data),
+    properties = function(tbl) icebergr_update_properties(tbl, set = c(owner = "me")),
+    schema = function(tbl) icebergr_update_schema(tbl, add = data.frame(added = character())),
+    sort_order = function(tbl) icebergr_update_sort_order(tbl, names(data)[[1L]]),
+    expire = function(tbl) icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1),
+    upgrade = function(tbl) icebergr_upgrade_format(tbl, 2)
+  )
+}
+
+# Make every kind of change to one table from four processes at once, and look for all
+# of them. `open` is the line of R that opens the catalog, with `args` in `a`, and
+# `name` the table, which has a column `id` and one row in it.
+expect_all_changes_land <- function(catalog, name, open, args) {
+  tbl <- icebergr_table(catalog, name)
+  # The default, 4, is for fewer writers than this.
+  icebergr_update_properties(tbl, set = c("commit.retry.num-retries" = "30"))
+  said <- in_processes(4, c(
+    open,
+    paste0("tbl <- icebergr_table(catalog, '", name, "')"),
+    "for (i in 1:2) {",
+    "  mine <- function(what) paste0(what, w, '_', i)",
+    "  row <- lapply(stats::setNames(nm = icebergr_schema(tbl)$name), function(x) NA_integer_)",
+    "  row$id <- 10L * w + i",
+    "  tbl <- icebergr_append(tbl, as.data.frame(row))",
+    "  tbl <- icebergr_update_properties(tbl, set = stats::setNames('yes', mine('p')))",
+    "  tbl <- icebergr_update_schema(tbl, add = stats::setNames(data.frame(integer()), mine('c')))",
+    "  tbl <- icebergr_update_sort_order(tbl, if (i == 1) 'id' else mine('c'))",
+    "  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)",
+    "}"
+  ), args = args)
+  testthat::expect_equal(said, rep("", 4L))
+  tbl <- icebergr_table(catalog, name)
+  each <- as.vector(outer(1:4, 1:2, paste, sep = "_"))
+  testthat::expect_setequal(icebergr_collect(tbl)$id, c(0L, outer(10L * 1:4, 1:2, `+`)))
+  testthat::expect_true(all(paste0("p", each) %in% icebergr_properties(tbl)$name))
+  testthat::expect_setequal(icebergr_schema(tbl)$name, c("id", paste0("c", each)))
+}
+
 # The data files a table's warehouse holds, relative to it.
 parquet_files <- function(catalog) {
   list.files(catalog$warehouse, pattern = "\\.parquet$", recursive = TRUE)
+}
+
+# Run `code`, lines of R, in `n` processes at the same time and return what each
+# printed. A process finds its number in `w` and `args` in `a`, has icebergr
+# attached, and begins when all of them are ready. An error is printed, not raised.
+# `env` is for environment variables, as "NAME=value". A single process runs in the
+# foreground, because a shell makes the ones in the background ignore Ctrl-C.
+in_processes <- function(n, code, args = character(), timeout = 120, env = character()) {
+  dir <- withr::local_tempdir("processes")
+  script <- file.path(dir, "script.R")
+  writeLines(c(
+    "a <- commandArgs(TRUE)",
+    "dir <- a[[1]]; n <- as.integer(a[[2]]); w <- as.integer(a[[3]]); a <- a[-(1:3)]",
+    "library(icebergr)",
+    "invisible(file.create(file.path(dir, paste0('ready', w))))",
+    "while (length(list.files(dir, '^ready')) < n) Sys.sleep(0.01)",
+    "tryCatch({", code, "}, error = function(e) cat('ERROR:', conditionMessage(e), '\n'))",
+    "invisible(file.create(file.path(dir, paste0('done', w))))"
+  ), script)
+  logs <- file.path(dir, paste0("log", seq_len(n)))
+  for (w in seq_len(n)) {
+    system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script, dir, n, w, args)),
+      wait = n == 1, timeout = if (n == 1) timeout else 0,
+      stdout = logs[[w]], stderr = logs[[w]], env = env
+    )
+  }
+  deadline <- Sys.time() + timeout
+  while (length(list.files(dir, "^done")) < n && Sys.time() < deadline) Sys.sleep(0.05)
+  vapply(logs, function(log) paste(readLines(log, warn = FALSE), collapse = "\n"), "", USE.NAMES = FALSE)
 }

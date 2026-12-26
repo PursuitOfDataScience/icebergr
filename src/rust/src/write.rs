@@ -14,10 +14,11 @@
 //! it arrives, and nothing is buffered beyond what the Parquet writer itself
 //! holds. A failure part way, in a later batch's cast or at the commit, removes
 //! every data file the append had written, so a failed append leaves the
-//! warehouse as it found it.
+//! warehouse as it found it. The one exception is a commit whose outcome nobody
+//! knows; see `commit.rs`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use arrow_array::{Array, RecordBatch, RecordBatchReader};
 use arrow_cast::CastOptions;
@@ -25,9 +26,10 @@ use arrow_schema::{DataType, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
 use iceberg::arrow::RecordBatchPartitionSplitter;
 use iceberg::compression::CompressionCodec;
-use iceberg::io::FileIO;
-use iceberg::spec::{DataFile, DataFileFormat, PartitionKey, PrimitiveType, TableMetadata, Type};
-use iceberg::transaction::{ApplyTransactionAction, Transaction};
+use iceberg::spec::{
+    DataFile, DataFileFormat, PartitionKey, PrimitiveType, Struct, TableMetadata, Type,
+};
+use iceberg::transaction::ApplyTransactionAction;
 use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
 use iceberg::writer::file_writer::ParquetWriterBuilder;
 use iceberg::writer::file_writer::location_generator::{
@@ -42,9 +44,10 @@ use parquet::basic::{BrotliLevel, Compression, GzipLevel, ZstdLevel};
 use parquet::file::properties::WriterProperties;
 
 use crate::arrow_bridge::import_reader;
+use crate::commit::{Written, check_same_table, commit};
 use crate::convert::strings_to_uuid;
-use crate::errors::{RResult, ctx};
-use crate::runtime::block_on;
+use crate::errors::{RError, RResult, ctx};
+use crate::runtime::{block_on, check_interrupt};
 use crate::table::RTable;
 
 /// Whether iceberg-rust will be able to derive the *next* metadata file name from
@@ -102,7 +105,7 @@ fn compression_from(name: &str) -> RResult<Compression> {
         "lz4" => Compression::LZ4_RAW,
         "uncompressed" | "none" => Compression::UNCOMPRESSED,
         other => {
-            return Err(extendr_api::Error::Other(format!(
+            return Err(RError::new(format!(
                 "unknown compression {other:?}; expected one of \"zstd\", \
                  \"snappy\", \"gzip\", \"lz4\", \"uncompressed\""
             )));
@@ -112,7 +115,7 @@ fn compression_from(name: &str) -> RResult<Compression> {
 
 /// The codec a table's `write.parquet.compression-codec` (and level) names.
 fn compression_of_table(codec: CompressionCodec) -> RResult<Compression> {
-    let bad = |what: &str| extendr_api::Error::Other(format!("invalid {what} compression level"));
+    let bad = |what: &str| RError::new(format!("invalid {what} compression level"));
     Ok(match codec {
         CompressionCodec::None => Compression::UNCOMPRESSED,
         CompressionCodec::Snappy => Compression::SNAPPY,
@@ -160,39 +163,15 @@ fn writer_properties(
 #[derive(Clone)]
 struct Recording<L: LocationGenerator> {
     inner: L,
-    seen: Arc<Mutex<Vec<String>>>,
+    written: Written,
 }
 
 impl<L: LocationGenerator> LocationGenerator for Recording<L> {
     fn generate_location(&self, partition_key: Option<&PartitionKey>, file_name: &str) -> String {
         let location = self.inner.generate_location(partition_key, file_name);
-        if let Ok(mut seen) = self.seen.lock() {
-            seen.push(location.clone());
-        }
+        self.written.add(location.clone());
         location
     }
-}
-
-/// Remove what a failed append wrote, best effort, and say what could not be.
-fn remove_written(file_io: &FileIO, paths: &[String]) -> Option<String> {
-    let mut left = Vec::new();
-    for path in paths {
-        let gone = block_on(async {
-            match file_io.exists(path).await {
-                Ok(false) => Ok(()),
-                _ => file_io.delete(path).await,
-            }
-        });
-        if gone.is_err() {
-            left.push(path.clone());
-        }
-    }
-    (!left.is_empty()).then(|| {
-        format!(
-            "\nThese data files were written and could not be removed: {}",
-            left.join(", ")
-        )
-    })
 }
 
 /// Check the incoming columns against the table before any batch is read.
@@ -213,7 +192,7 @@ fn check_columns(incoming: &ArrowSchema, target: &SchemaRef) -> RResult<()> {
     if !repeated.is_empty() {
         repeated.sort_unstable();
         repeated.dedup();
-        return Err(extendr_api::Error::Other(format!(
+        return Err(RError::new(format!(
             "the data has more than one column named {}.\n\
              Each column of the table has to be supplied exactly once.",
             repeated
@@ -236,7 +215,7 @@ fn check_columns(incoming: &ArrowSchema, target: &SchemaRef) -> RResult<()> {
         unexpected.sort_unstable();
         let mut expected: Vec<&str> = target.fields().iter().map(|f| f.name().as_str()).collect();
         expected.sort_unstable();
-        return Err(extendr_api::Error::Other(format!(
+        return Err(RError::new(format!(
             "the data has {} column(s) that the table does not: {}.\n\
              Table columns are: {}.\n\
              To add them to the table first, use icebergr_update_schema(), or \
@@ -251,7 +230,7 @@ fn check_columns(incoming: &ArrowSchema, target: &SchemaRef) -> RResult<()> {
     // meant NA turns a mistyped name into a silent column of nulls.
     for field in target.fields() {
         if incoming.index_of(field.name()).is_err() {
-            return Err(extendr_api::Error::Other(format!(
+            return Err(RError::new(format!(
                 "the data is missing column {:?}, which the table has.\n\
                  Every column of the table must appear in the data; supply it as \
                  NA if there is no value for it.",
@@ -277,9 +256,9 @@ fn align_batch(
     let incoming = batch.schema();
     let mut columns = Vec::with_capacity(target.fields().len());
     for field in target.fields() {
-        let idx = incoming.index_of(field.name()).map_err(|_| {
-            extendr_api::Error::Other(format!("the data is missing column {:?}", field.name()))
-        })?;
+        let idx = incoming
+            .index_of(field.name())
+            .map_err(|_| RError::new(format!("the data is missing column {:?}", field.name())))?;
         let column = batch.column(idx);
 
         let is_text = matches!(
@@ -289,7 +268,7 @@ fn align_batch(
         let column = if column.data_type() == field.data_type() {
             column.clone()
         } else if uuids.contains(field.name()) && is_text {
-            strings_to_uuid(column, field.name()).map_err(extendr_api::Error::Other)?
+            strings_to_uuid(column, field.name()).map_err(RError::new)?
         } else {
             // safe = false, deliberately. The default cast replaces a value it
             // cannot represent with a *null*: appending 3e9 to an `int` column,
@@ -305,7 +284,7 @@ fn align_batch(
                 },
             )
             .map_err(|e| {
-                extendr_api::Error::Other(format!(
+                RError::new(format!(
                     "column {:?} is {} in the data but {} in the table, and the \
                      two cannot be reconciled: {e}",
                     field.name(),
@@ -318,7 +297,7 @@ fn align_batch(
         // "declared as non-nullable but contains null values".
         if !field.is_nullable() && column.null_count() > 0 {
             let row = (0..column.len()).find(|i| column.is_null(*i)).unwrap_or(0) + 1;
-            return Err(extendr_api::Error::Other(format!(
+            return Err(RError::new(format!(
                 "column {:?} is required, and the data has NA in it (row {row} of a batch).",
                 field.name()
             )));
@@ -387,7 +366,7 @@ fn rs_table_append(
         .write_format_default()
         .map_err(|e| ctx("the table has an invalid write property", e))?;
     if !format.eq_ignore_ascii_case("parquet") {
-        return Err(extendr_api::Error::Other(format!(
+        return Err(RError::new(format!(
             "cannot append to {table_name:?}: its write.format.default is {format:?}, and \
              icebergr writes only Parquet."
         )));
@@ -406,7 +385,7 @@ fn rs_table_append(
         // Split for the message only, on either separator, so that the file
         // name is quoted on its own whichever way the path is written.
         let (dir, file) = location.rsplit_once(['/', '\\']).unwrap_or(("", location));
-        return Err(extendr_api::Error::Other(format!(
+        return Err(RError::new(format!(
             "cannot append to {table_name:?}: its metadata file is {file:?} in {dir:?}, \
              and {why}.\n\
              Iceberg writes the next metadata file beside the current one and \
@@ -434,6 +413,7 @@ fn rs_table_append(
 
     let mut reader = import_reader(stream_addr)?;
     check_columns(reader.schema().as_ref(), &target)?;
+    check_same_table(&tbl, "could not append")?;
 
     let writer_props = writer_properties(metadata, compression.into_option().as_deref())?;
     let target_file_size = metadata
@@ -441,7 +421,7 @@ fn rs_table_append(
         .write_target_file_size_bytes()
         .map_err(|e| ctx("the table has an invalid write property", e))?;
 
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let written = Written::new(table.file_io().clone());
     let object_storage = metadata
         .properties()
         .get("write.object-storage.enabled")
@@ -464,7 +444,7 @@ fn rs_table_append(
         ($location:expr) => {{
             let location = Recording {
                 inner: $location,
-                seen: seen.clone(),
+                written: written.clone(),
             };
             let rolling = RollingFileWriterBuilder::new(
                 parquet,
@@ -485,62 +465,44 @@ fn rs_table_append(
             )
         }};
     }
-    let written: RResult<Option<Vec<DataFile>>> = if object_storage {
+    let data_files: RResult<Option<Vec<DataFile>>> = if object_storage {
         run!(ObjectStorageLocationGenerator::new(metadata).map_err(where_err)?)
     } else {
         run!(DefaultLocationGenerator::new(metadata).map_err(where_err)?)
     };
 
-    let fail = |e: extendr_api::Error| -> extendr_api::Error {
-        let paths = seen.lock().map(|v| v.clone()).unwrap_or_default();
-        match remove_written(table.file_io(), &paths) {
-            Some(left) => extendr_api::Error::Other(format!("{e}{left}")),
-            None => e,
-        }
-    };
-
-    let data_files = match written {
+    let data_files = match data_files {
         Ok(Some(files)) => files,
         // Committing an empty snapshot would add a row to the table's history
         // that says nothing happened. Leave the table untouched instead; the R
         // side reports this.
         Ok(None) => {
-            return Ok(ExternalPtr::new(RTable {
-                catalog: tbl.catalog.clone(),
-                table: table.clone(),
-            }));
+            return Ok(tbl.at(table.clone()));
         }
-        Err(e) => return Err(fail(e)),
+        Err(e) => return Err(written.remove(e)),
     };
 
     let snapshot_properties: HashMap<String, String> =
         property_keys.into_iter().zip(property_values).collect();
 
-    let committed = block_on(async {
-        let tx = Transaction::new(table);
+    commit(&tbl, "could not commit the append", Some(&written), |tx| {
         let mut action = tx.fast_append().add_data_files(data_files);
         if !snapshot_properties.is_empty() {
             action = action.set_snapshot_properties(snapshot_properties);
         }
-        let tx = action.apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
+        action.apply(tx)
     })
-    .map_err(|e| ctx("could not commit the append", e));
-
-    match committed {
-        Ok(new_table) => Ok(ExternalPtr::new(RTable {
-            catalog: tbl.catalog.clone(),
-            table: new_table,
-        })),
-        Err(e) => Err(fail(e)),
-    }
 }
 
 /// Read every batch, align it, route it to its partition and write it.
 ///
 /// `Ok(None)` when the stream held no rows, in which case nothing was written.
+///
+/// Asks for an interrupt between the pieces it writes: each is quicker than the
+/// time after which `block_on()` looks for one, so an append that took a minute
+/// could not be stopped.
 fn write_all<B>(
-    reader: &mut arrow::ffi_stream::ArrowArrayStreamReader,
+    reader: &mut arrow::ffi_stream::RecordBatchStreamReader,
     builder: B,
     spec: &iceberg::spec::PartitionSpecRef,
     schema: &iceberg::spec::SchemaRef,
@@ -552,6 +514,7 @@ where
     B: IcebergWriterBuilder,
 {
     let write_err = |e| ctx("could not write the data files", e);
+    let interrupted = || check_interrupt().map_err(|e| ctx("could not append", e));
     let mut sink: Option<Sink<B>> = None;
     let mut builder = Some(builder);
 
@@ -566,7 +529,15 @@ where
         if sink.is_none() {
             let b = builder.take().expect("builder is consumed once");
             sink = Some(if spec.is_unpartitioned() {
-                Sink::Plain(block_on(b.build(None)).map_err(write_err)?)
+                // A table that was partitioned once has a spec of its own, with no
+                // fields left or, in format version 1, only `void` ones. Its files
+                // must name that spec and give each such field a null, or the
+                // commit is refused.
+                let key = (spec.spec_id() != 0 || !spec.fields().is_empty()).then(|| {
+                    let nulls = Struct::from_iter(spec.fields().iter().map(|_| None));
+                    PartitionKey::new(spec.as_ref().clone(), schema.clone(), nulls)
+                });
+                Sink::Plain(block_on(b.build(key)).map_err(write_err)?)
             } else {
                 let splitter = RecordBatchPartitionSplitter::try_new_with_computed_values(
                     schema.clone(),
@@ -591,6 +562,7 @@ where
             Sink::Plain(writer) => {
                 let mut offset = 0;
                 while offset < batch.num_rows() {
+                    interrupted()?;
                     let len = WRITE_SLICE_ROWS.min(batch.num_rows() - offset);
                     block_on(writer.write(batch.slice(offset, len))).map_err(write_err)?;
                     offset += len;
@@ -606,10 +578,11 @@ where
                     .split(&batch)
                     .map_err(|e| ctx("could not compute the table's partition values", e))?;
                 for (key, part) in parts {
+                    interrupted()?;
                     let path = key.to_path();
                     if !open.contains(&path) {
                         if open.len() >= *limit {
-                            return Err(extendr_api::Error::Other(format!(
+                            return Err(RError::new(format!(
                                 "this append would write to more than {limit} partitions at \
                                  once, each with its own open file. Append the data in \
                                  smaller pieces, or raise `max_partitions` if that many \
@@ -624,13 +597,14 @@ where
         }
     }
 
-    match sink {
-        None => Ok(None),
-        Some(Sink::Plain(mut writer)) => Ok(Some(block_on(writer.close()).map_err(write_err)?)),
-        Some(Sink::Partitioned { writer, .. }) => {
-            Ok(Some(block_on(writer.close()).map_err(write_err)?))
-        }
-    }
+    let files = match sink {
+        None => return Ok(None),
+        Some(Sink::Plain(mut writer)) => block_on(writer.close()).map_err(write_err)?,
+        Some(Sink::Partitioned { writer, .. }) => block_on(writer.close()).map_err(write_err)?,
+    };
+    // The last moment at which stopping means that nothing has happened.
+    interrupted()?;
+    Ok(Some(files))
 }
 
 extendr_module! {

@@ -1,5 +1,12 @@
 [source.crates-io]
 replace-with = "vendored-sources"
 
+# The iceberg crates come from git, and a git source is replaced on its own. The
+# revision has to be the one in Cargo.toml; tools/vendor.R stops if it is not.
+[source.iceberg-rust]
+git = "https://github.com/PursuitOfDataScience/iceberg-rust"
+rev = "72a6033a9e76c847194619102c8f65d89dda9753"
+replace-with = "vendored-sources"
+
 [source.vendored-sources]
 directory = "vendor"

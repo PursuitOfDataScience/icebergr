@@ -108,12 +108,6 @@ follows Iceberg's byte order; that agrees with R only in the C locale.
 
 \code{startsWith()} is pushed down only against a \code{string} column, since Iceberg
 defines a prefix comparison for no other type.
-
-A filter on a \code{decimal} column is pushed down, but with \code{iceberg-rust}'s
-row-level selection turned off for that scan: in 0.10 and 0.11 that stage
-drops every row of an ordering comparison against a decimal, so
-\code{price > 2.25} returned nothing at all. File and row-group pruning still
-apply, so such a scan is a little less selective and still correct.
 }
 
 \section{Metadata columns}{
@@ -128,19 +122,17 @@ same name wins.
 
 \section{Column names and time travel}{
 
-Iceberg records a schema per snapshot, so \code{filter} and \code{select} are resolved
-against the schema of the snapshot actually being read: the one named by
-\code{snapshot_id} or \code{as_of}, and otherwise the current snapshot. A column another
-engine has since renamed or dropped is therefore still nameable as of a
-snapshot that had it, and one added afterwards is refused for a snapshot that
-did not. \code{\link[=icebergr_schema]{icebergr_schema()}} takes the same \code{snapshot_id} and reports what
+Iceberg records a schema per snapshot, and a read of the past has the schema
+of the snapshot it reads: the one named by \code{snapshot_id}, or the one \code{as_of}
+or a tag resolves to. \code{filter} and \code{select} are resolved against that schema.
+A column that has since been renamed or dropped is therefore still nameable as
+of a snapshot that had it, and one added afterwards is refused for a snapshot
+that did not. \code{\link[=icebergr_schema]{icebergr_schema()}} takes the same \code{snapshot_id} and reports what
 those columns are.
 
-The current snapshot's schema is usually the table's current schema, but not
-straight after another engine changes the schema without writing anything,
-such as an \verb{ALTER TABLE ... ADD COLUMN}. Until the next commit, a read still
-has the columns the current snapshot was written with, under their old names,
-while \code{\link[=icebergr_schema]{icebergr_schema()}} already reports the new ones.
+A read of the current state, or of a branch, has the table's current schema.
+So a column added by \verb{ALTER TABLE ... ADD COLUMN} in another engine is there
+at once, \code{NA} in every row written before it.
 }
 
 \examples{

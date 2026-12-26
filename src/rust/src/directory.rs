@@ -27,14 +27,16 @@
 //! writers racing to version N+1, exactly one wins; the other gets a retryable
 //! conflict, and iceberg-rust's transaction reloads the table and re-applies its
 //! changes on top of the winner's. `link()` is atomic on local disks, NFS and
-//! GPFS, and fails rather than replaces on Windows too. `version-hint.text` is
-//! rewritten after each commit for other engines' benefit and never trusted
-//! here: the current version is always the highest one on disk.
+//! GPFS, and fails rather than replaces on Windows too. Before it, the new
+//! metadata and manifests are read back, so that what is published can be opened.
+//! `version-hint.text` is moved forward after each commit for other engines'
+//! benefit and never trusted here: the current version is always the highest one
+//! on disk.
 //!
 //! Local filesystems only. Object storage needs conditional writes to do the
 //! same safely, which is a different design.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -44,12 +46,16 @@ use iceberg::io::FileIO;
 use iceberg::spec::{TableMetadata, TableMetadataBuilder};
 use iceberg::table::Table;
 use iceberg::{
-    Catalog, Error, ErrorKind, Namespace, NamespaceIdent, Result, Runtime, TableCommit,
-    TableCreation, TableIdent,
+    Catalog, CommitErrorKind, Error, ErrorKind, Namespace, NamespaceIdent, Result, Runtime,
+    TableCommit, TableCreation, TableIdent, UpdateTableResult,
 };
 
 /// The file that names the current version, for engines that read it.
 const VERSION_HINT: &str = "version-hint.text";
+
+/// What losing a race for a version is reported as: the commit was not applied,
+/// and iceberg-rust may reload the table and try again.
+const CONFLICT: ErrorKind = ErrorKind::Commit(CommitErrorKind::Conflict);
 
 /// A directory-tree catalog over a local warehouse.
 #[derive(Debug)]
@@ -176,27 +182,48 @@ pub fn current_metadata(dir: &Path) -> Result<Option<(i64, PathBuf)>> {
 fn create_exclusive(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = dir.join(format!(".icebergr-{}.tmp", uuid::Uuid::new_v4()));
-    {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-    }
-    let linked = fs::hard_link(&tmp, path);
+    write_new(&tmp, bytes)?;
+    let linked = match fs::hard_link(&tmp, path) {
+        // The answer to a link can be lost on NFS, whose client then asks again
+        // and hears that the name exists. It does, and it is this file.
+        Err(_) if same_file(&tmp, path) => Ok(()),
+        linked => linked,
+    };
     let _ = fs::remove_file(&tmp);
     match linked {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) => {
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?;
-            f.write_all(bytes)?;
-            f.sync_all()
-        }
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => write_new(path, bytes),
+        linked => linked,
+    }
+}
+
+/// Write and sync the new file `path`, and leave nothing there if that fails. Half
+/// a metadata file, on a full disk, would be a table that nothing can open.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let done = f.write_all(bytes).and_then(|()| f.sync_all());
+    if done.is_err() {
+        drop(f);
+        let _ = fs::remove_file(path);
+    }
+    done
+}
+
+/// Whether two names are of one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path| fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+        id(a).is_some() && id(a) == id(b)
+    }
+    #[cfg(not(unix))]
+    {
+        // No NFS client in question, and std offers no stable way to ask.
+        let _ = (a, b);
+        false
     }
 }
 
@@ -212,14 +239,37 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     renamed
 }
 
-/// Serialise metadata as the table's `write.metadata.compression-codec` asks.
-fn encode_metadata(metadata: &TableMetadata) -> Result<(Vec<u8>, bool)> {
-    let json = serde_json::to_vec(metadata).map_err(|e| {
+/// Name `version` in the hint that other engines read, unless a later one is there.
+///
+/// Best effort, and never read back here. Two writers can finish in one order and
+/// get here in the other, so whoever is last looks once more.
+fn note_version(dir: &Path, version: i64) {
+    let hint = dir.join(VERSION_HINT);
+    let noted = fs::read_to_string(&hint).ok();
+    let noted = noted.and_then(|text| text.trim().parse::<i64>().ok());
+    if noted.is_some_and(|noted| noted >= version) {
+        return;
+    }
+    let _ = replace_file(&hint, version.to_string().as_bytes());
+    if let Ok(Some((newest, _))) = current_metadata(dir)
+        && newest > version
+    {
+        let _ = replace_file(&hint, newest.to_string().as_bytes());
+    }
+}
+
+fn to_json(metadata: &TableMetadata) -> Result<Vec<u8>> {
+    serde_json::to_vec(metadata).map_err(|e| {
         Error::new(
             ErrorKind::Unexpected,
             format!("could not serialise metadata: {e}"),
         )
-    })?;
+    })
+}
+
+/// Serialise metadata as the table's `write.metadata.compression-codec` asks.
+fn encode_metadata(metadata: &TableMetadata) -> Result<(Vec<u8>, bool)> {
+    let json = to_json(metadata)?;
     let gzip = matches!(
         metadata.table_properties().metadata_compression_codec()?,
         iceberg::compression::CompressionCodec::Gzip(_)
@@ -404,7 +454,7 @@ impl DirectoryCatalog {
             && existing >= version
         {
             return Err(Error::new(
-                ErrorKind::CatalogCommitConflicts,
+                CONFLICT,
                 format!("another writer committed version {existing} of this table first"),
             )
             .with_retryable(true));
@@ -413,16 +463,55 @@ impl DirectoryCatalog {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 return Err(Error::new(
-                    ErrorKind::CatalogCommitConflicts,
+                    CONFLICT,
                     format!("another writer committed version {version} of this table first"),
                 )
                 .with_retryable(true));
             }
             Err(e) => return Err(io_err("could not write", &path, e)),
         }
-        // Best effort, and never read back here: the hint is for other engines.
-        let _ = replace_file(&dir.join(VERSION_HINT), version.to_string().as_bytes());
+        note_version(&dir, version);
         Ok(path.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// Read `metadata`, and the manifests that its new snapshots added, the way the
+    /// next reader will. `known` are the snapshots that were there before.
+    ///
+    /// A table is its newest metadata file, so publishing one that does not read
+    /// takes the table away from everybody, and undoing it is manual work. No bug
+    /// here or in iceberg-rust gets past this with a table in hand.
+    async fn check_readable(
+        &self,
+        ident: &TableIdent,
+        metadata: &TableMetadata,
+        known: &HashSet<i64>,
+    ) -> Result<()> {
+        let refuse = |e: &(dyn std::error::Error + 'static)| {
+            Error::new(
+                ErrorKind::DataInvalid,
+                format!(
+                    "the change was not made, because the table could not be read after it: {}",
+                    crate::errors::describe(e)
+                ),
+            )
+        };
+        let json = to_json(metadata)?;
+        serde_json::from_slice::<TableMetadata>(&json).map_err(|e| refuse(&e))?;
+        let location = self.table_location(ident)?;
+        let table = self.build_table(ident, metadata.clone(), location)?;
+        for snapshot in metadata.snapshots() {
+            if known.contains(&snapshot.snapshot_id()) {
+                continue;
+            }
+            let manifests = table.manifest_list_reader(snapshot).load().await;
+            for manifest in manifests.map_err(|e| refuse(&e))?.entries() {
+                if manifest.added_snapshot_id == snapshot.snapshot_id() {
+                    let read = table.manifest_reader().read(manifest).await;
+                    read.map_err(|e| refuse(&e))?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -589,7 +678,7 @@ impl Catalog for DirectoryCatalog {
             .build()?
             .metadata;
         let metadata_location = self.write_version(&ident, 1, &metadata).map_err(|e| {
-            if e.kind() == ErrorKind::CatalogCommitConflicts {
+            if e.kind() == CONFLICT {
                 Error::new(
                     ErrorKind::TableAlreadyExists,
                     format!(
@@ -671,7 +760,15 @@ impl Catalog for DirectoryCatalog {
         ))
     }
 
-    async fn update_table(&self, mut commit: TableCommit) -> Result<Table> {
+    async fn unregister_table(&self, _table: &TableIdent) -> Result<Table> {
+        Err(Error::new(
+            ErrorKind::FeatureUnsupported,
+            "a directory catalog has no registry to remove a table from: the table is \
+             its directory",
+        ))
+    }
+
+    async fn update_table(&self, mut commit: TableCommit) -> Result<UpdateTableResult> {
         let ident = commit.identifier().clone();
         let (version, location) = self.current(&ident)?;
         let current = TableMetadata::read_from(&self.file_io, &location).await?;
@@ -679,14 +776,19 @@ impl Catalog for DirectoryCatalog {
         for requirement in commit.take_requirements() {
             requirement.check(Some(&current))?;
         }
+        let known = current.snapshots().map(|s| s.snapshot_id()).collect();
         let mut builder = current.into_builder(Some(location));
         for update in commit.take_updates() {
             builder = update.apply(builder)?;
         }
         let metadata = builder.build()?.metadata;
+        self.check_readable(&ident, &metadata, &known).await?;
 
         let new_location = self.write_version(&ident, version + 1, &metadata)?;
-        self.build_table(&ident, metadata, new_location)
+        Ok(UpdateTableResult::builder()
+            .metadata_location(new_location)
+            .metadata(metadata)
+            .build())
     }
 }
 
@@ -777,6 +879,39 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_is_the_same_file_and_a_copy_is_not() {
+        let dir = scratch("same");
+        let (a, b, c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        fs::write(&a, "x").unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        fs::write(&c, "x").unwrap();
+        assert_eq!(same_file(&a, &b), cfg!(unix));
+        assert!(!same_file(&a, &c));
+        assert!(!same_file(&a, &dir.join("absent")));
+        assert!(!same_file(&dir.join("absent"), &dir.join("absent")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_hint_only_moves_forward() {
+        let dir = scratch("hint");
+        let hint = || fs::read_to_string(dir.join(VERSION_HINT)).unwrap();
+        note_version(&dir, 3);
+        assert_eq!(hint(), "3");
+        note_version(&dir, 2);
+        assert_eq!(hint(), "3");
+        // Another writer committed version 5 and has written its hint already,
+        // which this one read just before and now replaces.
+        fs::write(dir.join("v5.metadata.json"), "{}").unwrap();
+        note_version(&dir, 4);
+        assert_eq!(hint(), "5");
+        fs::write(dir.join(VERSION_HINT), "not a number").unwrap();
+        note_version(&dir, 6);
+        assert_eq!(hint(), "6");
         let _ = fs::remove_dir_all(&dir);
     }
 

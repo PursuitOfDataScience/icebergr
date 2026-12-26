@@ -62,29 +62,25 @@ to a parallel worker reconnects on first use, reading credentials from that
 session's environment.
 }
 \description{
-Builds a catalog handle. For \code{type = "rest"} and \code{type = "glue"} this does
-\strong{not} contact the server: \code{iceberg-rust} opens the connection lazily, on the
-first operation that needs it. So a mistyped \code{uri}, an unreachable host or a
-missing credential all return a handle here and fail later, at
-\code{\link[=icebergr_list_namespaces]{icebergr_list_namespaces()}} or \code{\link[=icebergr_table]{icebergr_table()}}, which can look like a
-fault in those functions rather than in the connection.
-}
-\details{
-To find out straight away, ask the catalog something:
-\code{icebergr_list_namespaces(catalog)} is the cheapest round trip.
-
-\code{type = "memory"} and \code{type = "directory"} are the exceptions, and are checked
-here: their \code{warehouse} has to be an existing directory, because there is no
-server to ask later.
+Builds a catalog handle. For \code{type = "rest"} this asks the server for its
+configuration, so a mistyped \code{uri}, an unreachable host or a credential that is
+refused is an error here. For \code{type = "glue"} nothing is asked until the first
+operation that needs it, so a mistake shows there, at \code{\link[=icebergr_table]{icebergr_table()}} for
+example. For \code{type = "memory"} and \code{type = "directory"} the \code{warehouse} has to be
+an existing directory.
 }
 \section{Credentials}{
 
 Credentials are read from environment variables, never from arguments:
 
 \describe{
-\item{\code{ICEBERGR_REST_TOKEN}}{Bearer token for a REST catalog.}
-\item{\code{ICEBERGR_REST_CREDENTIAL}}{OAuth2 client credential.}
-\item{\code{ICEBERGR_REST_OAUTH2_SERVER_URI}}{OAuth2 token endpoint.}
+\item{\code{ICEBERGR_REST_TOKEN}}{Bearer token for a REST catalog. Such a token often
+expires after an hour or so, and icebergr cannot renew it.}
+\item{\code{ICEBERGR_REST_CREDENTIAL}}{OAuth2 client credential, \code{client-id:secret}.
+icebergr exchanges it for tokens and renews them, so a session can go on for as
+long as it likes. \code{ICEBERGR_REST_TOKEN} wins if both are set.}
+\item{\code{ICEBERGR_REST_OAUTH2_SERVER_URI}}{OAuth2 token endpoint, if it is not
+the catalog's own.}
 \item{\code{ICEBERGR_REST_SCOPE}}{OAuth2 scope.}
 \item{\code{ICEBERGR_S3_ACCESS_KEY_ID}, \code{ICEBERGR_S3_SECRET_ACCESS_KEY},
 \code{ICEBERGR_S3_SESSION_TOKEN}}{S3 credentials. \code{ICEBERGR_S3_REGION} and
@@ -93,7 +89,8 @@ Credentials are read from environment variables, never from arguments:
 \code{ICEBERGR_GCS_PROJECT_ID}}{Google Cloud Storage credentials.}
 \item{\code{ICEBERGR_ADLS_ACCOUNT_NAME}, \code{ICEBERGR_ADLS_ACCOUNT_KEY},
 \code{ICEBERGR_ADLS_SAS_TOKEN}, \code{ICEBERGR_ADLS_CONNECTION_STRING},
-\code{ICEBERGR_ADLS_CLIENT_SECRET}}{Azure Data Lake Storage credentials.}
+\code{ICEBERGR_ADLS_CLIENT_SECRET}}{Azure Data Lake Storage credentials. The
+connection string stands for the first three.}
 }
 
 The standard \verb{AWS_*} variables are a fallback for the \verb{ICEBERGR_S3_*} ones,
@@ -104,17 +101,27 @@ catalog controls each table's \code{location} and may answer with its own
 \code{s3.endpoint}, at which point ambient keys would sign requests to a host it
 chose. Set \code{storage = "s3"} if a REST catalog identified by name needs them.
 
-A credential is never sent over an unencrypted connection: an \verb{http://}
-\code{uri}, OAuth2 endpoint or \code{s3.endpoint} is an error whenever any credential
-property is populated. An \code{Authorization}, \code{Proxy-Authorization}, \code{Cookie} or \code{X-Api-Key}
-header passed as a \code{header.} property counts as one. A loopback address is
-exempt, since developing against a local catalog is ordinary, and
-\code{ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true} overrides the check.
+A credential is never sent over an unencrypted connection. An \verb{http://} address
+in any property, \code{uri} and \code{s3.endpoint} among them, is an error whenever a
+credential property is populated, and so is one that the server's configuration
+names later. An \code{Authorization}, \code{Proxy-Authorization}, \code{Cookie} or \code{X-Api-Key}
+header passed as a \code{header.} property counts as a credential. A loopback address
+is exempt, since developing against a local catalog is ordinary, and
+\code{ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true} overrides the check. A redirect is
+followed only on the same scheme, host and port.
 
-Catalog properties are never printed, logged or included in error messages,
-and \verb{user:password@} in a \code{uri} is redacted when a catalog is printed. A
-credential property passed through \code{...} anyway is accepted but warned about,
-since a script is the one place it should not be.
+Catalog properties are never printed, logged or included in error messages, and
+an address with \verb{user:password@} in it is refused, because the address is saved
+with the catalog. A credential property passed through \code{...} anyway is accepted
+but warned about, since a script is the one place it should not be.
+}
+
+\section{Slow connections and lost answers}{
+
+A request to object storage has 30 seconds, and files are sent in pieces of 8 MiB.
+For a connection that sends less than 300 kB per second, pass
+\code{`opendal.io-timeout-ms`} with more milliseconds, and see \link{icebergr_errors} for
+what happens when the answer to a change is lost.
 }
 
 \examples{

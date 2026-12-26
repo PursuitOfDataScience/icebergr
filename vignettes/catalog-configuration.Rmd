@@ -113,6 +113,10 @@ Sys.setenv(
 catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
 ```
 
+`icebergr` exchanges the credential for a token and asks for the next one before the
+last one ends, so a session can go on for as long as it likes. A token of your own in
+`ICEBERGR_REST_TOKEN` cannot be renewed that way.
+
 ### Extra, non-secret properties
 
 Anything `iceberg-rust` accepts can be passed through `...`. Its REST client
@@ -129,9 +133,9 @@ catalog <- icebergr_catalog(
 ```
 
 A property it does not know is ignored without a word, so check the spelling.
-There is no SigV4 request signing in `iceberg-rust` 0.11, so a REST endpoint
-that requires it, such as AWS Glue's, is out of reach with `type = "rest"`; use
-`type = "glue"`, which goes through the AWS SDK, instead.
+Requests are not signed with AWS's SigV4, so a REST endpoint that requires it,
+such as AWS Glue's, is out of reach with `type = "rest"`; use `type = "glue"`, which
+goes through the AWS SDK, instead.
 
 Storage follows each table's location (`storage = "auto"`, the default): a table
 whose files are on a local or mounted path is read from disk, and one in object
@@ -357,17 +361,31 @@ instead.
 
 ## Troubleshooting
 
-**`icebergr_catalog()` succeeded but the next call failed.** Building a REST or
-Glue handle does not contact the server; `iceberg-rust` connects on the first
-operation that needs it. A mistyped `uri`, an unreachable host or an unset token
-therefore surface at `icebergr_list_namespaces()` or `icebergr_table()` rather
-than at the call that looks like it should have caught them. Ask the catalog
-something immediately if you want to find out then and there.
-
-**`could not connect to the REST catalog`, with a list of property keys.** The
+**`Could not connect to the REST catalog`, with a list of property keys.** The
 keys tell you what the catalog was given. A missing `token` usually means the
 environment variable is not visible to R: check
 `Sys.getenv("ICEBERGR_REST_TOKEN")`, and remember that `~/.Renviron` is read only at startup.
+
+**`icebergr_catalog("glue")` succeeded but the next call failed.** Building a Glue
+handle asks AWS nothing, so a wrong region or missing credentials show at the first
+operation. `icebergr_list_namespaces(catalog)` is the cheapest way to find out.
+
+**`the server answered 401 Unauthorized`, some time into a session.** The token in
+`ICEBERGR_REST_TOKEN` has expired. Set a new one, then make the catalog again and
+open its tables again. With `ICEBERGR_REST_CREDENTIAL`, `icebergr` does all of this
+itself.
+
+**`Whether the change was made is not known`.** The server, or something in front of
+it, stopped answering in the middle of a change, and the table does not show it yet.
+Look again a little later with `icebergr_reload()`, and repeat the change only if it
+is still missing. `?icebergr_errors` has the details, and the classes with which a
+script can tell this from an ordinary failure.
+
+**An append to object storage ends in a timeout.** A file is sent in pieces of 8 MiB,
+and each has 30 seconds to arrive. On a slower connection, pass
+`` `opendal.io-timeout-ms` = 120000 `` to `icebergr_catalog()`. Each step of an append,
+which can be a row group of 128 MB, has 300 seconds as well: set
+`ICEBERGR_TIMEOUT_SECONDS` to more, or to `0` for no limit.
 
 **TLS failures behind a corporate proxy.** `icebergr` uses rustls with the
 platform trust store, so a CA installed in the system store is honoured. A CA
@@ -396,9 +414,9 @@ appends, which is always safe. It cannot delete or update rows, so a workflow
 needing that must do it elsewhere; see `icebergr_spec_support()`.
 
 **`Another writer has committed version N of this table`.** Two processes
-appended through their own `memory` catalogs, which cannot see each other.
-Re-register the table's directory and append again, or switch to a `directory`
-catalog, which commits atomically across processes.
+changed it through their own `memory` catalogs, which cannot see each other.
+Re-register the table's directory and make the change again, or switch to a
+`directory` catalog, which commits atomically across processes.
 
 **`this process was forked from one that had already used icebergr`.** The async
 runtime's worker threads do not survive a `fork()`, which is what

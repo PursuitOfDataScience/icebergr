@@ -1,0 +1,235 @@
+# Commits whose answer is lost, refused or never comes, and the disk, the clock and
+# the user getting in the way of one.
+#
+# What is at stake: a table's metadata names its data files. A commit that was made
+# and is taken for a failure, whose files are then deleted, leaves a table that
+# nobody can read. See src/rust/src/commit.rs.
+
+# A REST catalog that can lose its answers, with a table of three rows in it.
+faulty_catalog <- function(env = parent.frame()) {
+  warehouse <- withr::local_tempdir(.local_envir = env)
+  uri <- local_fault_server("rest_catalog.py", warehouse, env = env)
+  withr::local_envvar(ICEBERGR_REST_TOKEN = NA, ICEBERGR_REST_CREDENTIAL = NA, .local_envir = env)
+  catalog <- icebergr_catalog("rest", uri = uri)
+  list(
+    catalog = catalog, uri = uri, warehouse = warehouse,
+    table = icebergr_write(catalog, "db.t", data.frame(id = 1:3)),
+    # Nothing is wrong when the table is looked at from outside.
+    now = function(name = "db.t") icebergr_table(icebergr_catalog("rest", uri = uri), name),
+    # What becomes of changes from here on.
+    mode = function(mode) invisible(ask(uri, "fault/", mode)),
+    get = function(what) ask(uri, what)
+  )
+}
+
+data_files <- function(warehouse) list.files(warehouse, "\\.parquet$", recursive = TRUE)
+
+expect_ids <- function(tbl, ids) {
+  expect_equal(sort(icebergr_collect(tbl)$id), ids)
+}
+
+test_that("a change that was made succeeds, whatever became of the answer", {
+  on <- faulty_catalog()
+  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = "1")
+  tbl <- on$table
+  rows <- 3L
+  for (fault in c("409once", "500", "502", "503", "504", "drop", "late", "hang")) {
+    on$mode(fault)
+    tbl <- icebergr_append(tbl, data.frame(id = rows + 1:2))
+    rows <- rows + 2L
+    expect_ids(tbl, seq_len(rows))
+    expect_ids(on$now(), seq_len(rows))
+  }
+  expect_length(data_files(on$warehouse), 9L)
+
+  for (fault in c("500", "drop", "late", "hang")) {
+    on$mode(fault)
+    tbl <- icebergr_update_properties(tbl, set = c(fault = fault))
+    expect_equal(subset(icebergr_properties(tbl), name == "fault")$value, fault)
+    column <- paste0("c", fault)
+    tbl <- icebergr_update_schema(tbl, add = stats::setNames(data.frame(character()), column))
+    expect_true(column %in% icebergr_schema(on$now())$name)
+    tbl <- icebergr_update_sort_order(tbl, if (fault == "drop") "id" else paste0("desc(", column, ")"))
+    expect_equal(icebergr_sort_order(on$now()), icebergr_sort_order(tbl))
+  }
+  on$mode("503")
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
+  expect_equal(nrow(icebergr_snapshots(on$now())), 1L)
+  expect_ids(tbl, seq_len(rows))
+})
+
+test_that("a change that was refused is an error and leaves nothing behind", {
+  on <- faulty_catalog()
+  on$mode("409all")
+  expect_error(
+    icebergr_append(on$table, data.frame(id = 4:6)),
+    "Commit conflict",
+    class = "icebergr_concurrent_commit"
+  )
+  expect_length(data_files(on$warehouse), 1L)
+  expect_error(icebergr_update_properties(on$table, set = c(a = "b")), class = "icebergr_concurrent_commit")
+  on$mode("ok")
+  expect_ids(on$now(), 1:3)
+  expect_equal(nrow(icebergr_properties(on$now())), 0L)
+})
+
+test_that("a change that nobody can vouch for says so and keeps its files", {
+  on <- faulty_catalog()
+  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = "1")
+  for (fault in c("lost", "page", "silent")) {
+    before <- data_files(on$warehouse)
+    on$mode(fault)
+    err <- expect_error(
+      icebergr_append(on$table, data.frame(id = 4:6)),
+      "not known",
+      class = "icebergr_commit_unknown"
+    )
+    kept <- setdiff(data_files(on$warehouse), before)
+    expect_length(kept, 1L)
+    expect_equal(basename(err$files), basename(kept))
+    expect_match(conditionMessage(err), basename(kept), fixed = TRUE)
+    err <- expect_error(
+      icebergr_update_properties(on$table, set = c(a = "b")),
+      class = "icebergr_commit_unknown"
+    )
+    expect_length(err$files, 0L)
+    expect_ids(on$now(), 1:3)
+  }
+  # A proxy's page is in the condition and not on the screen.
+  on$mode("page")
+  err <- expect_error(icebergr_append(on$table, data.frame(id = 4L)), class = "icebergr_http_error")
+  expect_match(conditionMessage(err), "the server answered 502 Bad Gateway", fixed = TRUE)
+  expect_no_match(conditionMessage(err), "<html", fixed = TRUE)
+  expect_match(err$response, "nginx", fixed = TRUE)
+  expect_equal(err$status, 502L)
+})
+
+test_that("a commit finds the token it needs, however long ago the table was opened", {
+  on <- faulty_catalog()
+  on$get("life/2")
+  withr::local_envvar(ICEBERGR_REST_CREDENTIAL = "id:secret")
+  tbl <- icebergr_table(icebergr_catalog("rest", uri = on$uri), "db.t")
+  Sys.sleep(2.1)
+  tbl <- icebergr_append(tbl, data.frame(id = 4:6))
+  Sys.sleep(2.1)
+  tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
+  expect_ids(tbl, 1:6)
+  expect_gte(as.integer(on$get("tokens")), 3L)
+})
+
+test_that("a table whose creation went unanswered says that it is there", {
+  on <- faulty_catalog()
+  for (fault in c("500", "drop")) {
+    on$mode(fault)
+    name <- paste0("db.new_", fault)
+    expect_error(icebergr_create_table(on$catalog, name, data.frame(id = 1L)), "The table is there now")
+    on$mode("ok")
+    expect_ids(icebergr_append(on$now(name), data.frame(id = 1L)), 1L)
+  }
+  on$mode("lost")
+  expect_error(icebergr_create_table(on$catalog, "db.none", data.frame(id = 1L)), "504")
+  expect_false(icebergr_table_exists(on$catalog, "db.none"))
+})
+
+# Append `rows` rows to `on`'s table in another process, which gets a Ctrl-C when the
+# first new data file is there, or `after` seconds later. Returns what it printed.
+interrupted_append <- function(on, rows, after = 0) {
+  in_processes(1, c(
+    "tbl <- icebergr_table(icebergr_catalog('rest', uri = a[[1]]), 'db.t')",
+    "data <- data.frame(id = 3L + seq_len(as.numeric(a[[3]])))",
+    "ctrl_c <- 'while [ $(find %s -name \"*.parquet\" | wc -l) -lt %d ]; do sleep 0.02; done; sleep %s; kill -INT %d'",
+    "files <- length(list.files(a[[2]], '[.]parquet$', recursive = TRUE))",
+    "system(paste0('(', sprintf(ctrl_c, a[[2]], files + 1L, a[[4]], Sys.getpid()), ') &'))",
+    "tryCatch({icebergr_append(tbl, data); cat('appended')}, interrupt = function(e) cat('interrupted'))"
+  ), args = c(on$uri, on$warehouse, format(rows, scientific = FALSE), after))
+}
+
+test_that("Ctrl-C while an append writes ends it and leaves nothing behind", {
+  on <- faulty_catalog()
+  said <- interrupted_append(on, 3e7)
+  expect_equal(said, "interrupted")
+  expect_length(data_files(on$warehouse), 1L)
+  expect_ids(on$now(), 1:3)
+})
+
+test_that("Ctrl-C while the catalog keeps a commit waiting says whether it was made", {
+  on <- faulty_catalog()
+  on$mode("hang")
+  said <- interrupted_append(on, 1, after = 1)
+  expect_equal(said, "Interrupted once the change was committed, so the table has it.\ninterrupted")
+  expect_ids(on$now(), 1:4)
+  on$mode("silent")
+  said <- interrupted_append(on, 1, after = 1)
+  expect_match(said, "ERROR: Could not commit the append: interrupted before the catalog answered\n.*not known")
+  expect_ids(on$now(), 1:4)
+  expect_length(data_files(on$warehouse), 3L)
+})
+
+test_that("a hard link whose answer NFS loses is found to have been made", {
+  warehouse <- withr::local_tempdir()
+  armed <- withr::local_tempfile()
+  said <- in_processes(1, c(
+    "catalog <- icebergr_catalog('directory', warehouse = a[[1]])",
+    "icebergr_create_namespace(catalog, 'db')",
+    "lose <- function() invisible(file.create(a[[2]]))",
+    "lose(); tbl <- icebergr_create_table(catalog, 'db.t', data.frame(id = 1:3))",
+    "lose(); tbl <- icebergr_append(tbl, data.frame(id = 1:3))",
+    "lose(); tbl <- icebergr_update_schema(tbl, add = data.frame(x = 1))",
+    "lose(); tbl <- icebergr_update_properties(tbl, set = c(a = 'b'))",
+    "stopifnot(!file.exists(a[[2]]))"
+  ), args = c(warehouse, armed), env = local_shim("lost_link.c", paste0("LINK_LOST=", armed)))
+  expect_equal(said, "")
+  tbl <- icebergr_table(icebergr_catalog("directory", warehouse = warehouse), "db.t")
+  expect_ids(tbl, 1:3)
+  expect_equal(icebergr_schema(tbl)$name, c("id", "x"))
+  expect_equal(nrow(icebergr_metadata_log(tbl)), 4L)
+})
+
+test_that("a disk that fills up during a commit leaves the table as it was", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+  files <- list.files(warehouse, recursive = TRUE)
+  said <- in_processes(1, c(
+    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
+    "icebergr_append(tbl, data.frame(id = 4:6))"
+  ), args = warehouse, env = local_shim("full_disk.c", "DISK_FULL=v3."))
+  expect_match(said, "ERROR: .*No space left on device")
+  expect_ids(icebergr_reload(tbl), 1:3)
+  expect_length(data_files(warehouse), 1L)
+  expect_false(any(grepl("v3", list.files(warehouse, recursive = TRUE), fixed = TRUE)))
+  # And without a full disk, hard links are not needed.
+  said <- in_processes(1, c(
+    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
+    "tbl <- icebergr_append(tbl, data.frame(id = 4:6))"
+  ), args = warehouse, env = local_shim("full_disk.c"))
+  expect_equal(said, "")
+  expect_ids(icebergr_reload(tbl), 1:6)
+})
+
+test_that("a change dated before the last one is refused, and the clock is named", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+  said <- in_processes(1, c(
+    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
+    "invisible(icebergr_append(tbl, data.frame(id = 4L)))"
+  ), args = warehouse, env = local_shim("wrong_clock.c", "CLOCK_SHIFT=7200"))
+  expect_equal(said, "")
+
+  tbl <- icebergr_table(catalog, "db.t")
+  changes <- list(
+    function() icebergr_append(tbl, data.frame(id = 5L)),
+    function() icebergr_update_properties(tbl, set = c(a = "b")),
+    function() icebergr_update_schema(tbl, add = data.frame(x = 1)),
+    function() icebergr_update_sort_order(tbl, "id"),
+    function() icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1e5, retain_last = 1)
+  )
+  for (change in changes) {
+    expect_error(change(), "12[01] minutes ahead of this computer's clock")
+    expect_ids(icebergr_reload(tbl), 1:4)
+  }
+  expect_length(data_files(warehouse), 2L)
+})

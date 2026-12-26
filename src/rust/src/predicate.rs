@@ -11,13 +11,12 @@
 //! during scan planning.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
-use extendr_api::Error as RError;
 use iceberg::expr::{Predicate, Reference};
 use iceberg::spec::{Datum, PrimitiveLiteral, PrimitiveType, Schema, Type};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
-use crate::errors::{RResult, ctx};
+use crate::errors::{RError, RResult, ctx};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -89,93 +88,11 @@ enum Node {
     },
 }
 
-/// A predicate, plus what the scan needs to know about how to apply it.
-pub struct BuiltPredicate {
-    pub predicate: Predicate,
-    /// Whether any column the predicate references is a `decimal`.
-    ///
-    /// iceberg-rust 0.10's row-selection filter drops *every* row for an
-    /// ordering comparison against a decimal column. On a `decimal(10, 2)`
-    /// holding 1.50, 2.25, 10.00 and 99.99, `price > 2.25` returns nothing and
-    /// `price <= 10` returns nothing, while the same scans with row selection
-    /// disabled return the two and three rows they should. Equality is
-    /// unaffected, which is what makes it so easy to miss.
-    ///
-    /// Established by toggling row-group filtering and row selection
-    /// independently, over every primitive type this package can write: only row
-    /// selection changes the answer, and only for `decimal`. So the scan turns
-    /// row selection off when this is set. Manifest, file and row-group pruning
-    /// all still apply, so what it costs is the last and narrowest pruning stage
-    /// on decimal filters only -- against silently returning no rows at all,
-    /// which is the worst way for a filter to be wrong. Still so in 0.11; the
-    /// upstream fix (#3314) is on main only.
-    ///
-    /// Also set for a `uuid` or `fixed` column, whose Parquet
-    /// FIXED_LEN_BYTE_ARRAY page index 0.11's row selection refuses, failing
-    /// the whole scan rather than pruning less.
-    pub has_decimal: bool,
-}
-
 /// Build a predicate from the JSON tree produced by the R translator.
-pub fn build_predicate(
-    json: &str,
-    schema: &Schema,
-    case_sensitive: bool,
-) -> RResult<BuiltPredicate> {
+pub fn build_predicate(json: &str, schema: &Schema, case_sensitive: bool) -> RResult<Predicate> {
     let node: Node =
         serde_json::from_str(json).map_err(|e| ctx("could not read the filter expression", e))?;
-    let predicate = build(&node, schema, case_sensitive)?.t;
-
-    let mut cols = Vec::new();
-    referenced_columns(&node, &mut cols);
-    // Every one of these resolved while `build` ran, so a failed lookup here is
-    // not reachable; treating it as "not a decimal" keeps this from inventing a
-    // second place that can reject a filter.
-    // A uuid or fixed column is stored as Parquet FIXED_LEN_BYTE_ARRAY, which
-    // iceberg-rust 0.11's page-index row selection refuses outright
-    // ("unsupported 'FIXED_LEN_BYTE_ARRAY' index type in column_index"), so a
-    // filter on one failed the whole scan. Same remedy as for a decimal.
-    let has_decimal = cols.iter().any(|c| {
-        matches!(
-            reference(c, schema, case_sensitive),
-            Ok((
-                _,
-                PrimitiveType::Decimal { .. } | PrimitiveType::Uuid | PrimitiveType::Fixed(_)
-            ))
-        )
-    });
-
-    Ok(BuiltPredicate {
-        predicate,
-        has_decimal,
-    })
-}
-
-/// Every column the predicate refers to.
-fn referenced_columns<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
-    match node {
-        Node::And { args } | Node::Or { args } => {
-            for n in args {
-                referenced_columns(n, out);
-            }
-        }
-        Node::Not { arg } => referenced_columns(arg, out),
-        Node::AlwaysTrue | Node::AlwaysFalse => {}
-        Node::Eq { col, .. }
-        | Node::Ne { col, .. }
-        | Node::Lt { col, .. }
-        | Node::Lte { col, .. }
-        | Node::Gt { col, .. }
-        | Node::Gte { col, .. }
-        | Node::StartsWith { col, .. }
-        | Node::NotStartsWith { col, .. }
-        | Node::IsNull { col }
-        | Node::IsNotNull { col }
-        | Node::IsNan { col }
-        | Node::IsNotNan { col }
-        | Node::In { col, .. }
-        | Node::NotIn { col, .. } => out.push(col.as_str()),
-    }
+    Ok(build(&node, schema, case_sensitive)?.t)
 }
 
 /// The rows where an R filter expression is TRUE, and the rows where it is FALSE.
@@ -359,12 +276,11 @@ fn float_compare(op: Cmp, r: &Reference, d: &Datum, ty: &PrimitiveType) -> Predi
 ///
 /// `IS NOT NULL` looks redundant beside a comparison, which is already null for
 /// a null row, and in a file that has the column it is. It is there for a file
-/// that does not. A column another engine added after a file was written is
-/// absent from that file, and iceberg-rust 0.10's row filter reads an absent
-/// column as "treat it as null" by answering each predicate outright, from a
-/// table of constants in `predicate_visitor.rs` that disagrees with itself:
-/// `<`, `<=`, `NOT STARTS WITH`, `NOT IN` and `NOT NAN` answer TRUE, the rest
-/// FALSE. So `b < 15` returned every row of every older file, each with `b` NA,
+/// that does not. A column added after a file was written is absent from that
+/// file, and iceberg-rust's row filter reads an absent column as "treat it as
+/// null" by answering each predicate outright, from a table of constants in
+/// `predicate_visitor.rs` that disagrees with itself: `<`, `<=`, `NOT STARTS
+/// WITH`, `NOT IN` and `NOT NAN` answer TRUE, the rest FALSE. So `b < 15` returned every row of every older file, each with `b` NA,
 /// which neither R nor Iceberg's own null semantics would. `IS NOT NULL` is one
 /// of the constants it gets right (FALSE), so the conjunction is FALSE there,
 /// and costs nothing where the column is present.
@@ -490,7 +406,7 @@ fn membership(col: &str, values: &[Json], schema: &Schema, cs: bool) -> RResult<
 fn prefix(col: &str, value: &Json, schema: &Schema, cs: bool) -> RResult<Truth> {
     let (r, ty) = reference(col, schema, cs)?;
     if !matches!(ty, PrimitiveType::String) {
-        return Err(RError::Other(format!(
+        return Err(RError::new(format!(
             "cannot use startsWith() on column {col:?}: it has Iceberg type \
              {ty}, and Iceberg compares prefixes only on string columns.\n\
              Select the column and filter it in R after icebergr_collect() \
@@ -534,7 +450,7 @@ fn reference(col: &str, schema: &Schema, cs: bool) -> RResult<(Reference, Primit
             .map(|f| f.name.as_str())
             .collect();
         names.sort_unstable();
-        return Err(RError::Other(format!(
+        return Err(RError::new(format!(
             "cannot filter on {col:?}: no such column in the table schema.\n\
              Available columns: {}",
             names.join(", ")
@@ -550,7 +466,7 @@ fn reference(col: &str, schema: &Schema, cs: bool) -> RResult<(Reference, Primit
         // and projecting one is refused outright as "not a direct child of
         // schema". Reading the parent column and filtering in R is the only
         // thing that does work, so that is what this says.
-        other => Err(RError::Other(format!(
+        other => Err(RError::new(format!(
             "cannot filter on {col:?}: it has type {}, and Iceberg pushes down \
              filters only on primitive columns.\n\
              Nested fields cannot be pushed down at all, by their dotted path or \
@@ -564,7 +480,7 @@ fn reference(col: &str, schema: &Schema, cs: bool) -> RResult<(Reference, Primit
 /// Build a literal of the column's own type from an R-supplied JSON value.
 fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
     let mismatch = |wanted: &str| -> RError {
-        RError::Other(format!(
+        RError::new(format!(
             "cannot compare column {col:?} (Iceberg type {ty}) against the value \
              supplied: expected {wanted}."
         ))
@@ -574,7 +490,7 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
     // Iceberg has no three-valued comparison to express it; is.na(x) maps to
     // is_null instead.
     if value.is_null() {
-        return Err(RError::Other(format!(
+        return Err(RError::new(format!(
             "cannot compare column {col:?} against NA. Use is.na({col}) or \
              !is.na({col}) to test for nulls."
         )));
@@ -606,7 +522,7 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
             if f >= -limit && f < limit {
                 return Ok(f as i64);
             }
-            return Err(RError::Other(format!(
+            return Err(RError::new(format!(
                 "cannot compare column {col:?} (Iceberg type {ty}) against {f}: \
                  it is outside the range of a 64-bit integer."
             )));
@@ -623,7 +539,7 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
         PrimitiveType::Int => {
             let v = as_i64()?;
             let v = i32::try_from(v).map_err(|_| {
-                RError::Other(format!(
+                RError::new(format!(
                     "value {v} is out of range for the 32-bit integer column {col:?}."
                 ))
             })?;
@@ -705,24 +621,19 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
                 .map_err(|e| ctx("invalid decimal", e))?
         }
 
-        // iceberg-rust 0.11's row filter cannot turn a time literal into Arrow
-        // ("Converting datum from type Time to arrow not supported yet"), so a
-        // pushed-down comparison would fail the scan; refused here instead,
-        // where the message can say what to do.
-        PrimitiveType::Time => {
-            return Err(RError::Other(format!(
-                "filtering on the time column {col:?} is not supported: iceberg-rust 0.11 \
-                 cannot evaluate a time literal. Select the column and filter it in R \
-                 after collecting."
-            )));
-        }
+        // Microseconds since midnight, which R works out from an hms or a
+        // difftime, or a clock time written out.
+        PrimitiveType::Time => match value {
+            Json::String(s) => Datum::time_from_str(s).map_err(|e| ctx("invalid time", e))?,
+            _ => Datum::time_micros(as_i64()?).map_err(|e| ctx("invalid time", e))?,
+        },
         // A raw vector or a blob arrives as {"bytes": "<hex>"}.
         PrimitiveType::Binary | PrimitiveType::Fixed(_) => {
             let bytes = bytes_literal(value, col, ty)?;
             match ty {
                 PrimitiveType::Fixed(n) => {
                     if bytes.len() as u64 != *n {
-                        return Err(RError::Other(format!(
+                        return Err(RError::new(format!(
                             "column {col:?} is fixed[{n}], so it can only equal a value of \
                              exactly {n} bytes, not {}.",
                             bytes.len()
@@ -733,18 +644,27 @@ fn datum(value: &Json, ty: &PrimitiveType, col: &str) -> RResult<Datum> {
                 _ => Datum::binary(bytes),
             }
         }
+        // `is.na()` needs no literal and never gets here; nothing else can be
+        // asked of a column that holds only nulls, or of a shape.
+        PrimitiveType::Unknown | PrimitiveType::Geometry(_) | PrimitiveType::Geography(_) => {
+            return Err(RError::new(format!(
+                "cannot compare column {col:?} with a value: Iceberg defines no comparison \
+                 for its type, {ty}. Only is.na() can be pushed down; read the column and \
+                 filter it in R after collecting."
+            )));
+        }
     })
 }
 
 /// The bytes of a raw-vector literal, sent by R as `{"bytes": "<hex>"}`.
 fn bytes_literal(value: &Json, col: &str, ty: &PrimitiveType) -> RResult<Vec<u8>> {
     let hex = value.get("bytes").and_then(|b| b.as_str()).ok_or_else(|| {
-        RError::Other(format!(
+        RError::new(format!(
             "column {col:?} is {ty}, so it compares with a raw vector or a blob, not {value}."
         ))
     })?;
     if hex.len() % 2 != 0 {
-        return Err(RError::Other(
+        return Err(RError::new(
             "internal error: odd-length hex literal".to_string(),
         ));
     }
@@ -752,7 +672,7 @@ fn bytes_literal(value: &Json, col: &str, ty: &PrimitiveType) -> RResult<Vec<u8>
         .step_by(2)
         .map(|i| {
             u8::from_str_radix(&hex[i..i + 2], 16)
-                .map_err(|_| RError::Other("internal error: invalid hex literal".to_string()))
+                .map_err(|_| RError::new("internal error: invalid hex literal".to_string()))
         })
         .collect()
 }
@@ -766,7 +686,12 @@ fn bytes_literal(value: &Json, col: &str, ty: &PrimitiveType) -> RResult<Vec<u8>
 /// Widening the date to midnight is not the answer either -- which midnight, and
 /// in `==` a whole day is almost certainly what was meant rather than one instant
 /// -- so name the problem and the fix and let the caller choose.
-fn bad_timestamp<E: std::fmt::Display>(s: &str, col: &str, ty: &PrimitiveType, e: E) -> RError {
+fn bad_timestamp<E: std::error::Error + 'static>(
+    s: &str,
+    col: &str,
+    ty: &PrimitiveType,
+    e: E,
+) -> RError {
     let b = s.as_bytes();
     let looks_like_a_date = b.len() == 10
         && b[4] == b'-'
@@ -780,7 +705,7 @@ fn bad_timestamp<E: std::fmt::Display>(s: &str, col: &str, ty: &PrimitiveType, e
         });
 
     if looks_like_a_date {
-        return RError::Other(format!(
+        return RError::new(format!(
             "cannot compare column {col:?} (Iceberg type {ty}) against the date \
              {s:?}: Iceberg does not widen a date to a timestamp, so the \
              comparison has no unambiguous meaning.\nGive the instant instead, \
@@ -791,7 +716,7 @@ fn bad_timestamp<E: std::fmt::Display>(s: &str, col: &str, ty: &PrimitiveType, e
 }
 
 fn out_of_ns_range(s: &str, col: &str, ty: &PrimitiveType) -> RError {
-    RError::Other(format!(
+    RError::new(format!(
         "cannot compare column {col:?} (Iceberg type {ty}) against {s:?}: a \
          nanosecond timestamp only spans 1677-09-21 to 2262-04-11."
     ))
@@ -830,7 +755,7 @@ fn utc_nanos(s: &str, col: &str, ty: &PrimitiveType) -> RResult<i64> {
 fn rescale_decimal(s: &str, scale: u32, col: &str, ty: &PrimitiveType) -> RResult<String> {
     let s = s.trim();
     let reject = |why: &str| -> RError {
-        RError::Other(format!(
+        RError::new(format!(
             "cannot compare column {col:?} (Iceberg type {ty}) against {s:?}: {why}"
         ))
     };

@@ -1,0 +1,120 @@
+# Tables in S3, through AWS Glue, on a local server that answers as AWS does. Runs
+# where ICEBERGR_TEST_S3_ENDPOINT names one with a bucket called "icebergr", such as
+# moto's, and in a build with the `glue` feature. The `engines` job in CI has both. The
+# tests with a server or a connection that misbehaves need ICEBERGR_TEST_FAULTS as well.
+
+# A Glue catalog on that server, and a database in it that is gone after the test.
+glue_server <- function(env = parent.frame()) {
+  endpoint <- Sys.getenv("ICEBERGR_TEST_S3_ENDPOINT")
+  skip_if(!nzchar(endpoint), "ICEBERGR_TEST_S3_ENDPOINT names no server")
+  skip_if(!"glue" %in% icebergr_spec_support()$cargo_features, "this build has no Glue")
+  withr::local_envvar(
+    ICEBERGR_S3_ENDPOINT = endpoint,
+    AWS_ACCESS_KEY_ID = "test", AWS_SECRET_ACCESS_KEY = "test", AWS_REGION = "us-east-1",
+    .local_envir = env
+  )
+  database <- basename(tempfile("t"))
+  # A new handle each time, as another session would have.
+  open <- function(uri = endpoint, ...) {
+    icebergr_catalog("glue",
+      uri = uri, warehouse = paste0("s3://icebergr/", database), `s3.path-style-access` = "true", ...
+    )
+  }
+  icebergr_create_namespace(open(), database)
+  withr::defer(
+    {
+      for (table in icebergr_list_tables(open(), database)) {
+        icebergr_drop_table(open(), paste0(database, ".", table))
+      }
+      icebergr_drop_namespace(open(), database)
+    },
+    envir = env
+  )
+  list(
+    open = open, database = database, table = paste0(database, ".t"),
+    port = sub("^.*:", "", endpoint),
+    # The keys of its Parquet files.
+    data_files = function() {
+      listing <- paste(ask(endpoint, "icebergr?list-type=2&prefix=", database), collapse = "")
+      keys <- strsplit(listing, "<Key>")[[1L]][-1L]
+      grep("[.]parquet$", sub("</Key>.*$", "", keys), value = TRUE)
+    }
+  )
+}
+
+test_that("a table in S3 is written, filtered, maintained and removed", {
+  on <- glue_server()
+  data <- data.frame(id = 1:1000, g = rep(c("a", "b", NA, "a"), 250), x = seq_len(1000) / 8)
+  icebergr_write(on$open(), on$table, data, partition_by = "g")
+  tbl <- icebergr_append(icebergr_table(on$open(), on$table), data)
+  expect_match(icebergr_files(tbl)$file_path, "^s3://icebergr/")
+  expect_equal(icebergr_count(tbl), 2000)
+  got <- icebergr_collect(icebergr_scan(tbl, filter = g == "b" & x > 100, select = "id"))
+  expect_equal(sort(unique(got$id)), data$id[data$g %in% "b" & data$x > 100])
+
+  tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
+  expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
+  icebergr_drop_table(on$open(), on$table, purge = TRUE)
+  expect_false(icebergr_table_exists(on$open(), on$table))
+  expect_error(icebergr_collect(tbl))
+})
+
+test_that("a Glue table can hold times with a zone, which is what POSIXct becomes", {
+  on <- glue_server()
+  data <- data.frame(id = 1:2, at = as.POSIXct(c("2026-01-02 03:04:05", NA), tz = "UTC"))
+  icebergr_write(on$open(), on$table, data, partition_by = "day(at)")
+  tbl <- icebergr_append(icebergr_table(on$open(), on$table), data)
+  icebergr_update_schema(tbl, add = data.frame(seen = as.POSIXct(character(), tz = "UTC")))
+  got <- icebergr_collect(icebergr_table(on$open(), on$table))
+  expect_named(got, c("id", "at", "seen"))
+  expect_equal(got$at[order(got$id)], rep(data$at, each = 2L))
+})
+
+test_that("a change to a Glue table whose answer was lost is not taken for a failure", {
+  on <- glue_server()
+  proxy <- local_fault_server("glue_proxy.py", on$port)
+  mode <- function(mode) ask(proxy, "fault/", mode)
+  icebergr_write(on$open(), on$table, data.frame(id = 1:3))
+  tbl <- icebergr_table(on$open(proxy), on$table)
+  rows <- 3L
+  for (fault in c("500", "drop")) {
+    mode(fault)
+    tbl <- icebergr_append(tbl, data.frame(id = rows + 1:3))
+    rows <- rows + 3L
+    expect_equal(sort(icebergr_collect(icebergr_table(on$open(), on$table))$id), seq_len(rows))
+    mode(fault)
+    tbl <- icebergr_update_properties(tbl, set = c(fault = fault))
+    now <- icebergr_properties(icebergr_table(on$open(), on$table))
+    expect_equal(now$value[now$name == "fault"], fault)
+  }
+
+  files <- on$data_files()
+  mode("busy")
+  expect_error(icebergr_append(tbl, data.frame(id = 0L)), class = "icebergr_concurrent_commit")
+  expect_setequal(on$data_files(), files)
+  mode("lost")
+  err <- expect_error(icebergr_append(tbl, data.frame(id = 0L)), class = "icebergr_commit_unknown")
+  expect_equal(basename(err$files), basename(setdiff(on$data_files(), files)))
+  expect_equal(icebergr_count(icebergr_table(on$open(), on$table)), rows)
+})
+
+test_that("a large append gets through a slow connection, or is given up without a trace", {
+  on <- glue_server()
+  # 24 MB at 2.5 MB per second: ten seconds in all, and half that for each request.
+  rows <- 750000
+  data <- as.data.frame(replicate(4, stats::rnorm(rows)))
+  slow <- local_fault_server("slow_proxy.py", on$port, "2500000")
+  withr::local_envvar(ICEBERGR_S3_ENDPOINT = slow)
+  catalog <- on$open(`opendal.io-timeout-ms` = 5000)
+  tbl <- icebergr_create_table(catalog, on$table, data)
+  tbl <- icebergr_append(tbl, data)
+  expect_equal(icebergr_count(tbl), rows)
+  expect_length(files <- on$data_files(), 1L)
+
+  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = "3")
+  expect_error(icebergr_append(tbl, data), class = "icebergr_timeout")
+  expect_equal(on$data_files(), files)
+  withr::local_envvar(ICEBERGR_TIMEOUT_SECONDS = NA)
+  expect_equal(icebergr_count(icebergr_table(on$open(), on$table)), rows)
+})

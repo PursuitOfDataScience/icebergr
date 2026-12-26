@@ -1,0 +1,7 @@
+# What the scripts here and the `engines` job in CI use. pyspark brings a matching
+# Spark; the Iceberg runtime jar for it is downloaded by the job.
+duckdb==2.0.1
+moto[server]==5.2.7
+pyarrow==27.0.0
+pyiceberg[sql-sqlite]==0.11.1
+pyspark==3.5.7

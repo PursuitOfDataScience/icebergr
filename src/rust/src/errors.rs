@@ -5,10 +5,226 @@
 //! configuration is an excellent way to write a token into a knitr cache, a CI
 //! log, or an R history file, so nothing here ever formats a property *value*.
 //! Only key names are reported.
+//!
+//! An error reaches R as a value, not as an R error: raising one from here would
+//! jump over the Rust frames in between. extendr's `result_condition` feature
+//! returns it as a list, and `rust()` in R/errors.R, which every binding goes
+//! through, raises the condition.
 
-use extendr_api::Error as RError;
+use std::error::Error as StdError;
+
+use extendr_api::prelude::*;
+use iceberg::ErrorKind;
+
+use crate::runtime::{Failed, Stopped};
 
 pub type RResult<T> = std::result::Result<T, RError>;
+
+/// What sort of failure it was, for a program to act on.
+///
+/// The message is for a person. This becomes the class of the condition, so that a
+/// handler does not have to read the message; see `raise()` in R/errors.R.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Other,
+    /// The namespace or table is not there.
+    NotFound,
+    /// The namespace or table is there already.
+    AlreadyExists,
+    /// Another writer changed the table first, and this change was not made.
+    Conflict,
+    /// Nobody can say whether the change was made.
+    Unknown,
+    /// The catalog or storage took longer than the user allows.
+    TimedOut,
+    /// The user pressed Ctrl-C.
+    Interrupted,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Other => "other",
+            Kind::NotFound => "not_found",
+            Kind::AlreadyExists => "already_exists",
+            Kind::Conflict => "conflict",
+            Kind::Unknown => "unknown",
+            Kind::TimedOut => "timed_out",
+            Kind::Interrupted => "interrupted",
+        }
+    }
+
+    fn of(e: &iceberg::Error) -> Kind {
+        match e.kind() {
+            ErrorKind::TableNotFound | ErrorKind::NamespaceNotFound => Kind::NotFound,
+            ErrorKind::TableAlreadyExists | ErrorKind::NamespaceAlreadyExists => {
+                Kind::AlreadyExists
+            }
+            ErrorKind::Commit(iceberg::CommitErrorKind::Conflict) => Kind::Conflict,
+            _ => Kind::Other,
+        }
+    }
+}
+
+/// The answer of a server that refused a request.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Answer {
+    /// `503 Service Unavailable`
+    status: String,
+    /// What the server said about it, in the form Iceberg's REST specification
+    /// gives an error, or OAuth's or AWS's.
+    said: Option<String>,
+    headers: String,
+    body: String,
+    /// It is the token endpoint's and not the catalog's.
+    about_token: bool,
+}
+
+/// How much of a server's answer goes into the condition.
+const MAX_BODY_CHARS: usize = 10_000;
+
+impl Answer {
+    /// The answer an iceberg-rust error carries, if it is about one.
+    fn of(e: &iceberg::Error) -> Option<Answer> {
+        let get = |key: &str| {
+            let found = e.context().iter().find(|(k, _)| *k == key);
+            found.map(|(_, value)| value.as_str())
+        };
+        // A token request calls its status `code`.
+        let status = get("status").or_else(|| get("code"))?;
+        if !status.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let body = get("json").unwrap_or_default();
+        Some(Answer {
+            status: status.to_string(),
+            said: server_message(body),
+            headers: get("headers").unwrap_or_default().to_string(),
+            body: body.chars().take(MAX_BODY_CHARS).collect(),
+            about_token: get("status").is_none(),
+        })
+    }
+
+    fn code(&self) -> Option<i32> {
+        self.status.split(' ').next()?.parse().ok()
+    }
+}
+
+/// The message in the body of an error response.
+fn server_message(body: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let text = |v: &serde_json::Value| v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    let error = &json["error"];
+    let (message, name) = match text(error) {
+        // OAuth: {"error": "invalid_client", "error_description": "..."}
+        Some(name) => (text(&json["error_description"]), Some(name)),
+        // Iceberg: {"error": {"message": "...", "type": "...", "code": 404}}
+        None if error.is_object() => (text(&error["message"]), text(&error["type"])),
+        // AWS
+        None => (
+            text(&json["message"]).or_else(|| text(&json["Message"])),
+            None,
+        ),
+    };
+    match (message, name) {
+        (Some(message), Some(name)) => Some(format!("{message} ({name})")),
+        (message, name) => message.or(name),
+    }
+}
+
+/// What R hears of a failure.
+#[derive(Debug, Clone, Default)]
+pub struct RError {
+    message: String,
+    kind: Kind,
+    /// Boxed, because every function here returns one of these.
+    answer: Option<Box<Answer>>,
+    files: Vec<String>,
+}
+
+impl RError {
+    pub fn new(message: impl Into<String>) -> Self {
+        RError {
+            message: message.into(),
+            ..RError::default()
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub fn with_kind(mut self, kind: Kind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Another line for the user, below the message.
+    pub fn with_line(mut self, line: impl std::fmt::Display) -> Self {
+        self.message = format!("{}\n{line}", self.message);
+        self
+    }
+
+    /// Files that the failure left behind, for a program to find in the condition.
+    pub fn with_files(mut self, files: Vec<String>) -> Self {
+        self.files = files;
+        self
+    }
+}
+
+impl std::fmt::Display for RError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl StdError for RError {}
+
+impl From<&str> for RError {
+    fn from(message: &str) -> Self {
+        RError::new(message)
+    }
+}
+
+impl From<String> for RError {
+    fn from(message: String) -> Self {
+        RError::new(message)
+    }
+}
+
+/// extendr's own, which are about the type of an argument.
+impl From<extendr_api::Error> for RError {
+    fn from(e: extendr_api::Error) -> Self {
+        RError::new(e.to_string())
+    }
+}
+
+impl From<RError> for Robj {
+    fn from(e: RError) -> Robj {
+        // R's strings end at a NUL, and it refuses one inside a string with an
+        // error that would jump out of here.
+        let clean = |s: &str| s.replace('\0', "");
+        let answer = match &e.answer {
+            None => ().into(),
+            Some(a) => list!(
+                status = a.code(),
+                said = a.said.is_some(),
+                headers = clean(&a.headers),
+                body = clean(&a.body)
+            )
+            .into_robj(),
+        };
+        let files: Vec<String> = e.files.iter().map(|f| clean(f)).collect();
+        list!(
+            message = clean(&e.message),
+            kind = e.kind.name(),
+            answer = answer,
+            files = files
+        )
+        .into()
+    }
+}
 
 /// Query and form parameters whose value is a credential.
 ///
@@ -18,11 +234,16 @@ const SECRET_PARAMS: &[&str] = &[
     "x-amz-signature",
     "x-amz-credential",
     "x-amz-security-token",
+    "x-goog-signature",
+    "x-goog-credential",
+    // An Azure shared access signature.
+    "sig",
     "client_secret",
     "client_id",
     "access_token",
     "refresh_token",
     "id_token",
+    "token",
     "assertion",
     "password",
     "signature",
@@ -167,16 +388,172 @@ pub fn scrub<E: std::fmt::Display>(e: E) -> String {
     scrub_params(&scrub_userinfo(&e.to_string()))
 }
 
+/// `e` as iceberg-rust's error, if it is one.
+fn as_iceberg<'a>(e: &'a (dyn StdError + 'static)) -> Option<&'a iceberg::Error> {
+    match e.downcast_ref::<Failed>() {
+        Some(Failed::Iceberg(e)) => Some(e),
+        Some(Failed::Stopped(_)) => None,
+        None => e.downcast_ref::<iceberg::Error>(),
+    }
+}
+
+/// `db.t` where Rust prints `TableIdent { namespace: NamespaceIdent(["db"]), name: "t" }`.
+///
+/// iceberg-rust's `memory` and Glue catalogs put that into the errors people meet
+/// most, about a table or a namespace that is not there.
+fn plain_names(text: &str) -> String {
+    fn replace(text: &str, open: &str, close: &str, plain: impl Fn(&str) -> String) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(open)
+            && let Some(len) = rest[at + open.len()..].find(close)
+        {
+            let inside = at + open.len()..at + open.len() + len;
+            out.push_str(&rest[..at]);
+            out.push_str(&plain(&rest[inside.clone()]));
+            rest = &rest[inside.end + close.len()..];
+        }
+        out + rest
+    }
+    let text = replace(text, "NamespaceIdent([", "])", |levels| {
+        levels.replace("\", \"", ".").replace('"', "")
+    });
+    replace(&text, "TableIdent { namespace: ", "\" }", |table| {
+        table.replace(", name: \"", ".")
+    })
+}
+
+/// What one error says itself, without its causes.
+///
+/// iceberg-rust's own text names the kind of the error and lists all of its
+/// context, which for a failed request is every header and the whole body. Here a
+/// response is its status and what the server said, and any other context follows
+/// the message.
+fn own_text(e: &(dyn StdError + 'static)) -> String {
+    let Some(e) = as_iceberg(e) else {
+        return e.to_string();
+    };
+    if let Some(answer) = Answer::of(e) {
+        return match &answer.said {
+            Some(said) => format!("the server answered {}: {said}", answer.status),
+            None => format!("the server answered {}", answer.status),
+        };
+    }
+    let mut text = match e.message() {
+        "" => e.kind().to_string(),
+        message => plain_names(message),
+    };
+    let context: Vec<String> = e
+        .context()
+        .iter()
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect();
+    if !context.is_empty() {
+        text = format!("{text} ({})", context.join(", "));
+    }
+    text
+}
+
+/// An error's text, followed by its causes.
+///
+/// An error need not mention its cause: reqwest's stops at its own text. So "could
+/// not reach the catalog" said "error sending request for url (...)" and kept
+/// "Connection refused", which is the part that tells somebody what to do. Others
+/// repeat the cause, which is not said twice.
+pub fn describe(e: &(dyn StdError + 'static)) -> String {
+    let mut text = own_text(e);
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let said = own_text(cause);
+        if !text.contains(&said) {
+            text.truncate(text.trim_end_matches('.').len());
+            text.push_str(": ");
+            text.push_str(&said);
+        }
+        source = cause.source();
+    }
+    text
+}
+
+/// The first error of `e` and its causes that `find` accepts.
+fn first_cause<'a, T>(
+    e: &'a (dyn StdError + 'static),
+    find: impl Fn(&'a (dyn StdError + 'static)) -> Option<T>,
+) -> Option<T> {
+    let mut at = Some(e);
+    while let Some(e) = at {
+        let found = find(e);
+        if found.is_some() {
+            return found;
+        }
+        at = e.source();
+    }
+    None
+}
+
 /// Wrap an error with context.
-pub fn ctx<E: std::fmt::Display>(what: &str, e: E) -> RError {
-    RError::Other(format!("{what}: {}", scrub(e)))
+pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
+    let e: &(dyn StdError + 'static) = &e;
+    let stopped = |e: &(dyn StdError + 'static)| match e.downcast_ref::<Failed>() {
+        Some(Failed::Stopped(stopped)) => Some(*stopped),
+        _ => e.downcast_ref::<Stopped>().copied(),
+    };
+    if let Some(stopped) = first_cause(e, stopped) {
+        return RError {
+            message: match stopped {
+                // Nothing was wrong with what was asked for.
+                Stopped::Interrupted | Stopped::Forked => stopped.to_string(),
+                Stopped::TimedOut(_) => format!("{what}: {stopped}"),
+            },
+            kind: match stopped {
+                Stopped::Interrupted => Kind::Interrupted,
+                Stopped::TimedOut(_) => Kind::TimedOut,
+                Stopped::Forked => Kind::Other,
+            },
+            ..RError::default()
+        };
+    }
+    // An error whose kind says that a commit failed can have the answer in its cause.
+    let answer = first_cause(e, |e| as_iceberg(e).and_then(Answer::of));
+    let unauthorized = answer
+        .as_ref()
+        .is_some_and(|a| a.code() == Some(401) && !a.about_token);
+    let said = scrub(describe(e));
+    let too_slow = said.contains("io operation timeout reached");
+    let error = RError {
+        message: format!("{what}: {said}"),
+        kind: first_cause(e, as_iceberg).map(Kind::of).unwrap_or_default(),
+        answer: answer.map(|a| {
+            Box::new(Answer {
+                headers: scrub(&a.headers),
+                body: scrub(&a.body),
+                ..a
+            })
+        }),
+        files: Vec::new(),
+    };
+    if unauthorized {
+        return error.with_line(
+            "A token is good for a limited time. If the one in ICEBERGR_REST_TOKEN has expired, \
+             set a new one, and open the catalog and its tables again. With \
+             ICEBERGR_REST_CREDENTIAL, icebergr gets its tokens itself and renews them.",
+        );
+    }
+    if too_slow {
+        return error.with_line(
+            "One request to the storage took longer than its limit, which is 30 seconds unless the \
+             catalog property `opendal.io-timeout-ms` says otherwise. Raise it for a connection \
+             that is slow.",
+        );
+    }
+    error
 }
 
 /// Report a failure that involves catalog configuration.
 ///
 /// Lists the property keys that were supplied so the user can see what the
 /// catalog was given, and deliberately never their values.
-pub fn config_err<E: std::fmt::Display>(what: &str, keys: &[String], e: E) -> RError {
+pub fn config_err<E: StdError + 'static>(what: &str, keys: &[String], e: E) -> RError {
     let listed = if keys.is_empty() {
         "none".to_string()
     } else {
@@ -184,9 +561,8 @@ pub fn config_err<E: std::fmt::Display>(what: &str, keys: &[String], e: E) -> RE
         sorted.sort();
         sorted.join(", ")
     };
-    RError::Other(format!(
-        "{what}: {}\nProperties supplied (keys only, values withheld): {listed}",
-        scrub(e)
+    ctx(what, e).with_line(format!(
+        "Properties supplied (keys only, values withheld): {listed}"
     ))
 }
 
@@ -210,7 +586,7 @@ pub fn not_compiled_in(what: &str, feature: &str) -> RError {
     } else {
         ""
     };
-    RError::Other(format!(
+    RError::new(format!(
         "{what} is not available in this build of icebergr.\n\
          It requires the optional Cargo feature \"{feature}\", which is off by \
          default because it substantially enlarges the dependency tree.\n\
@@ -311,8 +687,186 @@ mod tests {
     #[test]
     fn config_err_still_lists_keys_and_scrubs_the_cause() {
         let keys = vec!["token".to_string(), "uri".to_string()];
-        let msg = config_err("could not connect", &keys, "url (https://u:p@h/v1)").to_string();
+        let cause = std::io::Error::other("url (https://u:p@h/v1)");
+        let msg = config_err("could not connect", &keys, cause).to_string();
         assert!(!msg.contains(":p@"), "{msg}");
         assert!(msg.contains("token, uri"), "{msg}");
+    }
+
+    #[test]
+    fn the_causes_an_error_leaves_out_are_added_once() {
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "error sending request")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let refused = || Outer(std::io::Error::other("connection refused"));
+        assert_eq!(
+            ctx("could not connect", refused()).to_string(),
+            "could not connect: error sending request: connection refused"
+        );
+        let wrapped = iceberg::Error::new(ErrorKind::Unexpected, "failed").with_source(refused());
+        assert_eq!(
+            ctx("could not list", wrapped).to_string(),
+            "could not list: failed: error sending request: connection refused"
+        );
+        // An error that repeats its cause.
+        let repeats = std::io::Error::other(refused().0);
+        assert_eq!(
+            ctx("could not list", repeats).to_string(),
+            "could not list: connection refused"
+        );
+    }
+
+    /// An error of the REST catalog, as `deserialize_unexpected_catalog_error()`
+    /// makes one.
+    fn answered(status: &str, body: &str) -> Failed {
+        Failed::Iceberg(
+            iceberg::Error::new(
+                ErrorKind::Unexpected,
+                "Received response with unexpected status code",
+            )
+            .with_context("status", status)
+            .with_context("headers", r#"{"server": "nginx"}"#)
+            .with_context("json", body),
+        )
+    }
+
+    #[test]
+    fn a_response_is_its_status_and_what_the_server_said() {
+        let refused = ctx(
+            "could not drop namespace \"db\"",
+            answered(
+                "409 Conflict",
+                r#"{"error": {"message": "db is not empty", "type": "NamespaceNotEmptyException", "code": 409}}"#,
+            ),
+        );
+        assert_eq!(
+            refused.to_string(),
+            "could not drop namespace \"db\": the server answered 409 Conflict: db is not empty \
+             (NamespaceNotEmptyException)"
+        );
+        let answer = refused.answer.unwrap();
+        assert_eq!(answer.code(), Some(409));
+        assert_eq!(answer.headers, r#"{"server": "nginx"}"#);
+
+        // A proxy's page is not printed, and is there to be looked at.
+        let page = "<html><body>Bad Gateway</body></html>";
+        let proxy = ctx("could not list tables", answered("502 Bad Gateway", page));
+        assert_eq!(
+            proxy.to_string(),
+            "could not list tables: the server answered 502 Bad Gateway"
+        );
+        assert_eq!(proxy.answer.unwrap().body, page);
+
+        // The catalog's 401 has advice, and the token endpoint's own does not.
+        let expired = ctx("could not list tables", answered("401 Unauthorized", ""));
+        assert!(
+            expired.to_string().contains("ICEBERGR_REST_TOKEN"),
+            "{expired}"
+        );
+        let secret = iceberg::Error::new(ErrorKind::Unexpected, "refused")
+            .with_context("code", "401 Unauthorized")
+            .with_context("json", r#"{"error": "invalid_client"}"#);
+        assert_eq!(
+            ctx("could not list tables", secret).to_string(),
+            "could not list tables: the server answered 401 Unauthorized: invalid_client"
+        );
+
+        // A commit's failure has the answer in its cause.
+        let unknown = ErrorKind::Commit(iceberg::CommitErrorKind::StateUnknown);
+        let Failed::Iceberg(cause) = answered("502 Bad Gateway", page) else {
+            unreachable!()
+        };
+        let lost = ctx(
+            "could not commit",
+            iceberg::Error::new(unknown, "The state is unknown.").with_source(cause),
+        );
+        assert_eq!(
+            lost.to_string(),
+            "could not commit: The state is unknown: the server answered 502 Bad Gateway"
+        );
+        assert_eq!(lost.answer.unwrap().code(), Some(502));
+
+        // A body can echo what was sent.
+        let echo = ctx("no", answered("400 Bad Request", "client_secret=hunter2"));
+        assert_eq!(echo.answer.unwrap().body, "client_secret=<redacted>");
+    }
+
+    #[test]
+    fn the_message_of_a_server_is_found_in_the_usual_forms() {
+        let found = |body| server_message(body).unwrap_or_default();
+        assert_eq!(
+            found(r#"{"error": "invalid_client", "error_description": "unknown id"}"#),
+            "unknown id (invalid_client)"
+        );
+        assert_eq!(found(r#"{"error": "invalid_client"}"#), "invalid_client");
+        assert_eq!(found(r#"{"error": {"message": "no", "code": 1}}"#), "no");
+        assert_eq!(found(r#"{"Message": "expired"}"#), "expired");
+        for nothing in [
+            "",
+            "<html>",
+            "[]",
+            "{}",
+            r#"{"error": {}}"#,
+            r#"{"error": 3}"#,
+        ] {
+            assert_eq!(server_message(nothing), None, "{nothing}");
+        }
+    }
+
+    #[test]
+    fn tables_and_namespaces_have_their_plain_names() {
+        let ns = iceberg::NamespaceIdent::from_strs(["db", "raw"]).unwrap();
+        let table = iceberg::TableIdent::new(ns.clone(), "t".to_string());
+        assert_eq!(
+            plain_names(&format!("No such table: {table:?}, in {ns:?}.")),
+            "No such table: db.raw.t, in db.raw."
+        );
+        for text in [
+            "No such table",
+            "NamespaceIdent([",
+            "TableIdent { namespace: db",
+        ] {
+            assert_eq!(plain_names(text), text);
+        }
+    }
+
+    #[test]
+    fn context_that_is_not_an_answer_follows_the_message() {
+        // `code` and `status` mean a response only when they hold one.
+        let e = iceberg::Error::new(ErrorKind::DataInvalid, "bad manifest")
+            .with_context("path", "/wh/m.avro")
+            .with_context("status", "deleted");
+        assert_eq!(
+            ctx("scan failed", e).to_string(),
+            "scan failed: bad manifest (path: /wh/m.avro, status: deleted)"
+        );
+    }
+
+    #[test]
+    fn the_kind_is_known_through_wrappers() {
+        let missing = || iceberg::Error::new(ErrorKind::TableNotFound, "no such table");
+        assert_eq!(ctx("x", missing()).kind(), Kind::NotFound);
+        assert_eq!(ctx("x", Failed::Iceberg(missing())).kind(), Kind::NotFound);
+        let arrow = arrow_schema::ArrowError::ExternalError(Box::new(missing()));
+        assert_eq!(ctx("x", arrow).kind(), Kind::NotFound);
+        let conflict = ErrorKind::Commit(iceberg::CommitErrorKind::Conflict);
+        assert_eq!(
+            ctx("x", iceberg::Error::new(conflict, "")).kind(),
+            Kind::Conflict
+        );
+        let stopped = Failed::Stopped(Stopped::TimedOut(3));
+        assert_eq!(ctx("x", stopped).kind(), Kind::TimedOut);
+        let interrupted = ctx("could not list", Failed::Stopped(Stopped::Interrupted));
+        assert_eq!(interrupted.kind(), Kind::Interrupted);
+        assert_eq!(interrupted.to_string(), "interrupted");
     }
 }

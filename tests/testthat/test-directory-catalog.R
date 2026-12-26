@@ -118,40 +118,59 @@ test_that("handles from two catalogs both commit, the later on top of the earlie
   expect_setequal(versions, paste0("v", 1:4, ".metadata.json"))
 })
 
+test_that("a handle to a table that was dropped and created again writes nothing", {
+  # Columns are matched by their ids, so what the old handle appends would land in
+  # the wrong columns of the new table.
+  for (catalog in list(local_directory_catalog(), local_catalog())) {
+    icebergr_create_namespace(catalog, "db")
+    create <- function(data) {
+      icebergr_append(icebergr_create_table(catalog, "db.t", data, format_version = 1), data)
+    }
+    old <- create(data.frame(a = 1L, b = 11L))
+    icebergr_drop_table(catalog, "db.t", purge = TRUE)
+    new <- create(data.frame(b = 12L, a = 2L))
+    files <- list.files(catalog$warehouse, recursive = TRUE)
+    changes <- table_changes(data.frame(a = 3L, b = 13L))
+    for (name in names(changes)) {
+      expect_error(changes[[name]](old), "dropped and created again",
+        class = "icebergr_concurrent_commit", info = name
+      )
+    }
+    expect_equal(list.files(catalog$warehouse, recursive = TRUE), files)
+    expect_equal(as.data.frame(icebergr_collect(icebergr_reload(new))), data.frame(b = 12L, a = 2L))
+  }
+})
+
 test_that("concurrent appends from several processes all land", {
   skip_on_cran()
   skip_on_os("windows")
   catalog <- local_directory_catalog()
   icebergr_write(catalog, "db.events", data.frame(worker = 0L, i = 0L))
 
-  rscript <- file.path(R.home("bin"), "Rscript")
-  script <- withr::local_tempfile(fileext = ".R")
-  writeLines(c(
-    "a <- commandArgs(TRUE)",
-    "library(icebergr)",
-    "catalog <- icebergr_catalog('directory', warehouse = a[[1]])",
-    "tbl <- icebergr_table(catalog, 'db.events')",
-    "Sys.sleep(0.5)",
-    "for (k in 1:3) tbl <- icebergr_append(tbl, data.frame(worker = as.integer(a[[2]]), i = k))"
-  ), script)
-  logs <- file.path(withr::local_tempdir(), paste0("worker", 1:4, ".log"))
-  for (w in 1:4) {
-    system2(rscript, c(shQuote(script), shQuote(catalog$warehouse), w),
-      wait = FALSE, stdout = logs[[w]], stderr = logs[[w]]
-    )
-  }
-  meta <- file.path(catalog$warehouse, "db", "events", "metadata")
-  deadline <- Sys.time() + 120
-  repeat {
-    n <- length(list.files(meta, "^v[0-9]+[.]metadata[.]json$"))
-    if (n >= 2 + 12 || Sys.time() > deadline) break
-    Sys.sleep(0.5)
-  }
+  said <- in_processes(4, c(
+    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.events')",
+    "for (k in 1:3) tbl <- icebergr_append(tbl, data.frame(worker = w, i = k))"
+  ), args = catalog$warehouse)
   rows <- icebergr_collect(icebergr_table(catalog, "db.events"))
-  expect_equal(nrow(rows), 1 + 4 * 3, info = paste(unlist(lapply(logs, readLines)), collapse = "\n"))
+  expect_equal(nrow(rows), 1 + 4 * 3, info = paste(said, collapse = "\n"))
   expect_equal(as.vector(table(rows$worker[rows$worker > 0])), rep(3L, 4))
   # One file per version: nothing forked.
-  expect_equal(n, 14)
+  meta <- file.path(catalog$warehouse, "db", "events", "metadata")
+  expect_length(list.files(meta, "^v[0-9]+[.]metadata[.]json$"), 14L)
+})
+
+test_that("every kind of change lands when several processes make them at once", {
+  skip_on_cran()
+  skip_on_os("windows")
+  catalog <- local_directory_catalog()
+  icebergr_write(catalog, "db.t", data.frame(id = 0L))
+  expect_all_changes_land(catalog, "db.t",
+    "catalog <- icebergr_catalog('directory', warehouse = a[[1]])",
+    args = catalog$warehouse
+  )
+  # One file per version: nothing forked.
+  versions <- icebergr:::metadata_files(file.path(catalog$warehouse, "db", "t", "metadata"))$versions
+  expect_equal(sort(versions), seq_along(versions))
 })
 
 test_that("the warehouse has to be a local directory", {

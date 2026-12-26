@@ -24,3 +24,5 @@
 ^src/Makevars$
 ^src/Makevars\.win$
 ^next_version\.md$
+^tests/engines$
+^tests/faults$

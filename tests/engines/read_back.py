@@ -1,0 +1,148 @@
+"""Read tables that icebergr wrote with DuckDB, PyIceberg and Spark, and compare the
+rows with what R says it wrote. For tests/testthat/test-engines-read.R.
+
+usage: python read_back.py WAREHOUSE EXPECTED.json [ICEBERG_SPARK_RUNTIME_JAR]
+
+WAREHOUSE is a directory catalog's. EXPECTED.json maps "db.table" to its "columns"
+and "rows", every value written as text and a missing one as null. One line is
+printed for each table an engine reads differently, and then the exit status is 1.
+"""
+
+import datetime as dt
+import decimal
+import json
+import math
+import os
+import pathlib
+import sys
+import uuid
+
+warehouse = pathlib.Path(sys.argv[1]).resolve()
+expected = json.load(open(sys.argv[2], encoding="utf-8"))
+jar = sys.argv[3] if len(sys.argv) > 3 else None
+
+
+def text(value):
+    """A value as test-engines-read.R writes it."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Inf" if value > 0 else "-Inf"
+        return repr(value + 0.0)
+    if isinstance(value, decimal.Decimal):
+        return format(value, "f")
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is not None:
+            value = value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return value.strftime("%Y-%m-%dT%H:%M:%S.%f")
+    if isinstance(value, (dt.date, uuid.UUID)):
+        return str(value)
+    if isinstance(value, dt.time):
+        return value.strftime("%H:%M:%S.%f")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).hex()
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {text(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(str(text(v)) for v in value) + "]"
+    return str(value)
+
+
+def ordered(rows):
+    return sorted(rows, key=lambda row: [(v is None, v or "") for v in row])
+
+
+def newest(name):
+    """The table's current metadata file, by the version in its name."""
+    files = (warehouse / name.replace(".", "/") / "metadata").glob("v*.metadata.json")
+    return str(max(files, key=lambda f: int(f.name[1:].split(".")[0])))
+
+
+def duckdb_reader():
+    import duckdb
+
+    config = {}
+    if os.environ.get("DUCKDB_EXTENSION_DIRECTORY"):
+        config["extension_directory"] = os.environ["DUCKDB_EXTENSION_DIRECTORY"]
+    con = duckdb.connect(config=config)
+    con.execute("INSTALL iceberg; LOAD iceberg; SET TimeZone = 'UTC'")
+
+    def read(name):
+        path = newest(name)
+        codec = ", metadata_compression_codec = 'gzip'" if ".gz." in path else ""
+        found = con.execute(f"SELECT * FROM iceberg_scan('{path}'{codec})")
+        return [c[0] for c in found.description], found.fetchall()
+
+    return read
+
+
+def pyiceberg_reader():
+    from pyiceberg.table import StaticTable
+
+    def read(name):
+        got = StaticTable.from_metadata(newest(name)).scan().to_arrow()
+        return got.column_names, list(zip(*(c.to_pylist() for c in got.columns)))
+
+    return read
+
+
+def spark_reader():
+    from pyspark.sql import SparkSession
+
+    os.environ["PYSPARK_PYTHON"] = sys.executable
+    spark = (
+        SparkSession.builder.master("local[2]")
+        .config("spark.jars", jar)
+        .config("spark.sql.catalog.h", "org.apache.iceberg.spark.SparkCatalog")
+        .config("spark.sql.catalog.h.type", "hadoop")
+        .config("spark.sql.catalog.h.warehouse", str(warehouse))
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.driver.extraJavaOptions", "-Duser.timezone=UTC")
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.driver.host", "127.0.0.1")
+        .config("spark.ui.enabled", "false")
+        .getOrCreate()
+    )
+    spark.sparkContext.setLogLevel("ERROR")
+    # A timestamp comes back in the process's own time zone, without saying so.
+    os.environ["TZ"] = "UTC"
+    __import__("time").tzset()
+
+    def read(name):
+        # Rows as plain Python values, not Row objects, whatever is nested in them.
+        got = spark.table("h." + ".".join(f"`{part}`" for part in name.split(".")))
+        plain = [tuple(row.asDict(recursive=True).values()) for row in got.collect()]
+        return got.columns, plain
+
+    return read
+
+
+readers = {"DuckDB": duckdb_reader, "PyIceberg": pyiceberg_reader}
+if jar:
+    readers["Spark"] = spark_reader
+
+wrong = 0
+for engine, make in readers.items():
+    read = make()
+    for name, want in expected.items():
+        if engine in want.get("skip", []):
+            continue
+        try:
+            columns, rows = read(name)
+            rows = ordered([[text(v) for v in row] for row in rows])
+        except Exception as e:  # noqa: BLE001 - every failure is a finding
+            print(f"{engine} cannot read {name}: {type(e).__name__}: {str(e)[:600]}")
+            wrong += 1
+            continue
+        if columns != want["columns"] or rows != ordered(want["rows"]):
+            print(f"{engine} reads {name} differently.\n  got  {columns} {rows[:6]}\n"
+                  f"  want {want['columns']} {ordered(want['rows'])[:6]}")
+            wrong += 1
+print(f"{len(expected)} tables, {', '.join(readers)}: {wrong} read differently")
+sys.exit(1 if wrong else 0)

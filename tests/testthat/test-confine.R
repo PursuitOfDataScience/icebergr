@@ -169,8 +169,8 @@ test_that("an object-storage location is left to the catalog, not refused as mis
 test_that("a warehouse that is a name, not a directory, does not confine", {
   # A REST catalog's warehouse is often a name the server resolves. It has no
   # scheme, so it was compared as the directory `analytics` under the working
-  # directory and every registration on such a catalog was refused. Building
-  # the handle does not contact the server.
+  # directory and every registration on such a catalog was refused.
+  local_offline_rest()
   catalog <- icebergr_catalog(
     "rest",
     uri = "https://catalog.example.com", warehouse = "analytics"

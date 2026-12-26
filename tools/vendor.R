@@ -459,20 +459,20 @@ for (f in checksums) {
 message("Checking that cargo still resolves the pruned tree offline.")
 cargo_home <- file.path(tempdir(), "vendor-check-cargo-home")
 dir.create(cargo_home, showWarnings = FALSE, recursive = TRUE)
-# The shipped vendor-config.toml names the directory relatively, because at
-# install time cargo runs from src/ with the tree unpacked beside it. Here it has
-# to be absolute: a config read from CARGO_HOME resolves relative paths against
+# The configuration is the shipped one, so that this also proves it names every
+# source Cargo.toml uses: a git dependency needs an entry of its own, with the
+# same revision, or cargo goes looking for the network. The only change is the
+# directory. vendor-config.toml names it relatively, because at install time
+# cargo runs from src/ with the tree unpacked beside it. Here it has to be
+# absolute: a config read from CARGO_HOME resolves relative paths against
 # CARGO_HOME, which is a temporary directory.
-writeLines(
-  c(
-    '[source.crates-io]',
-    'replace-with = "vendored-sources"',
-    '',
-    '[source.vendored-sources]',
-    sprintf('directory = "%s"', normalizePath(vendor_dir))
-  ),
-  file.path(cargo_home, "config.toml")
-)
+config <- readLines(file.path("src", "rust", "vendor-config.toml"), warn = FALSE)
+at <- grep('^directory = "vendor"$', config)
+if (length(at) != 1L) {
+  stop('src/rust/vendor-config.toml no longer says `directory = "vendor"`.')
+}
+config[at] <- sprintf('directory = "%s"', normalizePath(vendor_dir))
+writeLines(config, file.path(cargo_home, "config.toml"))
 gate_log <- tempfile(fileext = ".log")
 status <- system2(
   "cargo",

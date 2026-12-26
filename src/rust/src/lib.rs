@@ -6,13 +6,16 @@
 //! construction -- lives in R, where it is easier to test and to read.
 
 mod arrow_bridge;
+mod auth;
+mod avro;
 mod catalog;
+mod commit;
 mod convert;
 mod directory;
 mod errors;
+mod http;
 mod maintain;
 mod meta;
-mod panic;
 mod predicate;
 mod runtime;
 mod scan;
@@ -103,11 +106,11 @@ extendr_module! {
     mod icebergr;
     fn rs_build_info;
     fn rs_ptr_is_null;
-    use panic;
     use catalog;
     use table;
     use meta;
     use maintain;
     use scan;
     use write;
+    use arrow_bridge;
 }

@@ -50,8 +50,7 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
   if (!length(set) && !length(unset)) {
     return(tbl)
   }
-  ptr <- rs_update_properties(tbl$ptr, names(set), unname(set), unset)
-  new_icebergr_table(ptr, tbl$catalog)
+  committed(tbl, rs_update_properties(tbl$ptr, names(set), unname(set), unset))
 }
 
 #' Add and drop columns
@@ -84,9 +83,9 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #' changes Iceberg supports, but `iceberg-rust`'s schema action adds and drops
 #' only; tables another engine changed that way read normally.
 #'
-#' A read follows the schema of the snapshot it reads, so a column added after
-#' the last write reads once something is next written; see
-#' [icebergr_scan()].
+#' A read of the table as it is now uses its current columns, so an added
+#' column is there at once, `NA` in every row written before it. A read of an
+#' older snapshot shows the columns the table had then; see [icebergr_scan()].
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -126,8 +125,7 @@ icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
   }
   overrides <- column_overrides_json(types = types, doc = doc)
   holder <- if (!is.null(add)) export_schema(add)
-  ptr <- rs_update_schema(tbl$ptr, holder$addr, overrides, parent, drop)
-  new_icebergr_table(ptr, tbl$catalog)
+  committed(tbl, rs_update_schema(tbl$ptr, holder$addr, overrides, parent, drop))
 }
 
 #' Expire old snapshots
@@ -200,14 +198,13 @@ icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL
     older_ms <- round(as.numeric(when) * 1000)
   }
 
-  ptr <- rs_expire_snapshots(
+  committed(tbl, rs_expire_snapshots(
     tbl$ptr,
     older_than_ms = older_ms,
     table_default = table_default,
     retain_last = if (is.null(retain_last)) NULL else as.integer(retain_last),
     snapshot_ids = ids
-  )
-  new_icebergr_table(ptr, tbl$catalog)
+  ))
 }
 
 #' Upgrade a table's format version
@@ -244,8 +241,7 @@ icebergr_upgrade_format <- function(tbl, version = 2L) {
     }
     return(tbl)
   }
-  ptr <- rs_upgrade_format(tbl$ptr, as.integer(version))
-  new_icebergr_table(ptr, tbl$catalog)
+  committed(tbl, rs_upgrade_format(tbl$ptr, as.integer(version)))
 }
 
 #' Replace a table's sort order
@@ -275,6 +271,5 @@ icebergr_upgrade_format <- function(tbl, version = 2L) {
 icebergr_update_sort_order <- function(tbl, by) {
   tbl <- live_table(tbl)
   json <- sort_order_json(by, arg = "by", columns = rs_table_schema(tbl$ptr, NULL)$name)
-  ptr <- rs_replace_sort_order(tbl$ptr, json)
-  new_icebergr_table(ptr, tbl$catalog)
+  committed(tbl, rs_replace_sort_order(tbl$ptr, json))
 }

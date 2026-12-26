@@ -309,38 +309,45 @@ test_that("as_of reads a POSIXlt in its own zone", {
   expect_equal(nrow(icebergr_collect(elsewhere)), 3L)
 })
 
-test_that("a read follows the current snapshot's schema, not one made since", {
+test_that("a read of the current state has the table's current schema", {
   # ALTER TABLE in another engine makes a new schema current without writing
-  # anything, and iceberg-rust plans a scan against the snapshot's schema.
-  # Resolving names against the table's current schema instead refused the old
-  # name of a renamed column while the scan refused the new one, so it could
-  # not be selected at all.
+  # anything, so the current snapshot still names the old one. A read follows
+  # the table, and only a read of the past follows its snapshot.
   warehouse <- withr::local_tempdir("renamed")
   catalog <- icebergr_catalog("memory", warehouse = warehouse)
   icebergr_create_namespace(catalog, "db")
   seed_table(catalog, "db.t", data.frame(a = 1:3))
   tbl <- with_schema(warehouse, "db.t", paste0("[", schema_field(1L, "a2", "int"), "]"), 1L)
 
+  before <- icebergr_snapshots(tbl)$snapshot_id[[1L]]
+
   expect_equal(icebergr_schema(tbl)$name, "a2")
-  expect_named(icebergr_collect(tbl), "a")
-  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, select = "a"))$a), 1:3)
-  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, filter = a > 1L))$a), 2:3)
+  expect_equal(sort(icebergr_collect(tbl)$a2), 1:3)
+  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, select = "a2"))$a2), 1:3)
+  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, filter = a2 > 1L))$a2), 2:3)
   # An empty result reports the columns a non-empty one would.
-  expect_named(icebergr_collect(icebergr_scan(tbl, filter = a > 100L)), "a")
-  # And the new name is refused by R, saying why, rather than by the planner.
+  expect_named(icebergr_collect(icebergr_scan(tbl, filter = a2 > 100L)), "a2")
+  expect_error(icebergr_scan(tbl, select = "a"), "Available columns: a2")
+  # A branch is a state that moves, so it reads as the table does.
+  expect_named(icebergr_collect(icebergr_scan(tbl, ref = "main")), "a2")
+  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, ref = "main", filter = a2 > 1L))$a2), 2:3)
+
+  # The snapshot keeps its own names, by id and by time.
+  expect_named(icebergr_collect(icebergr_scan(tbl, snapshot_id = before)), "a")
+  expect_named(icebergr_collect(icebergr_scan(tbl, as_of = Sys.time() + 60)), "a")
+  expect_named(icebergr_collect(icebergr_scan(tbl, ref = "main", as_of = Sys.time() + 60)), "a")
+  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, snapshot_id = before, filter = a > 1L))$a), 2:3)
+  # The new name is refused there by R, saying why, rather than by the planner.
   expect_error(
-    icebergr_scan(tbl, select = "a2"),
-    "current snapshot was written with"
+    icebergr_scan(tbl, select = "a2", snapshot_id = before),
+    "snapshot was written with"
   )
 
-  # The next commit is written with the new schema, after which only the new
-  # name reads, and it reads the older file's values too.
   tbl <- icebergr_append(tbl, data.frame(a2 = 4L))
   expect_equal(sort(icebergr_collect(icebergr_scan(tbl, select = "a2"))$a2), 1:4)
-  expect_error(icebergr_scan(tbl, select = "a"), "Available columns: a2")
 })
 
-test_that("a column added since the last write is refused until there is one", {
+test_that("a column added since the last write is there at once", {
   warehouse <- withr::local_tempdir("added")
   catalog <- icebergr_catalog("memory", warehouse = warehouse)
   icebergr_create_namespace(catalog, "db")
@@ -351,10 +358,27 @@ test_that("a column added since the last write is refused until there is one", {
     2L
   )
 
+  before <- icebergr_snapshots(tbl)$snapshot_id[[1L]]
+
   expect_equal(icebergr_schema(tbl)$name, c("a", "b"))
-  # The empty-result fallback used to report `b` while a non-empty read did not.
-  expect_named(icebergr_collect(tbl), "a")
-  expect_named(icebergr_collect(icebergr_scan(tbl, filter = a > 100L)), "a")
-  expect_error(icebergr_scan(tbl, select = "b"), "current snapshot was written with")
-  expect_error(icebergr_scan(tbl, filter = b > 1L), class = "icebergr_unsupported_filter")
+  got <- icebergr_collect(tbl)
+  expect_named(got, c("a", "b"))
+  expect_true(all(is.na(got$b)))
+  # An empty result has the columns a non-empty one does.
+  expect_named(icebergr_collect(icebergr_scan(tbl, filter = a > 100L)), c("a", "b"))
+  expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = b > 1L))), 0L)
+  expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = is.na(b)))), 3L)
+  expect_equal(icebergr_count(icebergr_scan(tbl, filter = is.na(b))), 3)
+
+  expect_named(icebergr_collect(icebergr_scan(tbl, snapshot_id = before)), "a")
+  expect_error(icebergr_scan(tbl, select = "b", snapshot_id = before), "snapshot was written with")
+  expect_error(
+    icebergr_scan(tbl, filter = b > 1L, snapshot_id = before),
+    class = "icebergr_unsupported_filter"
+  )
+
+  # An append that evolves the table starts from the columns it has now.
+  tbl <- icebergr_append(tbl, data.frame(a = 4L, b = 5L, c = 6L), evolve = TRUE)
+  expect_equal(icebergr_schema(tbl)$name, c("a", "b", "c"))
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = b == 5L))$a, 4L)
 })

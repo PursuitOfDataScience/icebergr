@@ -16,40 +16,39 @@ use std::sync::Arc;
 use extendr_api::prelude::*;
 use iceberg::io::{LocalFsStorageFactory, StorageFactory};
 use iceberg::memory::MemoryCatalogBuilder;
+use iceberg::table::Table;
 use iceberg::{Catalog, CatalogBuilder, NamespaceIdent, TableIdent};
 use iceberg_catalog_rest::RestCatalogBuilder;
 
 // not_compiled_in is referenced by full path below: whether it is used at all
 // depends on which optional features are enabled, and an import that is unused
 // under some feature combinations is a warning we would rather not have.
-use crate::errors::{RResult, config_err, ctx};
+use crate::errors::{RError, RResult, config_err, ctx};
 use crate::runtime::{block_on, iceberg_runtime};
 use crate::storage::{FollowLocationFactory, backend_for, compiled_in};
+use crate::table::RTable;
 
 /// A live catalog connection, handed to R as an external pointer.
 ///
-/// Only the catalog itself. The kind and the connection name live on the R-side
-/// `icebergr_catalog` object, which is the one place they are read from; keeping
-/// a second copy here that nothing reads is state that can only drift.
+/// The kind and the connection name live on the R-side `icebergr_catalog` object,
+/// which is the one place they are read from; keeping a second copy here that
+/// nothing reads is state that can only drift.
 pub struct RCatalog {
     pub inner: Arc<dyn Catalog>,
+    /// Whether the catalog is this process, `memory` or `directory`, and no server.
+    /// Then no answer can be lost, and an error means that nothing was changed.
+    pub local: bool,
 }
 
-#[cfg(feature = "s3")]
-fn s3_factory() -> RResult<Arc<dyn StorageFactory>> {
-    Ok(Arc::new(
-        iceberg_storage_opendal::OpenDalStorageFactory::S3 {
-            customized_credential_load: None,
-        },
-    ))
-}
-
-#[cfg(not(feature = "s3"))]
-fn s3_factory() -> RResult<Arc<dyn StorageFactory>> {
-    Err(crate::errors::not_compiled_in(
-        "Object storage (S3) access",
-        "s3",
-    ))
+impl RCatalog {
+    /// A handle for one of this catalog's tables.
+    pub fn handle(&self, table: Table) -> ExternalPtr<RTable> {
+        ExternalPtr::new(RTable {
+            catalog: self.inner.clone(),
+            local: self.local,
+            table,
+        })
+    }
 }
 
 /// Choose the storage backend.
@@ -58,12 +57,26 @@ fn s3_factory() -> RResult<Arc<dyn StorageFactory>> {
 /// answer that works for a REST catalog whose warehouse is a name: nothing about
 /// where its tables live is known until one is loaded. `"local"` and `"s3"` pin
 /// one backend for every path, as before.
-fn storage_factory(storage: &str) -> RResult<Arc<dyn StorageFactory>> {
+///
+/// `guarded` are the user's credentials that must not travel unencrypted.
+fn storage_factory(
+    storage: &str,
+    guarded: Vec<(String, String)>,
+) -> RResult<Arc<dyn StorageFactory>> {
     match storage {
-        "auto" => Ok(Arc::new(FollowLocationFactory)),
+        "auto" => Ok(Arc::new(FollowLocationFactory::new(None, guarded))),
         "local" => Ok(Arc::new(LocalFsStorageFactory)),
-        "s3" => s3_factory(),
-        other => Err(extendr_api::Error::Other(format!(
+        #[cfg(feature = "s3")]
+        "s3" => Ok(Arc::new(FollowLocationFactory::new(
+            Some(crate::storage::Backend::S3),
+            guarded,
+        ))),
+        #[cfg(not(feature = "s3"))]
+        "s3" => Err(crate::errors::not_compiled_in(
+            "Object storage (S3) access",
+            "s3",
+        )),
+        other => Err(RError::new(format!(
             "unknown storage backend {other:?}; expected \"auto\", \"local\" or \"s3\""
         ))),
     }
@@ -83,7 +96,7 @@ fn check_warehouse_reachable(storage: &str, warehouse: Option<&str>) -> RResult<
     match backend_for(w) {
         Ok(backend) if !compiled_in(backend) => {
             // The same message a table would give, raised now.
-            let storage = crate::storage::FollowLocationStorage::new(HashMap::new());
+            let storage = crate::storage::FollowLocationStorage::new(HashMap::new(), None);
             use iceberg::io::Storage;
             match storage.new_input(w) {
                 Err(e) => Err(ctx("could not use this warehouse", e)),
@@ -99,10 +112,11 @@ fn connect_glue(
     name: &str,
     props: HashMap<String, String>,
     factory: Arc<dyn StorageFactory>,
+    runtime: iceberg::Runtime,
     keys: &[String],
 ) -> RResult<Arc<dyn Catalog>> {
     let builder = iceberg_catalog_glue::GlueCatalogBuilder::default()
-        .with_runtime(iceberg_runtime())
+        .with_runtime(runtime)
         .with_storage_factory(factory);
 
     let catalog = block_on(builder.load(name.to_string(), props))
@@ -115,6 +129,7 @@ fn connect_glue(
     _name: &str,
     _props: HashMap<String, String>,
     _factory: Arc<dyn StorageFactory>,
+    _runtime: iceberg::Runtime,
     _keys: &[String],
 ) -> RResult<Arc<dyn Catalog>> {
     Err(crate::errors::not_compiled_in(
@@ -123,6 +138,9 @@ fn connect_glue(
     ))
 }
 
+/// `guarded` names the properties that are credentials of the user's and must not
+/// travel unencrypted. R has checked the addresses that the user gave; the server can
+/// name others.
 #[extendr]
 fn rs_catalog_connect(
     kind: &str,
@@ -130,60 +148,74 @@ fn rs_catalog_connect(
     storage: &str,
     keys: Vec<String>,
     values: Vec<String>,
+    guarded: Vec<String>,
 ) -> RResult<ExternalPtr<RCatalog>> {
     if keys.len() != values.len() {
         return Err("internal error: property keys and values differ in length".into());
     }
 
+    // Before anything can open a connection, whichever catalog and storage it is.
+    crate::http::prepare();
+    let runtime = iceberg_runtime().map_err(|e| ctx("could not open the catalog", e))?;
+
     let props: HashMap<String, String> = keys.iter().cloned().zip(values).collect();
     let warehouse = props.get("warehouse").cloned();
     check_warehouse_reachable(storage, warehouse.as_deref())?;
-    let factory = storage_factory(storage)?;
+    let guard = !guarded.is_empty();
+    let guarded = props
+        .iter()
+        .filter(|(key, _)| guarded.contains(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let factory = storage_factory(storage, guarded)?;
 
     let inner: Arc<dyn Catalog> = match kind {
         "memory" => {
             let builder = MemoryCatalogBuilder::default()
-                .with_runtime(iceberg_runtime())
+                .with_runtime(runtime)
                 .with_storage_factory(factory);
             let catalog = block_on(builder.load(name.to_string(), props))
                 .map_err(|e| config_err("could not open the memory catalog", &keys, e))?;
             Arc::new(catalog)
         }
         "directory" => {
-            let warehouse = warehouse.ok_or_else(|| {
-                extendr_api::Error::Other(
-                    "a directory catalog needs a warehouse directory".to_string(),
-                )
-            })?;
+            let warehouse = warehouse
+                .ok_or_else(|| RError::new("a directory catalog needs a warehouse directory"))?;
             let file_io = iceberg::io::FileIOBuilder::new(factory)
                 .with_props(props.clone())
                 .build();
-            let catalog =
-                crate::directory::DirectoryCatalog::new(&warehouse, file_io, iceberg_runtime())
-                    .map_err(|e| config_err("could not open the directory catalog", &keys, e))?;
+            let catalog = crate::directory::DirectoryCatalog::new(&warehouse, file_io, runtime)
+                .map_err(|e| config_err("could not open the directory catalog", &keys, e))?;
             Arc::new(catalog)
         }
         "rest" => {
             // Always given a factory: iceberg-catalog-rest refuses to load any
             // table without one, and before `"auto"` followed locations a REST
             // warehouse identified by name got none.
+            let client =
+                crate::http::client().map_err(|e| ctx("could not set up the HTTP client", e))?;
             let builder = RestCatalogBuilder::default()
-                .with_runtime(iceberg_runtime())
+                .with_client(client)
+                .with_auth_manager(crate::auth::SignIn::new(guard))
+                .with_runtime(runtime)
                 .with_storage_factory(factory);
             let catalog = block_on(builder.load(name.to_string(), props))
                 .map_err(|e| config_err("could not connect to the REST catalog", &keys, e))?;
             Arc::new(catalog)
         }
-        "glue" => connect_glue(name, props, factory, &keys)?,
+        "glue" => connect_glue(name, props, factory, runtime, &keys)?,
         other => {
-            return Err(extendr_api::Error::Other(format!(
+            return Err(RError::new(format!(
                 "unknown catalog type {other:?}.\n\
                  icebergr supports \"rest\", \"memory\", \"directory\" and \"glue\"."
             )));
         }
     };
 
-    Ok(ExternalPtr::new(RCatalog { inner }))
+    Ok(ExternalPtr::new(RCatalog {
+        inner,
+        local: matches!(kind, "memory" | "directory"),
+    }))
 }
 
 /// Namespaces are multi-level; each is returned as a dot-joined string.

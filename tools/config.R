@@ -58,15 +58,17 @@ env_features <- trimws(Sys.getenv("ICEBERGR_CARGO_FEATURES"))
 # compiled in: a Windows or macOS user who needs S3, GCS or Azure gets a binary
 # that reaches them without a Rust toolchain. r-universe sets MY_UNIVERSE during
 # a build (its documentation's "How to know whether tests are run on
-# R-universe?"). Only when crates.io is actually reachable, so a build without
-# network still falls back to the vendored default rather than failing, and
-# never when the caller chose features themselves.
-crates_io_reachable <- function() {
+# R-universe?"). Only when both places the crates come from can be reached,
+# crates.io and github.com, which has iceberg-rust itself (see
+# src/rust/Cargo.toml). So a build without network still falls back to the
+# vendored default rather than failing. And never when the caller chose features
+# themselves.
+reachable <- function(address) {
   old <- options(timeout = 10)
   on.exit(options(old))
   ok <- tryCatch(
     {
-      con <- url("https://index.crates.io/config.json", open = "r")
+      con <- url(address, open = "r")
       close(con)
       TRUE
     },
@@ -75,9 +77,14 @@ crates_io_reachable <- function() {
   )
   isTRUE(ok)
 }
+crate_sources_reachable <- function() {
+  git <- grep("^git = ", readLines("src/rust/vendor-config.toml", warn = FALSE), value = TRUE)
+  git <- gsub('^git = "|"$', "", git)
+  all(vapply(c("https://index.crates.io/config.json", git), reachable, logical(1)))
+}
 if (!nzchar(env_features) && nzchar(Sys.getenv("MY_UNIVERSE")) &&
   !as_flag("ICEBERGR_NO_UNIVERSE_FEATURES")) {
-  if (crates_io_reachable()) {
+  if (crate_sources_reachable()) {
     message("r-universe build with network access: compiling in s3, gcs and azure.")
     env_features <- "s3,gcs,azure"
   } else {
@@ -110,9 +117,9 @@ if (!nzchar(env_features) && nzchar(Sys.getenv("MY_UNIVERSE")) &&
 # in Cargo.lock is in there as a manifest and nothing more, because CRAN's 10 MB
 # tarball guidance leaves no room for the ~100 additional crates -- the AWS SDK
 # and the whole of AWS-LC among them -- that s3 and glue drag in. Cargo replaces
-# the crates.io source wholesale when a directory source is configured, so it
-# cannot fetch just the missing few: a feature build has to ignore the archive
-# entirely and resolve from crates.io. Hence the third condition, without which
+# a source wholesale when a directory source is configured for it, so it cannot
+# fetch just the missing few: a feature build has to ignore the archive entirely
+# and resolve from the network. Hence the third condition, without which
 # `ICEBERGR_CARGO_FEATURES=glue R CMD INSTALL` would fail deep inside a compile
 # rather than simply going to the network for what it needs.
 use_vendor <- !is_not_cran && vendor_exists && !nzchar(env_features)
@@ -121,8 +128,8 @@ if (!is_not_cran && vendor_exists && nzchar(env_features)) {
     c(
       "",
       "NOTE: the vendored sources cover the default build only, so the optional",
-      "backend(s) requested through ICEBERGR_CARGO_FEATURES will be resolved",
-      "from crates.io. This build therefore needs network access.",
+      "backend(s) requested through ICEBERGR_CARGO_FEATURES will be downloaded",
+      "from crates.io and github.com. This build therefore needs network access.",
       ""
     ),
     collapse = "\n"

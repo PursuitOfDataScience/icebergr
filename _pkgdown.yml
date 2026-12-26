@@ -132,9 +132,11 @@ reference:
 - title: Knowing the boundary
   desc: >
     Which parts of the Iceberg spec this build supports, and for each gap,
-    whether it is missing here or missing in `iceberg-rust`.
+    whether it is missing here or missing in `iceberg-rust`. What an error's
+    class says, and what happens when a commit's answer is lost.
   contents:
   - icebergr_spec_support
+  - icebergr_errors
 - title: Examples and package overview
   contents:
   - icebergr_example_table

@@ -113,30 +113,11 @@ transform_width <- function(e, what, text, arg, call) {
   as.integer(e)
 }
 
-#' A name as Avro can hold it: letters, digits and `_`, not beginning with a digit
-#'
-#' A partition field's name becomes a field name in every manifest written for
-#' the table, and manifests are Avro. iceberg-rust writes the name there as it
-#' is, and then cannot read its own manifest back: partitioning by a column
-#' called `Petal.Width` reported success and left a table nothing could open.
-#' @noRd
-avro_name <- function(x) {
-  # enc2utf8() so that one accented letter is one `_`, whatever the session's
-  # encoding.
-  sub("^([0-9])", "_\\1", gsub("[^A-Za-z0-9_]", "_", enc2utf8(x), perl = TRUE), perl = TRUE)
-}
-
-#' @noRd
-is_avro_name <- function(x) {
-  grepl("^[A-Za-z_][A-Za-z0-9_]*\\z", x, perl = TRUE)
-}
-
 #' One partition field, from Spark SQL's spelling to Iceberg's
 #'
 #' Returns the source column, Iceberg's transform string and the partition
 #' field's name, defaulting the name the way Java's `PartitionSpec.Builder`
-#' does, so a table looks the same whichever engine created it. The one
-#' difference is a name Avro cannot hold; see `avro_name()`.
+#' does, so a table looks the same whichever engine created it.
 #'
 #' Text that is exactly one of the table's `columns` is that column, so a name
 #' that is not valid R, such as `event-type` or `9col`, needs no backticks.
@@ -167,7 +148,7 @@ parse_partition_field <- function(text, name, arg = "partition_by", columns = ch
     source <- as.character(e)
     return(list(
       source = source, transform = "identity",
-      name = if (nzchar(name)) name else avro_name(source)
+      name = if (nzchar(name)) name else source
     ))
   }
   if (!is.call(e) || !is.symbol(e[[1L]])) bad()
@@ -203,7 +184,7 @@ parse_partition_field <- function(text, name, arg = "partition_by", columns = ch
   } else {
     bad()
   }
-  list(source = source, transform = transform, name = if (nzchar(name)) name else avro_name(default))
+  list(source = source, transform = transform, name = if (nzchar(name)) name else default)
 }
 
 #' The partition spec JSON for `partition_by`
@@ -239,24 +220,6 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
       call = call
     )
   }
-  bad <- which(!is_avro_name(names_out))
-  if (length(bad)) {
-    i <- bad[[1L]]
-    abort(
-      c(
-        paste0(
-          "`", arg, "` gives a partition field the name ",
-          encodeString(names_out[[i]], quote = "\""), ", which Iceberg's manifests cannot hold."
-        ),
-        i = "Use letters, digits and `_`, and do not begin with a digit.",
-        i = paste0(
-          "For example: c(", avro_name(names_out[[i]]), " = ",
-          encodeString(x[[i]], quote = "\""), ")."
-        )
-      ),
-      call = call
-    )
-  }
   taken <- vapply(fields, function(f) {
     f$name %in% columns && !(f$transform == "identity" && identical(f$name, f$source))
   }, NA)
@@ -282,36 +245,6 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
     )
   }, "")
   paste0("[", paste(items, collapse = ","), "]")
-}
-
-#' Refuse to write to a table whose manifests iceberg-rust could not read back
-#'
-#' Spark and PyIceberg create partition fields with names Avro cannot hold, and
-#' escape them in the manifests they write. iceberg-rust writes the name as it
-#' is, so one append made such a table unreadable here and in DuckDB. Checked
-#' before anything is written, which leaves the table as readable as it was.
-#' @noRd
-check_partition_names <- function(tbl, call = rlang::caller_env()) {
-  spec <- rs_table_partitions(tbl$ptr, FALSE)
-  bad <- unique(spec$name[!is_avro_name(spec$name)])
-  if (!length(bad)) {
-    return(invisible(NULL))
-  }
-  abort(
-    c(
-      paste0(
-        "Cannot write to this table: its partition field",
-        if (length(bad) > 1L) "s " else " ",
-        paste(encodeString(bad, quote = "\""), collapse = ", "),
-        if (length(bad) > 1L) " have names" else " has a name",
-        " that iceberg-rust writes in a form it cannot read back."
-      ),
-      i = "Nothing was written, and the table still reads as before.",
-      i = "Append with the engine that created it, or copy it to a table whose partition fields use only letters, digits and `_`."
-    ),
-    class = "icebergr_partition_name",
-    call = call
-  )
 }
 
 #' One sort field, from `"col"`, `"desc(col)"` or `"asc(col, nulls = 'last')"`

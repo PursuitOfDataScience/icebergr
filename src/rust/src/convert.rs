@@ -43,7 +43,7 @@ const EXTENSION_KEYS: [&str; 2] = ["ARROW:extension:name", "ARROW:extension:meta
 fn has_extension(field: &Field) -> bool {
     EXTENSION_KEYS
         .iter()
-        .any(|k| field.metadata().contains_key(*k))
+        .any(|k| field.metadata().contains_key(k))
 }
 
 fn field_id(field: &Field) -> Option<i32> {

@@ -7,7 +7,7 @@ edition = "2024"
 # with SystemRequirements in ../../DESCRIPTION; tools/msrv.R reads that field and
 # is what turns too old a toolchain into a readable error.
 #
-# It sits deliberately *below* what the tree declares. iceberg-rust 0.11 sets
+# It sits deliberately *below* what the tree declares. iceberg-rust sets
 # rust-version = "1.95" under upstream's rolling-MSRV policy (its #3083 says the
 # bump is policy, not a new language feature), `fastnum` 1.94, and a few AWS
 # crates more, but nothing the default build compiles uses a language or library
@@ -37,9 +37,11 @@ default = []
 # serving local paths work without them. tools/config.R turns all three on for
 # r-universe builds, which have network access, so its binaries reach object
 # storage while the CRAN source package stays within its size budget.
-s3 = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-s3"]
-gcs = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-gcs"]
-azure = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-azdls"]
+s3 = ["opendal-storage", "iceberg-storage-opendal/opendal-s3"]
+gcs = ["opendal-storage", "iceberg-storage-opendal/opendal-gcs"]
+azure = ["opendal-storage", "iceberg-storage-opendal/opendal-azdls"]
+# What the three share; not meant to be asked for on its own.
+opendal-storage = ["dep:iceberg-storage-opendal", "dep:opendal"]
 # AWS Glue support. Adds the AWS SDK on top of opendal, roughly doubling the
 # dependency count, so it is opt-in too. Without it,
 # icebergr_catalog(type = "glue") returns an informative error rather than
@@ -47,27 +49,38 @@ azure = ["dep:iceberg-storage-opendal", "iceberg-storage-opendal/opendal-azdls"]
 glue = ["dep:iceberg-catalog-glue", "s3"]
 
 [dependencies]
-extendr-api = "0.9"
+extendr-api = { version = "0.9", features = ["result_condition"] }
 
-# Pinned deliberately. iceberg-rust is under active development with breaking
-# changes between minor versions; see ../../FEASIBILITY.md.
-iceberg = "=0.11.0"
-iceberg-catalog-rest = "=0.11.0"
-iceberg-catalog-glue = { version = "=0.11.0", optional = true }
+# Pinned deliberately: a revision of iceberg-rust's main branch, 327 commits
+# past 0.11.0, plus the small patches listed in ../../DEVELOPMENT.md, each one
+# commit on top of it. 0.11.0 returns wrong rows for tables that other engines
+# have evolved, main does not, and there is no release of main yet. The fork is
+# named here, for all four crates, because every build has to compile the same
+# code: only a CRAN build reads vendor.tar.xz, and [patch.crates-io] would be
+# ignored, since main still calls itself 0.10.1.
+iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753" }
+iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753" }
+iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753", optional = true }
 # default-features = false so that each storage feature above selects only its
 # own opendal service.
-iceberg-storage-opendal = { version = "=0.11.0", optional = true, default-features = false }
+iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "72a6033a9e76c847194619102c8f65d89dda9753", optional = true, default-features = false }
+# Direct only to install its HTTP transport; see http.rs.
+opendal = { version = "0.59", optional = true, default-features = false, features = ["http-transport-reqwest"] }
 
 # Must match the arrow version iceberg-rust builds against, or the Arrow types
 # are distinct at the type level and nothing lines up. The "ffi" feature is what
 # provides the C stream interface used to hand batches to R.
-arrow = { version = "58.4", default-features = false, features = ["ffi"] }
-arrow-array = "58.4"
-arrow-schema = "58.4"
+arrow = { version = "60.2", default-features = false, features = ["ffi"] }
+arrow-array = "60.2"
+arrow-schema = "60.2"
 # Appending a data frame means casting R's Arrow types onto the table's, so the
 # cast kernels are a direct dependency rather than relying on arrow's features.
-arrow-cast = "58.4"
-parquet = "58.4"
+arrow-cast = "60.2"
+parquet = "60.2"
+
+# Must match iceberg-rust's version, for a similar reason: avro.rs relaxes a check
+# that apache-avro keeps in a global of its own, and a second copy has a second one.
+apache-avro = "0.22"
 
 futures = "0.3"
 # storage.rs and directory.rs implement iceberg-rust's async, typetag-serialised
@@ -79,7 +92,7 @@ typetag = "0.2"
 # Gzipped metadata (write.metadata.compression-codec = gzip) in the directory
 # catalog, whose metadata files icebergr names itself.
 flate2 = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 chrono = "0.4"
 # Held below 1.27, which calls `eq_ignore_ascii_case` in a const fn and so needs
 # rustc 1.89: one minor past the floor above. This constrains iceberg's copy
@@ -93,11 +106,21 @@ serde_json = "1"
 
 # iceberg-rust depends on reqwest with default-features = false and no TLS
 # backend at all, so HTTPS to a REST catalog needs one selected here. rustls
-# with the platform trust store avoids an OpenSSL build dependency while still
+# with the platform's verifier avoids an OpenSSL build dependency while still
 # honouring corporate CAs that data platform endpoints often sit behind.
-reqwest = { version = "0.12", default-features = false, features = [
+#
+# "no-provider" because reqwest's plain `rustls` feature brings in aws-lc-sys, a
+# C library of 65 MB unpacked that would add 4.5 MB to the source package. ring
+# is the provider instead, and http.rs installs it before the first client is
+# built; without that the first request panics.
+reqwest = { version = "0.13.5", default-features = false, features = [
   "json",
-  "rustls-tls-native-roots",
+  "rustls-no-provider",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+  "ring",
+  "std",
+  "tls12",
 ] }
 
 [lints.rust]

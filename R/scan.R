@@ -81,12 +81,6 @@
 #' `startsWith()` is pushed down only against a `string` column, since Iceberg
 #' defines a prefix comparison for no other type.
 #'
-#' A filter on a `decimal` column is pushed down, but with `iceberg-rust`'s
-#' row-level selection turned off for that scan: in 0.10 and 0.11 that stage
-#' drops every row of an ordering comparison against a decimal, so
-#' `price > 2.25` returned nothing at all. File and row-group pruning still
-#' apply, so such a scan is a little less selective and still correct.
-#'
 #' @section Metadata columns:
 #' `select` may also name Iceberg's metadata columns, which are not part of the
 #' table's schema: `_file` (the data file each row came from), `_pos` (its
@@ -96,19 +90,17 @@
 #' same name wins.
 #'
 #' @section Column names and time travel:
-#' Iceberg records a schema per snapshot, so `filter` and `select` are resolved
-#' against the schema of the snapshot actually being read: the one named by
-#' `snapshot_id` or `as_of`, and otherwise the current snapshot. A column another
-#' engine has since renamed or dropped is therefore still nameable as of a
-#' snapshot that had it, and one added afterwards is refused for a snapshot that
-#' did not. [icebergr_schema()] takes the same `snapshot_id` and reports what
+#' Iceberg records a schema per snapshot, and a read of the past has the schema
+#' of the snapshot it reads: the one named by `snapshot_id`, or the one `as_of`
+#' or a tag resolves to. `filter` and `select` are resolved against that schema.
+#' A column that has since been renamed or dropped is therefore still nameable as
+#' of a snapshot that had it, and one added afterwards is refused for a snapshot
+#' that did not. [icebergr_schema()] takes the same `snapshot_id` and reports what
 #' those columns are.
 #'
-#' The current snapshot's schema is usually the table's current schema, but not
-#' straight after another engine changes the schema without writing anything,
-#' such as an `ALTER TABLE ... ADD COLUMN`. Until the next commit, a read still
-#' has the columns the current snapshot was written with, under their old names,
-#' while [icebergr_schema()] already reports the new ones.
+#' A read of the current state, or of a branch, has the table's current schema.
+#' So a column added by `ALTER TABLE ... ADD COLUMN` in another engine is there
+#' at once, `NA` in every row written before it.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -177,20 +169,29 @@ icebergr_scan <- function(tbl,
     ))
   }
 
+  # A branch is a state that moves, so it is read with the table's current
+  # schema, as the table itself is; a tag is a fixed snapshot, read with its own.
+  branch <- NULL
   snapshot <- if (!is.null(ref)) {
-    head <- rs_table_ref_snapshot(tbl$ptr, ref)
-    if (is.null(head)) {
-      known <- rs_table_refs(tbl$ptr)$name
+    refs <- rs_table_refs(tbl$ptr)
+    at <- match(ref, refs$name)
+    if (is.na(at)) {
       abort(c(
         paste0("The table has no branch or tag named ", encodeString(ref, quote = "\""), "."),
-        i = if (length(known)) {
-          paste0("References: ", paste(known, collapse = ", "), ".")
+        i = if (length(refs$name)) {
+          paste0("References: ", paste(refs$name, collapse = ", "), ".")
         } else {
           "It has none yet: a table gets its `main` branch with its first snapshot."
         }
       ))
     }
-    if (is.null(as_of)) head else snapshot_as_of_on(tbl, head, as_of)
+    head <- refs$snapshot_id[[at]]
+    if (is.null(as_of)) {
+      if (refs$type_[[at]] == "branch") branch <- ref
+      head
+    } else {
+      snapshot_as_of_on(tbl, head, as_of)
+    }
   } else if (!is.null(as_of)) {
     snapshot_as_of(tbl, as_of)
   } else {
@@ -225,18 +226,19 @@ icebergr_scan <- function(tbl,
   filter_expr <- rlang::quo_get_expr(filter_quo)
   filter_env <- rlang::quo_get_env(filter_quo)
 
-  # The schema *of the snapshot being read*, not the current one. Iceberg keeps a
-  # schema per snapshot, so a table another engine has evolved has more than one,
-  # and both `select` and `filter` bind on the Rust side against the snapshot's.
-  # Resolving them here against the current schema therefore disagreed with the
+  # The schema *of the state being read*. Iceberg keeps a schema per snapshot,
+  # so a table that has been evolved has more than one, and both `select` and
+  # `filter` bind on the Rust side against the one the read will have. Resolving
+  # them here against the current schema whatever is read disagreed with the
   # scan itself: a since-dropped column was refused by name although the
   # snapshot has it, and a filter naming a since-renamed one fell through to
   # being evaluated as a local variable.
   #
   # Read only when something needs it, so an unfiltered whole-table scan still
   # crosses into Rust exactly once, at collect().
+  historical <- if (is.null(branch)) snapshot
   schema <- if (!is.null(select) || !is.null(filter_expr)) {
-    snapshot_schema(tbl, snapshot)
+    read_schema(tbl, historical)
   }
   available <- schema$name
 
@@ -275,10 +277,10 @@ icebergr_scan <- function(tbl,
       # ("not a direct child of schema"), so name the actual limitation.
       nested <- missing[sub("[.].*$", "", missing) %in% available &
         grepl(".", missing, fixed = TRUE)]
-      # A name icebergr_schema() does list, because the schema changed after the
-      # current snapshot was written, needs saying why: otherwise the two
-      # functions look as though they disagree about the same table.
-      newer <- if (is.null(snapshot)) {
+      # A name the table has now, but did not have at the snapshot being read,
+      # needs saying why: otherwise icebergr_schema() and this look as though
+      # they disagree about the same table.
+      newer <- if (!is.null(historical)) {
         current <- rs_table_schema(tbl$ptr, NULL)$name
         missing[if (case_sensitive) {
           missing %in% current
@@ -301,10 +303,9 @@ icebergr_scan <- function(tbl,
         },
         i = if (length(newer)) {
           paste0(
-            paste(newer, collapse = ", "), " is in the table's current schema but ",
-            "not in the one its current snapshot was written with, which is what a ",
-            "read follows. The schema changed after the last write; the next ",
-            "commit makes it readable."
+            paste(newer, collapse = ", "), " is in the table's current schema, but not ",
+            "in the one this snapshot was written with, which is what a read of the ",
+            "past follows."
           )
         }
       ))
@@ -337,7 +338,6 @@ icebergr_scan <- function(tbl,
       case_sensitive = case_sensitive,
       booleans = schema$name[schema$field_type == "boolean"]
     )
-    check_filter_types(filter_tree, schema)
   }
 
   new_scan(
@@ -347,6 +347,7 @@ icebergr_scan <- function(tbl,
     filter_expr = filter_expr,
     snapshot_id = snapshot,
     ref = ref,
+    branch = branch,
     limit = limit,
     batch_size = batch_size,
     case_sensitive = case_sensitive,
@@ -354,47 +355,12 @@ icebergr_scan <- function(tbl,
   )
 }
 
-# Refuse, at the call, a filter on a column type iceberg-rust cannot evaluate,
-# rather than when the scan is collected.
-#' @noRd
-check_filter_types <- function(tree, schema, call = rlang::caller_env()) {
-  cols <- filter_tree_columns(tree)
-  time <- intersect(cols, schema$name[schema$field_type == "time"])
-  if (length(time)) {
-    abort(
-      c(
-        paste0(
-          "Cannot push a filter on the time column ", encodeString(time[[1L]], quote = "`"),
-          " down to Iceberg: iceberg-rust 0.11 cannot evaluate a time literal."
-        ),
-        i = "Select the column and filter it in R after icebergr_collect()."
-      ),
-      class = "icebergr_unsupported_filter",
-      call = call
-    )
-  }
-  invisible(NULL)
-}
-
-#' Every column a translated filter tree refers to
-#' @noRd
-filter_tree_columns <- function(node) {
-  if (is.null(node)) {
-    return(character())
-  }
-  unique(c(
-    node$col,
-    unlist(lapply(node$args, filter_tree_columns), use.names = FALSE),
-    if (!is.null(node$arg)) filter_tree_columns(node$arg)
-  ))
-}
-
 # The metadata columns a scan may select.
 metadata_columns <- c("_file", "_pos", "_spec_id", "_partition")
 
 #' A scan object; `filter_json` is derived, so a combined filter stays in step
 #' @noRd
-new_scan <- function(tbl, select, filter_tree, filter_expr, snapshot_id, ref,
+new_scan <- function(tbl, select, filter_tree, filter_expr, snapshot_id, ref, branch,
                      limit, batch_size, case_sensitive, concurrency) {
   structure(
     list(
@@ -405,6 +371,9 @@ new_scan <- function(tbl, select, filter_tree, filter_expr, snapshot_id, ref,
       filter_expr = filter_expr,
       snapshot_id = snapshot_id,
       ref = ref,
+      # Set only for a read of a branch as it is now: the reference is then what
+      # is read, and `snapshot_id` is just where it points.
+      branch = branch,
       limit = limit,
       batch_size = batch_size,
       case_sensitive = case_sensitive,
@@ -414,14 +383,19 @@ new_scan <- function(tbl, select, filter_tree, filter_expr, snapshot_id, ref,
   )
 }
 
-#' Names and types of the schema a read of `snapshot_id` resolves against
+#' Names and types of the schema a read resolves against
+#'
+#' The table's current schema, or that of the snapshot a historical read is of.
 #' @noRd
-snapshot_schema <- function(tbl, snapshot_id = NULL) {
-  if (is.null(snapshot_id)) {
-    snapshot_id <- rs_table_current_snapshot(tbl$ptr)
-  }
+read_schema <- function(tbl, snapshot_id = NULL) {
   raw <- rs_table_schema(tbl$ptr, snapshot_id)
   list(name = raw$name, field_type = raw$field_type)
+}
+
+#' The schema a scan's own read has
+#' @noRd
+scan_schema <- function(scan) {
+  read_schema(scan$tbl, if (is.null(scan$branch)) scan$snapshot_id)
 }
 
 #' @noRd
@@ -447,6 +421,7 @@ scan_stream <- function(scan, for_r = TRUE) {
     select = scan$select,
     filter_json = scan$filter_json,
     snapshot_id = scan$snapshot_id,
+    branch = scan$branch,
     batch_size = if (is.null(scan$batch_size)) NULL else as.integer(scan$batch_size),
     case_sensitive = scan$case_sensitive,
     # Both prunings are what make pushdown worth having; they are on unless a
@@ -481,6 +456,10 @@ scan_stream <- function(scan, for_r = TRUE) {
 #'
 #' If the dplyr package is installed, `dplyr::collect()` also works on these
 #' objects.
+#'
+#' Rows arrive in the order the files are read, which is not a promise: Iceberg
+#' tables have no row order, and an append or a compaction can change it. Sort
+#' the result where the order matters.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -622,7 +601,7 @@ icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
   out <- list()
   seen <- 0
   repeat {
-    array <- stream$get_next()
+    array <- read_batches(stream$get_next())
     if (is.null(array)) break
     if (!is.null(x$limit) && seen >= x$limit) break
     batch <- if (as == "tibble") {
@@ -677,6 +656,7 @@ icebergr_scan_plan <- function(scan) {
     select = scan$select,
     filter_json = scan$filter_json,
     snapshot_id = scan$snapshot_id,
+    branch = scan$branch,
     case_sensitive = scan$case_sensitive
   )
   tasks <- as_result_tbl(raw$tasks)

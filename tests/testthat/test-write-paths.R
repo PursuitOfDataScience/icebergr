@@ -11,8 +11,16 @@ test_that("icebergr_write creates, appends, and keeps the two apart on request",
   expect_equal(nrow(icebergr_partitions(tbl)), 1L)
   tbl <- icebergr_write(catalog, "db.events", data.frame(id = 3L))
   expect_equal(sort(icebergr_collect(tbl)$id), 1:3)
-  expect_error(icebergr_write(catalog, "db.events", data.frame(id = 4L), mode = "create"), "already exists")
-  expect_error(icebergr_write(catalog, "db.other", data.frame(id = 4L), mode = "append"), "does not exist")
+  expect_error(
+    icebergr_write(catalog, "db.events", data.frame(id = 4L), mode = "create"),
+    "already exists",
+    class = "icebergr_already_exists"
+  )
+  expect_error(
+    icebergr_write(catalog, "db.other", data.frame(id = 4L), mode = "append"),
+    "does not exist",
+    class = "icebergr_not_found"
+  )
   expect_warning(icebergr_write(catalog, "db.events", data.frame(id = 5L), sort_by = "id"), "had no effect")
 })
 
@@ -101,17 +109,64 @@ test_that("each snapshot records which engine wrote it, unless told otherwise", 
   expect_match(icebergr_snapshots(tbl)$summary[[2]], '"engine-name":"my-pipeline"', fixed = TRUE)
 })
 
-test_that("a memory catalog refuses to commit over another process's version", {
-  catalog <- local_namespace()
-  tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
+# A table in format 1, which leaves an upgrade something to do, and what another
+# process's commit of version `at` looks like from here: a file for it that this
+# catalog has never loaded.
+memory_table <- function(env = parent.frame()) {
+  catalog <- local_namespace(env = env)
+  data <- data.frame(id = 1:3)
+  tbl <- icebergr_append(icebergr_create_table(catalog, "db.t", data, format_version = 1), data)
   meta <- dirname(tbl$metadata_location)
-  current <- icebergr:::metadata_file_version(tbl$metadata_location)
-  # What another process's commit looks like from here: a newer file this
-  # catalog has never loaded.
-  file.copy(tbl$metadata_location, file.path(meta, sprintf("%05d-%s.metadata.json", current + 1, "3f2504e0-4f89-41d3-9a0c-0305e82c3301")))
-  before <- parquet_files(list(warehouse = dirname(dirname(dirname(meta)))))
-  expect_error(icebergr_append(tbl, data.frame(id = 4L)), class = "icebergr_concurrent_commit")
-  expect_error(icebergr_append(tbl, data.frame(id = 4L)), "directory")
+  list(
+    tbl = tbl,
+    another_commits = function(at) {
+      newest <- list.files(meta, "metadata[.]json$", full.names = TRUE)
+      newest <- newest[which.max(icebergr:::metadata_file_version(newest))]
+      file.copy(newest, file.path(meta, sprintf("%05d-3f2504e0-4f89-41d3-9a0c-0305e82c3301.metadata.json", at)))
+    },
+    version = icebergr:::metadata_file_version(tbl$metadata_location),
+    files = function() list.files(dirname(meta), recursive = TRUE)
+  )
+}
+
+test_that("a memory catalog refuses every change on top of another process's version", {
+  changes <- table_changes(data.frame(id = 4L))
+  for (name in names(changes)) {
+    on <- memory_table()
+    on$another_commits(at = on$version + 1)
+    before <- on$files()
+    expect_error(changes[[name]](on$tbl), "use a `directory` catalog",
+      class = "icebergr_concurrent_commit", info = name
+    )
+    expect_equal(on$files(), before)
+  }
+})
+
+test_that("a memory catalog reports a version that two processes made, whatever the change", {
+  bindings <- c(
+    append = "rs_table_append", properties = "rs_update_properties", schema = "rs_update_schema",
+    sort_order = "rs_replace_sort_order", expire = "rs_expire_snapshots", upgrade = "rs_upgrade_format"
+  )
+  changes <- table_changes(data.frame(id = 4L))
+  expect_setequal(names(bindings), names(changes))
+  for (name in names(changes)) {
+    on <- memory_table()
+    local({
+      commit <- getFromNamespace(bindings[[name]], "icebergr")
+      meanwhile <- function(...) {
+        ptr <- commit(...)
+        on$another_commits(at = on$version + 1)
+        ptr
+      }
+      do.call(testthat::local_mocked_bindings, c(
+        stats::setNames(list(meanwhile), bindings[[name]]),
+        list(.package = "icebergr", .env = environment())
+      ))
+      expect_error(changes[[name]](on$tbl), "the table has forked",
+        class = "icebergr_concurrent_commit", info = name
+      )
+    })
+  }
 })
 
 test_that("handles on one memory catalog do not trip the concurrent-commit check", {

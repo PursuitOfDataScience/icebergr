@@ -102,9 +102,9 @@ test_that("_partition and _spec_id can be selected", {
 })
 
 # A partition field's name is written into Avro manifests, which hold only
-# letters, digits and `_`. iceberg-rust writes any other name as it is and then
-# cannot read its own manifest, so an append reported success and left a table
-# that nothing could open again.
+# letters, digits and `_`, so any other name has to be escaped there. 0.3.0 wrote
+# it as it was: the append reported success and left a table that could not be
+# read again.
 awkward_names <- c("Petal.Width", "event type", "event-type", "\u00e9v\u00e9nement", "9col")
 
 test_that("a column whose name Avro cannot hold can be partitioned by, with every transform", {
@@ -145,64 +145,47 @@ test_that("a column whose name Avro cannot hold can be partitioned by, with ever
         unique(icebergr_collect(icebergr_scan(again, filter = .data[[!!column]] == !!one))$id), 2L,
         label = paste("filter on", label)
       )
-      expect_match(icebergr_partitions(again)$name, "^[A-Za-z_][A-Za-z0-9_]*$", label = label)
+      expect_match(icebergr_partitions(again)$name, column, fixed = TRUE, label = label)
       expect_gt(nrow(icebergr_files(again)), 0L)
     }
   }
 })
 
-test_that("a partition field's default name keeps Avro's letters and says so when it clashes", {
+test_that("partition fields are named as Java names them, and say so when a name is taken", {
   catalog <- local_directory_catalog()
   tbl <- icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")
-  expect_equal(icebergr_partitions(tbl)$name, "Petal_Width")
+  expect_equal(icebergr_partitions(tbl)$name, "Petal.Width")
   expect_equal(icebergr_partitions(tbl)$source_name, "Petal.Width")
   expect_equal(
     icebergr_count(icebergr_scan(icebergr_table(catalog, "db.iris"), filter = Petal.Width > 2)),
     sum(iris$Petal.Width > 2)
   )
 
-  both <- data.frame(a.b = 1:2, a_b = 3:4)
-  expect_error(icebergr_create_table(catalog, "db.t", both, partition_by = "a.b"), "the name of another column")
+  both <- data.frame(a.b = 1:2, a.b_bucket = 3:4)
   expect_error(
-    icebergr_create_table(catalog, "db.t", both, partition_by = c("a.b", "bucket(2, a_b)", x = "a_b")),
+    icebergr_create_table(catalog, "db.t", both, partition_by = "bucket(2, a.b)"),
     "the name of another column"
   )
   expect_error(
-    icebergr_create_table(catalog, "db.t", data.frame(a.b = 1L, `a-b` = 2L, check.names = FALSE),
-      partition_by = c("a.b", "a-b")
-    ),
+    icebergr_create_table(catalog, "db.t", both, partition_by = c("a.b", a.b = "a.b_bucket")),
     "more than one partition field the name"
   )
-  tbl <- icebergr_write(catalog, "db.t", both, partition_by = c(by_ab = "a.b"))
-  expect_equal(sort(icebergr_collect(tbl)$a_b), 3:4)
-
-  # A name the caller chose is refused rather than changed.
-  expect_error(
-    icebergr_create_table(catalog, "db.u", both, partition_by = c("my field" = "a_b")),
-    "cannot hold"
-  )
-  expect_false(icebergr_table_exists(catalog, "db.u"))
+  # A name of the caller's own can hold anything, too.
+  tbl <- icebergr_write(catalog, "db.t", both, partition_by = c("my field" = "bucket(2, a.b)"))
+  expect_equal(icebergr_partitions(tbl)$name, "my field")
+  expect_equal(sort(icebergr_collect(icebergr_table(catalog, "db.t"))$a.b_bucket), 3:4)
 })
 
-test_that("a table another engine partitioned by such a name refuses an append and stays readable", {
-  warehouse <- withr::local_tempdir("foreign")
-  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+test_that("names that would be the same in a manifest are refused, and nothing is written", {
+  warehouse <- withr::local_tempdir("same")
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
   icebergr_create_namespace(catalog, "db")
-  icebergr_create_table(catalog, "db.t", data.frame(id = integer(), kind = character()))
-  tbl <- partitioned_table(
-    warehouse, "db.t",
-    list(list(source_id = 2L, field_id = 1000L, transform = "identity", name = "event-type"))
-  )
-  row <- data.frame(id = 1L, kind = "a")
-  expect_error(icebergr_append(tbl, row), "event-type", class = "icebergr_partition_name")
-  expect_error(
-    icebergr_append(tbl, cbind(row, extra = 1), evolve = TRUE),
-    class = "icebergr_partition_name"
-  )
+  data <- data.frame(1L, 2L)
+  names(data) <- c("a-b", "a_x2Db")
+  tbl <- icebergr_create_table(catalog, "db.t", data, partition_by = c("a-b", "a_x2Db"))
+  expect_error(icebergr_append(tbl, data), "same Avro name")
   expect_length(list.files(warehouse, pattern = "\\.parquet$", recursive = TRUE), 0L)
-  after <- icebergr_reload(tbl)
-  expect_equal(icebergr_count(after), 0)
-  expect_equal(icebergr_schema(after)$name, c("id", "kind"))
+  expect_equal(icebergr_count(icebergr_table(catalog, "db.t")), 0)
 })
 
 test_that("a column can be named as it is in partition_by and sort_by", {
@@ -213,9 +196,41 @@ test_that("a column can be named as it is in partition_by and sort_by", {
     partition_by = c("event-type", "day(at)", "next"), sort_by = c("event-type", "desc(`next`)")
   )
   expect_equal(icebergr_partitions(tbl)$source_name, c("event-type", "day(at)", "next"))
-  expect_equal(icebergr_partitions(tbl)$name, c("event_type", "day_at_", "next"))
+  expect_equal(icebergr_partitions(tbl)$name, c("event-type", "day(at)", "next"))
   expect_equal(icebergr_sort_order(tbl)$source_name, c("event-type", "next"))
   tbl <- icebergr_update_sort_order(tbl, "event-type")
   expect_equal(icebergr_sort_order(tbl)$source_name, "event-type")
   expect_error(icebergr_create_table(catalog, "db.u", proto, partition_by = "day(event-type)"), "backticks")
+})
+
+test_that("filters on times before 1970 agree with R, whatever the partitioning", {
+  catalog <- local_directory_catalog()
+  icebergr_create_namespace(catalog, "db")
+  # In microseconds: the first and last moments of days and hours around 1970, with
+  # and without a fraction of a second. 0.3.0 put the last second of a day into the
+  # next one, where a filter did not look for it.
+  us <- c(
+    -172800000000 - 250000, -86400000000 - 500000, -86400000001, -86400000000,
+    -3600000001, -3599999999, -500000, -1, 0, 500000
+  )
+  at <- as.POSIXct(us / 1e6, origin = "1970-01-01", tz = "UTC")
+  edges <- as.POSIXct(c("1969-12-30", "1969-12-31", "1969-12-31 23:00:00", "1970-01-01"), tz = "UTC")
+  for (type in c("timestamp", "timestamptz")) {
+    for (by in c("day(at)", "hour(at)")) {
+      name <- paste0("db.", type, sub("\\(.*", "", by))
+      tbl <- icebergr_write(catalog, name, data.frame(id = seq_along(at), at = at),
+        partition_by = by, types = c(at = type)
+      )
+      held <- icebergr_collect(tbl)$at
+      for (edge in c(as.list(edges), as.list(held))) {
+        for (op in c("<", ">=", "==")) {
+          expect_equal(
+            icebergr_count(icebergr_scan(tbl, filter = !!call(op, quote(at), edge))),
+            sum(match.fun(op)(as.numeric(held), as.numeric(edge))),
+            label = paste(type, by, op, format(edge, "%F %H:%M:%OS6"))
+          )
+        }
+      }
+    }
+  }
 })

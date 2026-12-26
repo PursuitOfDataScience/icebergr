@@ -73,7 +73,8 @@ rather than committing an empty snapshot that records that nothing happened.
 A failed append leaves nothing behind. Every check that can be made before
 writing is made then; a failure part way, such as a value in a later batch
 that does not fit its column or a commit another writer won, removes the data
-files the append had written.
+files the append had written. Ctrl-C does the same. The one exception is a
+commit whose outcome the catalog cannot tell; see \link{icebergr_errors}.
 }
 \section{Several writers at once}{
 

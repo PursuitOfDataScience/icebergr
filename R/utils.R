@@ -29,7 +29,7 @@ ensure_rust <- function(call = rlang::caller_env()) {
         ),
         i = "icebergr needs a Rust toolchain: https://rust-lang.org/tools/install/"
       ),
-      class = "icebergr_rust_unavailable",
+      class = c("icebergr_rust_unavailable", "icebergr_error"),
       call = call
     )
   }
@@ -150,7 +150,7 @@ check_live_ptr <- function(x, what, call = rlang::caller_env(), revivable = FALS
           )
         }
       ),
-      class = "icebergr_dead_handle",
+      class = c("icebergr_dead_handle", "icebergr_error"),
       call = call
     )
   }
@@ -293,7 +293,7 @@ column_index <- function(name, columns, case_sensitive = TRUE,
         ),
         i = "Name one of them exactly, or use `case_sensitive = TRUE`."
       ),
-      class = "icebergr_ambiguous_column",
+      class = c("icebergr_ambiguous_column", "icebergr_error"),
       call = call
     )
   }

@@ -48,9 +48,9 @@ Renaming a column, widening its type and reordering columns are also schema
 changes Iceberg supports, but \code{iceberg-rust}'s schema action adds and drops
 only; tables another engine changed that way read normally.
 
-A read follows the schema of the snapshot it reads, so a column added after
-the last write reads once something is next written; see
-\code{\link[=icebergr_scan]{icebergr_scan()}}.
+A read of the table as it is now uses its current columns, so an added
+column is there at once, \code{NA} in every row written before it. A read of an
+older snapshot shows the columns the table had then; see \code{\link[=icebergr_scan]{icebergr_scan()}}.
 }
 \examples{
 warehouse <- tempfile("warehouse")

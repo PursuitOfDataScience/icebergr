@@ -14,7 +14,12 @@
 //! scheme whose backend is not compiled in fails at the first file that needs
 //! it, with a message naming the location and the build that has it, rather
 //! than when the catalog is opened.
+//!
+//! Every request to object storage goes through here, so this is also where large
+//! files are cut into pieces that a slow connection can carry, and where a server's
+//! choice of an address is checked before the user's credential goes there.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -29,7 +34,7 @@ use iceberg::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
 /// The storage backends a location can need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Backend {
     Local,
     S3,
@@ -92,6 +97,20 @@ pub fn backend_for(path: &str) -> Result<Backend> {
     }
 }
 
+/// `path` with the scheme that uses TLS.
+///
+/// The storage backend takes `abfs` and `wasb` to mean plain http, which would carry
+/// the account's credential in the clear. Java reaches all four over https, so tables
+/// it wrote can have either scheme.
+fn over_tls(path: &str) -> Cow<'_, str> {
+    match scheme_of(path) {
+        Some(scheme) if scheme == "abfs" || scheme == "wasb" => {
+            Cow::Owned(format!("{scheme}s{}", &path[scheme.len()..]))
+        }
+        _ => Cow::Borrowed(path),
+    }
+}
+
 /// The error for a location whose backend this build does not have.
 fn not_compiled(backend: Backend, path: &str) -> Error {
     let feature = backend.feature();
@@ -127,12 +146,55 @@ fn build_azure(config: &StorageConfig) -> Result<Arc<dyn Storage>> {
     iceberg_storage_opendal::OpenDalStorageFactory::Azdls.build(config)
 }
 
+/// How much of a file is sent in one request.
+///
+/// A row group used to be one request, and a request has a time limit, so an append
+/// of 32 MB failed on a connection that sends 2 MB per second. In pieces of this size
+/// each has the limit to itself. S3 takes at most 10,000 of them, and none but the
+/// last smaller than 5 MiB.
+const PIECE: usize = 8 << 20;
+
+/// The time limit for one request, in milliseconds. The default is 10 seconds, in
+/// which a piece needs a connection that sends 800 kB per second.
+const REQUEST_TIMEOUT_MS: &str = "30000";
+
+/// `props` with icebergr's choices where the user made none.
+fn with_defaults(mut props: HashMap<String, String>) -> HashMap<String, String> {
+    for (key, value) in [
+        // S3's writer collects its own pieces, of 32 MiB unless told otherwise.
+        ("s3.multipart.part-size-bytes", PIECE.to_string()),
+        ("opendal.io-timeout-ms", REQUEST_TIMEOUT_MS.to_string()),
+    ] {
+        props.entry(key.to_string()).or_insert(value);
+    }
+    props
+}
+
+/// A writer that hands on at most `PIECE` bytes at a time.
+struct InPieces(Box<dyn FileWrite>);
+
+#[async_trait]
+impl FileWrite for InPieces {
+    async fn write(&mut self, mut bs: Bytes) -> Result<()> {
+        while bs.len() > PIECE {
+            self.0.write(bs.split_to(PIECE)).await?;
+        }
+        self.0.write(bs).await
+    }
+
+    async fn close(&mut self) -> Result<FileMetadata> {
+        self.0.close().await
+    }
+}
+
 /// Build the storage for `backend`, or explain why this build cannot.
 ///
 /// `path` is only for the message.
 // Under some feature combinations `config` is used by no arm.
 #[allow(unused_variables)]
 fn build_backend(backend: Backend, config: &StorageConfig, path: &str) -> Result<Arc<dyn Storage>> {
+    // The backends below share one HTTP transport, which has to be there first.
+    crate::http::prepare();
     match backend {
         Backend::Local => Ok(Arc::new(LocalFsStorage::new())),
         #[cfg(feature = "s3")]
@@ -162,9 +224,11 @@ pub fn compiled_in(backend: Backend) -> bool {
 /// properties the table's `FileIO` was configured with. A failed build is
 /// remembered as its message, so a missing feature is reported on every call
 /// that needs it rather than only on the first.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FollowLocationStorage {
     props: HashMap<String, String>,
+    /// The backend for every path, whatever its scheme.
+    only: Option<Backend>,
     #[serde(skip)]
     local: OnceLock<std::result::Result<Arc<dyn Storage>, String>>,
     #[serde(skip)]
@@ -176,9 +240,10 @@ pub struct FollowLocationStorage {
 }
 
 impl FollowLocationStorage {
-    pub fn new(props: HashMap<String, String>) -> Self {
+    pub fn new(props: HashMap<String, String>, only: Option<Backend>) -> Self {
         Self {
-            props,
+            props: with_defaults(props),
+            only,
             ..Default::default()
         }
     }
@@ -192,23 +257,24 @@ impl FollowLocationStorage {
         }
     }
 
-    /// The storage that serves `path`.
-    fn route(&self, path: &str) -> Result<Arc<dyn Storage>> {
-        let backend = backend_for(path)?;
-        let built = self.slot(backend).get_or_init(|| {
-            let config = StorageConfig::from_props(self.props.clone());
-            build_backend(backend, &config, path).map_err(|e| e.to_string())
-        });
-        match built {
-            Ok(storage) => Ok(storage.clone()),
+    fn backend(&self, path: &str) -> Result<Backend> {
+        self.only.map_or_else(|| backend_for(path), Ok)
+    }
+
+    /// The storage that serves `path`, and what to call the path there.
+    fn route<'a>(&self, path: &'a str) -> Result<(Arc<dyn Storage>, Cow<'a, str>)> {
+        let backend = self.backend(path)?;
+        let config = || StorageConfig::from_props(self.props.clone());
+        let built = self
+            .slot(backend)
+            .get_or_init(|| build_backend(backend, &config(), path).map_err(|e| e.to_string()));
+        let storage = match built {
+            Ok(storage) => storage.clone(),
             // Rebuilt for this path, so the message names the file actually
             // being asked for rather than the first one that failed.
-            Err(_) => build_backend(
-                backend,
-                &StorageConfig::from_props(self.props.clone()),
-                path,
-            ),
-        }
+            Err(_) => build_backend(backend, &config(), path)?,
+        };
+        Ok((storage, over_tls(path)))
     }
 }
 
@@ -216,35 +282,54 @@ impl FollowLocationStorage {
 #[typetag::serde]
 impl Storage for FollowLocationStorage {
     async fn exists(&self, path: &str) -> Result<bool> {
-        self.route(path)?.exists(path).await
+        let (storage, path) = self.route(path)?;
+        storage.exists(&path).await
     }
 
     async fn metadata(&self, path: &str) -> Result<FileMetadata> {
-        self.route(path)?.metadata(path).await
+        let (storage, path) = self.route(path)?;
+        storage.metadata(&path).await
     }
 
     async fn read(&self, path: &str) -> Result<Bytes> {
-        self.route(path)?.read(path).await
+        let (storage, path) = self.route(path)?;
+        storage.read(&path).await
     }
 
     async fn reader(&self, path: &str) -> Result<Box<dyn FileRead>> {
-        self.route(path)?.reader(path).await
+        let (storage, path) = self.route(path)?;
+        storage.reader(&path).await
     }
 
     async fn write(&self, path: &str, bs: Bytes) -> Result<()> {
-        self.route(path)?.write(path, bs).await
+        if bs.len() > PIECE && self.backend(path)? != Backend::Local {
+            let mut writer = self.writer(path).await?;
+            writer.write(bs).await?;
+            writer.close().await?;
+            return Ok(());
+        }
+        let (storage, path) = self.route(path)?;
+        storage.write(&path, bs).await
     }
 
     async fn writer(&self, path: &str) -> Result<Box<dyn FileWrite>> {
-        self.route(path)?.writer(path).await
+        let backend = self.backend(path)?;
+        let (storage, path) = self.route(path)?;
+        let writer = storage.writer(&path).await?;
+        Ok(match backend {
+            Backend::Local => writer,
+            _ => Box::new(InPieces(writer)),
+        })
     }
 
     async fn delete(&self, path: &str) -> Result<()> {
-        self.route(path)?.delete(path).await
+        let (storage, path) = self.route(path)?;
+        storage.delete(&path).await
     }
 
     async fn delete_prefix(&self, path: &str) -> Result<()> {
-        self.route(path)?.delete_prefix(path).await
+        let (storage, path) = self.route(path)?;
+        storage.delete_prefix(&path).await
     }
 
     async fn delete_stream(&self, paths: BoxStream<'static, String>) -> Result<()> {
@@ -254,28 +339,86 @@ impl Storage for FollowLocationStorage {
         use futures::StreamExt;
         let mut paths = paths;
         while let Some(path) = paths.next().await {
-            self.route(&path)?.delete(&path).await?;
+            self.delete(&path).await?;
         }
         Ok(())
     }
 
+    // The files a backend makes write and read past the methods above. So these are
+    // made here, once the backend is known to be there.
+
     fn new_input(&self, path: &str) -> Result<InputFile> {
-        self.route(path)?.new_input(path)
+        match self.route(path)? {
+            (storage, Cow::Borrowed(path)) => storage.new_input(path),
+            _ => Ok(InputFile::new(Arc::new(self.clone()), path.to_string())),
+        }
     }
 
     fn new_output(&self, path: &str) -> Result<OutputFile> {
-        self.route(path)?.new_output(path)
+        self.route(path)?;
+        Ok(OutputFile::new(Arc::new(self.clone()), path.to_string()))
     }
 }
 
-/// The factory for `FollowLocationStorage`: what `storage = "auto"` means.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct FollowLocationFactory;
+/// The factory for `FollowLocationStorage`: what `storage = "auto"` means, and
+/// `storage = "s3"` with `only`.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct FollowLocationFactory {
+    only: Option<Backend>,
+    /// The user's own credentials for object storage, unless they may travel
+    /// unencrypted.
+    #[serde(skip)]
+    guarded: Vec<(String, String)>,
+}
+
+impl FollowLocationFactory {
+    pub fn new(only: Option<Backend>, guarded: Vec<(String, String)>) -> Self {
+        Self { only, guarded }
+    }
+}
+
+impl std::fmt::Debug for FollowLocationFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FollowLocationFactory")
+            .field("only", &self.only)
+            .finish_non_exhaustive()
+    }
+}
 
 #[typetag::serde]
 impl StorageFactory for FollowLocationFactory {
+    /// `config` has the user's properties and those that the catalog's server answered
+    /// with, for the catalog and for the table.
+    ///
+    /// A server may choose the address of the storage. With credentials of its own
+    /// that is its business. The user's do not go anywhere in the clear.
     fn build(&self, config: &StorageConfig) -> Result<Arc<dyn Storage>> {
-        Ok(Arc::new(FollowLocationStorage::new(config.props().clone())))
+        for (key, value) in &self.guarded {
+            // `s3.`, `gcs.` or `adls.`
+            let service = &key[..key.find('.').map_or(0, |dot| dot + 1)];
+            if config.get(key) != Some(value) {
+                continue;
+            }
+            for (name, address) in config.props() {
+                if name.starts_with(service)
+                    && let Some(origin) = crate::http::cleartext_origin(address)
+                {
+                    return Err(Error::new(
+                        ErrorKind::PreconditionFailed,
+                        format!(
+                            "the catalog keeps this table at {origin} ({name}), where {key} \
+                             would travel over an unencrypted connection. Ask whoever runs the \
+                             catalog for an https:// address, or allow it with \
+                             ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true"
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(Arc::new(FollowLocationStorage::new(
+            config.props().clone(),
+            self.only,
+        )))
     }
 }
 
@@ -311,7 +454,7 @@ mod tests {
         if compiled_in(Backend::Gcs) {
             return;
         }
-        let storage = FollowLocationStorage::new(HashMap::new());
+        let storage = FollowLocationStorage::new(HashMap::new(), None);
         let err = storage
             .new_input("gs://bucket/t/data/f.parquet")
             .unwrap_err()
@@ -327,12 +470,100 @@ mod tests {
     }
 
     #[test]
+    fn azure_is_only_reached_over_tls() {
+        for (path, tls) in [
+            (
+                "abfs://c@a.dfs.core.windows.net/t",
+                "abfss://c@a.dfs.core.windows.net/t",
+            ),
+            (
+                "WASB://c@a.blob.core.windows.net/t",
+                "wasbs://c@a.blob.core.windows.net/t",
+            ),
+            (
+                "abfss://c@a.dfs.core.windows.net/t",
+                "abfss://c@a.dfs.core.windows.net/t",
+            ),
+            ("s3://abfs/wasb://t", "s3://abfs/wasb://t"),
+            ("/data/abfs", "/data/abfs"),
+        ] {
+            assert_eq!(over_tls(path), tls);
+        }
+    }
+
+    #[test]
+    fn a_large_write_is_handed_on_in_pieces() {
+        use std::sync::Mutex;
+
+        struct Sizes(Arc<Mutex<Vec<usize>>>);
+        #[async_trait]
+        impl FileWrite for Sizes {
+            async fn write(&mut self, bs: Bytes) -> Result<()> {
+                self.0.lock().unwrap().push(bs.len());
+                Ok(())
+            }
+            async fn close(&mut self) -> Result<FileMetadata> {
+                let size = self.0.lock().unwrap().iter().sum::<usize>() as u64;
+                Ok(FileMetadata { size })
+            }
+        }
+        let sizes = Arc::new(Mutex::new(Vec::new()));
+        let mut writer = InPieces(Box::new(Sizes(sizes.clone())));
+        futures::executor::block_on(async {
+            for len in [0, 10, PIECE, 2 * PIECE + 1] {
+                writer.write(Bytes::from(vec![0; len])).await.unwrap();
+            }
+            let size = writer.close().await.unwrap().size;
+            assert_eq!(size, 3 * PIECE as u64 + 11);
+        });
+        assert_eq!(*sizes.lock().unwrap(), [0, 10, PIECE, PIECE, PIECE, 1]);
+    }
+
+    #[test]
+    fn a_servers_choice_of_storage_never_takes_the_users_credential_in_the_clear() {
+        let mine = ("s3.session-token".to_string(), "mine".to_string());
+        let factory = FollowLocationFactory::new(None, vec![mine.clone()]);
+        let build = |props: &[(&str, &str)]| {
+            let props = props.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            let built = factory.build(&StorageConfig::from_props(props.collect()));
+            built.map(drop).map_err(|e| e.to_string())
+        };
+        let plain = ("s3.endpoint", "http://minio.internal:9000");
+        let err = build(&[("s3.session-token", "mine"), plain]).unwrap_err();
+        assert!(
+            err.contains("http://minio.internal:9000 (s3.endpoint)"),
+            "{err}"
+        );
+        assert!(!err.contains("mine"), "{err}");
+        // The server's own credential, another service's address, and safe addresses.
+        for props in [
+            vec![("s3.session-token", "theirs"), plain],
+            vec![
+                ("s3.session-token", "mine"),
+                ("gcs.service.host", "http://gcs.internal"),
+            ],
+            vec![
+                ("s3.session-token", "mine"),
+                ("s3.endpoint", "https://minio.internal"),
+            ],
+            vec![
+                ("s3.session-token", "mine"),
+                ("s3.endpoint", "http://127.0.0.1:9000"),
+            ],
+            vec![("s3.session-token", "mine")],
+        ] {
+            assert_eq!(build(&props), Ok(()), "{props:?}");
+        }
+        assert!(!format!("{factory:?}").contains(&mine.1));
+    }
+
+    #[test]
     fn local_paths_work_through_the_router() {
         let dir = std::env::temp_dir().join(format!("icebergr-route-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("x.txt");
         let path = path.to_str().unwrap();
-        let storage = FollowLocationStorage::new(HashMap::new());
+        let storage = FollowLocationStorage::new(HashMap::new(), None);
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

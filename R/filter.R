@@ -88,7 +88,7 @@ unsupported_filter <- function(what, call, hint = NULL) {
       ),
       i = "Anything else can be applied in R after icebergr_collect()."
     ),
-    class = "icebergr_unsupported_filter",
+    class = c("icebergr_unsupported_filter", "icebergr_error"),
     call = call
   )
 }

@@ -41,7 +41,7 @@ feature_matrix <- function() {
     "Nested types (read/write)", TRUE, "struct and list round trip; a struct arrives as a data frame column. A map column can be created, but writing map values needs the 'arrow' package: nanoarrow cannot build a map array on its own",
     "uuid and fixed columns", TRUE, "A uuid reads as its canonical string and is written from one; fixed and binary read as blob",
     "Exact decimals", TRUE, "decimal = \"character\" in icebergr_collect(); the default double holds about 15 digits",
-    "Decimal predicates", TRUE, "Row-level selection is disabled for these scans; iceberg-rust 0.11 drops every row of an ordering comparison on a decimal. File and row group pruning still apply",
+    "Decimal predicates", TRUE, NA_character_,
     "Nanosecond timestamps", TRUE, "Read, written and filtered, but R's POSIXct is a double of seconds, so sub-microsecond precision is lost and nanoarrow warns on every such read",
     "Time of day (hms)", TRUE, "Written as Iceberg time (microseconds) and read back as hms",
     "Nested field pushdown", FALSE, "iceberg-rust cannot plan a scan filtered or projected on a nested field; read the parent column and filter in R",
@@ -78,7 +78,10 @@ feature_matrix <- function() {
 #'
 #' @return A list with class `icebergr_spec_support`:
 #'   \describe{
-#'     \item{`iceberg_rust_version`}{The pinned `iceberg-rust` version.}
+#'     \item{`iceberg_rust_version`}{The `iceberg-rust` this build contains: a
+#'       release, or `"0.11.0+224f0a5"` for a revision of the development branch
+#'       after that release, which is kept at
+#'       <https://github.com/PursuitOfDataScience/iceberg-rust>.}
 #'     \item{`arrow_version`}{The version of the Rust `arrow` crate the
 #'       interchange layer was built against.}
 #'     \item{`spec_versions`}{Iceberg table spec versions that can be read and

@@ -168,6 +168,7 @@ test_that("a credential in a header property counts as a credential", {
 test_that("a credential passed through ... gets advice it can follow", {
   # "Set it in the environment" was the advice for every key without an
   # ICEBERGR_* variable of its own, which is advice those keys cannot follow.
+  local_offline_rest()
   expect_warning(
     icebergr_catalog(
       "rest",
@@ -211,4 +212,72 @@ test_that("GCS and Azure credentials come from their own variables", {
   expect_equal(props[["gcs.oauth2.token"]], "gcs-token")
   expect_equal(props[["adls.account-key"]], "adls-key")
   expect_true(all(is_secret_prop(c("gcs.oauth2.token", "adls.account-key", "gcs.credentials-json"))))
+})
+
+test_that("every address a credential could go to is checked, not only three of them", {
+  for (address in c("gcs.service.host", "adls.authority-host", "s3.endpoint", "some.new-endpoint")) {
+    props <- list(uri = "https://catalog.example.com", token = "t")
+    props[[address]] <- "http://storage.internal:9000"
+    expect_error(check_credential_transport(props), address, fixed = TRUE)
+    props[[address]] <- "http://127.0.0.1:9000"
+    expect_null(check_credential_transport(props))
+  }
+  # A header can hold any text, and a warehouse is a name or a location.
+  expect_null(check_credential_transport(list(
+    uri = "https://catalog.example.com", token = "t",
+    `header.Referer` = "http://intranet", warehouse = "http://name"
+  )))
+  # What the server may name later is checked in Rust, which is told what to guard.
+  expect_equal(guarded_props(list(uri = "https://c", token = "t")), "token")
+  expect_equal(guarded_props(list(uri = "https://c")), character())
+  withr::local_envvar(ICEBERGR_ALLOW_INSECURE_CREDENTIALS = "true")
+  expect_equal(guarded_props(list(uri = "https://c", token = "t")), character())
+})
+
+test_that("a password in an address is refused, because it would be saved with the catalog", {
+  for (uri in c("https://user:pa55@catalog.example.com/v1", "http://pa55@127.0.0.1:8181")) {
+    err <- expect_error(icebergr_catalog("rest", uri = uri), "user name or password")
+    expect_no_match(conditionMessage(err), "pa55", fixed = TRUE)
+    expect_match(conditionMessage(err), "ICEBERGR_REST_CREDENTIAL", fixed = TRUE)
+  }
+  expect_error(
+    icebergr_catalog("rest", uri = "https://c.example.com", `s3.endpoint` = "https://a:b@s3.example.com"),
+    "`s3.endpoint` has a user name",
+    fixed = TRUE
+  )
+  # An Azure location has the container there, and a path can hold an @.
+  expect_null(check_no_userinfo(list(
+    uri = "https://c.example.com/a@b", warehouse = "abfss://data@account.dfs.core.windows.net/wh"
+  )))
+})
+
+test_that("an Azure connection string becomes the properties it stands for", {
+  expand <- function(string, ...) expand_connection_string(list(`adls.connection-string` = string, ...))
+  key <- "a2V5c2VjcmV0+/=="
+  expect_mapequal(
+    expand(paste0(
+      "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=", key,
+      ";EndpointSuffix=core.windows.net"
+    ), uri = "https://c"),
+    list(uri = "https://c", `adls.account-name` = "acct", `adls.account-key` = key)
+  )
+  sas <- "sv=2024-11-04&ss=b&sig=abc%3D"
+  expect_mapequal(
+    expand(paste0("BlobEndpoint=https://acct.blob.core.windows.net/;SharedAccessSignature=", sas, ";")),
+    list(`adls.sas-token` = sas)
+  )
+  # What is given outright wins, and nothing happens without a string.
+  expect_equal(expand("AccountName=a;AccountKey=b", `adls.account-key` = "mine")[["adls.account-key"]], "mine")
+  expect_equal(expand_connection_string(list(uri = "x")), list(uri = "x"))
+
+  for (plain in c(
+    paste0("DefaultEndpointsProtocol=http;AccountName=acct;AccountKey=", key),
+    paste0("BlobEndpoint=http://127.0.0.1:10000/a;AccountName=a;AccountKey=", key),
+    "UseDevelopmentStorage=true"
+  )) {
+    err <- expect_error(expand(plain), "https only")
+    expect_no_match(conditionMessage(err), key, fixed = TRUE)
+  }
+  err <- expect_error(expand("AccountName=acct;Key=pa55"), "neither")
+  expect_no_match(conditionMessage(err), "pa55", fixed = TRUE)
 })

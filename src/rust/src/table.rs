@@ -15,29 +15,56 @@ use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::spec::{
     FormatVersion, NestedField, NestedFieldRef, NullOrder, PrimitiveType, Schema,
-    SchemaRef as IcebergSchemaRef, SortDirection, SortField, SortOrder, TableMetadata, Transform,
-    Type, UnboundPartitionSpec,
+    SchemaRef as IcebergSchemaRef, SnapshotRetention, SortDirection, SortField, SortOrder,
+    TableMetadata, Transform, Type, UnboundPartitionField, UnboundPartitionSpec,
 };
 use iceberg::table::Table;
 use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
 use serde::Deserialize;
 
 use crate::arrow_bridge::import_schema;
-use crate::errors::{RResult, ctx};
+use crate::errors::{Kind, RError, RResult, ctx};
 use crate::runtime::block_on;
 
 use crate::catalog::RCatalog;
+
+/// Which state of a table a read is of.
+///
+/// It decides two things that have to agree: which snapshot's files are planned,
+/// and which schema the read has. The table's current state and a branch are
+/// read with the table's current schema, so a column another engine has just
+/// added or renamed is there at once. A snapshot, whether it was named or is what
+/// a tag or a time resolved to, is read with the schema it was written with,
+/// which is what makes a historical read reproducible. iceberg-rust and
+/// Iceberg's Java library follow the same rule.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReadAt {
+    Current,
+    Branch(String),
+    Snapshot(i64),
+}
 
 /// An open table, together with the catalog it came from so that writes and
 /// reloads can be committed back.
 pub struct RTable {
     pub catalog: Arc<dyn Catalog>,
+    /// See `RCatalog`.
+    pub local: bool,
     pub table: Table,
 }
 
 impl RTable {
     pub fn metadata(&self) -> &TableMetadata {
         self.table.metadata()
+    }
+
+    /// A handle for `table`, a later state of this one, leaving this handle as it is.
+    pub fn at(&self, table: Table) -> ExternalPtr<RTable> {
+        ExternalPtr::new(RTable {
+            catalog: self.catalog.clone(),
+            local: self.local,
+            table,
+        })
     }
 
     /// Parse a snapshot id supplied by R and check it against this table's
@@ -47,7 +74,7 @@ impl RTable {
     /// than letting scan planning fail on a missing manifest list.
     pub fn resolve_snapshot(&self, id: &str) -> RResult<i64> {
         let parsed: i64 = id.trim().parse().map_err(|_| {
-            Error::Other(format!(
+            RError::new(format!(
                 "{id:?} is not a valid snapshot id. Snapshot ids are 64-bit \
                  integers, passed as strings; see icebergr_snapshots()."
             ))
@@ -65,59 +92,43 @@ impl RTable {
             } else {
                 known.join(", ")
             };
-            return Err(Error::Other(format!(
+            return Err(RError::new(format!(
                 "snapshot {parsed} is not in this table's history.\nAvailable: {known}"
             )));
         }
         Ok(parsed)
     }
 
-    /// Resolve the optional snapshot id R supplied, once, so that everything
-    /// downstream -- the schema, scan planning, predicate binding and the
-    /// empty-result schema -- agrees on which snapshot is being read.
-    pub fn resolve_snapshot_opt(&self, id: &Option<String>) -> RResult<Option<i64>> {
-        match id {
-            Some(id) => Ok(Some(self.resolve_snapshot(id)?)),
-            None => Ok(None),
-        }
+    /// Resolve what R asked to read, once, so that everything downstream (the
+    /// schema, scan planning, predicate binding and the empty-result schema)
+    /// agrees on it. A branch wins over a snapshot id, which is then only its
+    /// head.
+    pub fn read_at(&self, snapshot: Option<String>, branch: Option<String>) -> RResult<ReadAt> {
+        Ok(match (branch, snapshot) {
+            (Some(name), _) => ReadAt::Branch(name),
+            (None, Some(id)) => ReadAt::Snapshot(self.resolve_snapshot(&id)?),
+            (None, None) => ReadAt::Current,
+        })
     }
 
-    /// The schema in force at `snapshot`, or the current one when it is `None`.
+    /// The schema a read of `at` has; see `ReadAt`.
     ///
     /// Every name resolution for a read has to go through this rather than
     /// through `current_schema()`: a filter or a projection on a since-renamed
     /// column would otherwise be checked against columns that snapshot never
     /// had.
-    pub fn schema_at(&self, snapshot: Option<i64>) -> RResult<IcebergSchemaRef> {
+    pub fn schema_at(&self, at: &ReadAt) -> RResult<IcebergSchemaRef> {
         let metadata = self.metadata();
-        match snapshot {
-            Some(id) => {
+        match at {
+            ReadAt::Snapshot(id) => {
                 let snap = metadata
-                    .snapshot_by_id(id)
-                    .ok_or_else(|| Error::Other(format!("unknown snapshot {id}")))?;
+                    .snapshot_by_id(*id)
+                    .ok_or_else(|| RError::new(format!("unknown snapshot {id}")))?;
                 snap.schema(metadata)
                     .map_err(|e| ctx("could not read the schema for that snapshot", e))
             }
-            None => Ok(metadata.current_schema().clone()),
+            ReadAt::Current | ReadAt::Branch(_) => Ok(metadata.current_schema().clone()),
         }
-    }
-
-    /// The schema a read of `snapshot` plans with: that snapshot's own, and for
-    /// `None` the *current snapshot's*, which is not always the table's current
-    /// schema.
-    ///
-    /// Another engine can change the schema without writing anything: an
-    /// `ALTER TABLE ... ADD COLUMN` or `RENAME COLUMN` makes a new schema
-    /// current while the current snapshot still names the old one. iceberg-rust
-    /// plans every scan against the snapshot's schema, so resolving a read's
-    /// names against `current_schema()` disagreed with the scan itself: a
-    /// renamed column could be selected by neither name, an added one passed
-    /// every check here and then failed in planning, and a read that found no
-    /// rows reported the added column while one that found rows did not. With
-    /// no snapshot at all there is no data either, and the current schema is the
-    /// only one there is.
-    pub fn read_schema(&self, snapshot: Option<i64>) -> RResult<IcebergSchemaRef> {
-        self.schema_at(snapshot.or_else(|| self.metadata().current_snapshot_id()))
     }
 }
 
@@ -183,10 +194,7 @@ fn rs_table_open(
             e,
         )
     })?;
-    Ok(ExternalPtr::new(RTable {
-        catalog: cat.inner.clone(),
-        table,
-    }))
+    Ok(cat.handle(table))
 }
 
 /// Whether a table exists, as a question the catalog can answer with "no".
@@ -197,15 +205,16 @@ fn rs_table_exists(
     name: &str,
 ) -> RResult<bool> {
     let ident = table_ident(namespace, name)?;
-    match block_on(cat.inner.table_exists(&ident)) {
-        Ok(found) => Ok(found),
+    let found = block_on(cat.inner.table_exists(&ident))
+        .map_err(|e| ctx("could not check whether the table exists", e));
+    match found {
         // A namespace that does not exist cannot hold the table, so that is a
         // "no", not a failure -- the point of asking is to avoid wrapping the
-        // call in a handler. Narrowed to this one error kind on purpose:
+        // call in a handler. Narrowed to this one kind of error on purpose:
         // swallowing the rest would turn an unreachable REST catalog, or a
         // rejected credential, into a confident and wrong "no such table".
-        Err(e) if e.kind() == iceberg::ErrorKind::NamespaceNotFound => Ok(false),
-        Err(e) => Err(ctx("could not check whether the table exists", e)),
+        Err(e) if e.kind() == Kind::NotFound => Ok(false),
+        found => found,
     }
 }
 
@@ -216,10 +225,7 @@ fn rs_table_reload(tbl: ExternalPtr<RTable>) -> RResult<ExternalPtr<RTable>> {
     let ident = tbl.table.identifier().clone();
     let table = block_on(tbl.catalog.load_table(&ident))
         .map_err(|e| ctx("could not reload the table", e))?;
-    Ok(ExternalPtr::new(RTable {
-        catalog: tbl.catalog.clone(),
-        table,
-    }))
+    Ok(tbl.at(table))
 }
 
 /// One partition field, as R sends it: the source column, a transform in
@@ -262,7 +268,7 @@ pub fn parse_primitive(spelling: &str) -> RResult<PrimitiveType> {
     let trimmed = spelling.trim();
     serde_json::from_value::<PrimitiveType>(serde_json::Value::String(trimmed.to_string())).map_err(
         |_| {
-            Error::Other(format!(
+            RError::new(format!(
                 "{trimmed:?} is not an Iceberg primitive type. Use one of boolean, int, long, \
              float, double, decimal(P, S), date, time, timestamp, timestamptz, \
              timestamp_ns, timestamptz_ns, string, uuid, fixed[L] or binary."
@@ -287,7 +293,7 @@ pub fn apply_overrides(
         if !fields.iter().any(|f| &f.name == name) {
             let mut have: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
             have.sort_unstable();
-            return Err(Error::Other(format!(
+            return Err(RError::new(format!(
                 "cannot set the type, requiredness or doc of {name:?}: the data has no such \
                  column.\nColumns are: {}",
                 have.join(", ")
@@ -337,7 +343,7 @@ fn source_id(schema: &Schema, name: &str, what: &str) -> RResult<i32> {
                 .map(|f| f.name.as_str())
                 .collect();
             have.sort_unstable();
-            Err(Error::Other(format!(
+            Err(RError::new(format!(
                 "cannot {what} by {name:?}: the table has no such column.\nColumns are: {}",
                 have.join(", ")
             )))
@@ -349,7 +355,7 @@ pub fn parse_transform(spelling: &str) -> RResult<Transform> {
     let t = Transform::from_str(spelling)
         .map_err(|e| ctx(&format!("{spelling:?} is not a partition transform"), e))?;
     if matches!(t, Transform::Unknown) {
-        return Err(Error::Other(format!(
+        return Err(RError::new(format!(
             "{spelling:?} is not a partition transform"
         )));
     }
@@ -369,15 +375,19 @@ pub fn partition_spec(
         if let Some(ty) = &source_type
             && transform.result_type(ty).is_err()
         {
-            return Err(Error::Other(format!(
+            return Err(RError::new(format!(
                 "cannot partition {:?} by {}: that transform does not apply to a {} column",
                 f.source,
                 f.transform,
                 type_label(ty)
             )));
         }
-        builder = builder
-            .add_partition_field(id, f.name.clone(), transform)
+        builder = UnboundPartitionField::builder()
+            .source_ids(vec![id])
+            .name(f.name.clone())
+            .transform(transform)
+            .build()
+            .and_then(|field| builder.add_partition_field(field))
             .map_err(|e| ctx("invalid partition spec", e))?;
     }
     Ok(builder.build())
@@ -391,12 +401,12 @@ pub fn sort_order(schema: &Schema, fields: &[SortFieldSpec]) -> RResult<SortOrde
         let direction = match f.direction.as_str() {
             "asc" => SortDirection::Ascending,
             "desc" => SortDirection::Descending,
-            other => return Err(Error::Other(format!("unknown sort direction {other:?}"))),
+            other => return Err(RError::new(format!("unknown sort direction {other:?}"))),
         };
         let null_order = match f.null_order.as_str() {
             "first" => NullOrder::First,
             "last" => NullOrder::Last,
-            other => return Err(Error::Other(format!("unknown null order {other:?}"))),
+            other => return Err(RError::new(format!("unknown null order {other:?}"))),
         };
         sort_fields.push(SortField {
             source_id: id,
@@ -419,7 +429,7 @@ pub fn format_version(v: i32) -> RResult<FormatVersion> {
         1 => Ok(FormatVersion::V1),
         2 => Ok(FormatVersion::V2),
         3 => Ok(FormatVersion::V3),
-        other => Err(Error::Other(format!(
+        other => Err(RError::new(format!(
             "format version {other} is not an Iceberg table spec version"
         ))),
     }
@@ -482,16 +492,25 @@ fn rs_create_table(
         .build();
 
     let table = block_on(cat.inner.create_table(&ns, creation)).map_err(|e| {
-        ctx(
+        let e = ctx(
             &format!("could not create table {:?}", ident_label(&ns, name)),
             e,
-        )
+        );
+        // A server can create the table and lose the answer. It was not there
+        // before, or the error would have said so.
+        let ident = TableIdent::new(ns.clone(), name.to_string());
+        if matches!(e.kind(), Kind::Other | Kind::TimedOut)
+            && matches!(block_on(cat.inner.table_exists(&ident)), Ok(true))
+        {
+            return e.with_line(
+                "The table is there now, so it was created and the answer was lost. Open it with \
+                 icebergr_table().",
+            );
+        }
+        e
     })?;
 
-    Ok(ExternalPtr::new(RTable {
-        catalog: cat.inner.clone(),
-        table,
-    }))
+    Ok(cat.handle(table))
 }
 
 /// Adopt an existing table by pointing the catalog at its metadata file.
@@ -519,10 +538,7 @@ fn rs_register_table(
             e,
         )
     })?;
-    Ok(ExternalPtr::new(RTable {
-        catalog: cat.inner.clone(),
-        table,
-    }))
+    Ok(cat.handle(table))
 }
 
 #[extendr]
@@ -550,8 +566,8 @@ fn rs_table_format_version(tbl: ExternalPtr<RTable>) -> i32 {
 /// names against.
 #[extendr]
 fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> RResult<List> {
-    let snapshot = tbl.resolve_snapshot_opt(&snapshot_id.into_option())?;
-    let schema = tbl.schema_at(snapshot)?;
+    let at = tbl.read_at(snapshot_id.into_option(), None)?;
+    let schema = tbl.schema_at(&at)?;
     let fields = schema.as_struct().fields();
 
     let ids: Vec<i32> = fields.iter().map(|f| f.id).collect();
@@ -796,73 +812,52 @@ fn rs_table_metadata_log(tbl: ExternalPtr<RTable>) -> List {
     list!(metadata_file = files, timestamp_ms = ts)
 }
 
-/// Snapshot references, branches and tags, from the metadata.
-///
-/// iceberg-rust keeps the reference map private, so it is read back out of the
-/// metadata's own JSON, which is exactly what the spec says the map is.
+/// Snapshot references, branches and tags, sorted by name.
 #[extendr]
-fn rs_table_refs(tbl: ExternalPtr<RTable>) -> RResult<List> {
-    let value = serde_json::to_value(tbl.metadata())
-        .map_err(|e| ctx("could not read the table's references", e))?;
-    let mut entries: Vec<(String, serde_json::Value)> = value
-        .get("refs")
-        .and_then(|r| r.as_object())
-        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-        .unwrap_or_default();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let num = |v: &serde_json::Value, key: &str| -> Rfloat {
-        match v.get(key).and_then(|x| x.as_i64()) {
+fn rs_table_refs(tbl: ExternalPtr<RTable>) -> List {
+    let mut entries: Vec<_> = tbl.metadata().refs().iter().collect();
+    entries.sort_by_key(|(name, _)| *name);
+    let num = |v: Option<i64>| -> Rfloat {
+        match v {
             Some(n) => Rfloat::from(n as f64),
             None => Rfloat::na(),
         }
     };
-    let names: Vec<String> = entries.iter().map(|(k, _)| k.clone()).collect();
-    let types: Vec<String> = entries
-        .iter()
-        .map(|(_, v)| {
-            v.get("type")
-                .and_then(|t| t.as_str())
-                .unwrap_or("")
-                .to_string()
-        })
-        .collect();
-    let ids: Vec<String> = entries
-        .iter()
-        .map(|(_, v)| {
-            v.get("snapshot-id")
-                .map(|x| x.to_string())
-                .unwrap_or_default()
-        })
-        .collect();
-    let min_keep: Vec<Rfloat> = entries
-        .iter()
-        .map(|(_, v)| num(v, "min-snapshots-to-keep"))
-        .collect();
-    let max_snap_age: Vec<Rfloat> = entries
-        .iter()
-        .map(|(_, v)| num(v, "max-snapshot-age-ms"))
-        .collect();
-    let max_ref_age: Vec<Rfloat> = entries
-        .iter()
-        .map(|(_, v)| num(v, "max-ref-age-ms"))
-        .collect();
-    Ok(list!(
+    let mut names = Vec::new();
+    let mut types = Vec::new();
+    let mut ids = Vec::new();
+    let mut min_keep = Vec::new();
+    let mut max_snap_age = Vec::new();
+    let mut max_ref_age = Vec::new();
+    for (name, reference) in entries {
+        let (kind, keep, snap_age, ref_age) = match &reference.retention {
+            SnapshotRetention::Branch {
+                min_snapshots_to_keep,
+                max_snapshot_age_ms,
+                max_ref_age_ms,
+            } => (
+                "branch",
+                min_snapshots_to_keep.map(i64::from),
+                *max_snapshot_age_ms,
+                *max_ref_age_ms,
+            ),
+            SnapshotRetention::Tag { max_ref_age_ms } => ("tag", None, None, *max_ref_age_ms),
+        };
+        names.push(name.clone());
+        types.push(kind.to_string());
+        ids.push(reference.snapshot_id.to_string());
+        min_keep.push(num(keep));
+        max_snap_age.push(num(snap_age));
+        max_ref_age.push(num(ref_age));
+    }
+    list!(
         name = names,
         type_ = types,
         snapshot_id = ids,
         min_snapshots_to_keep = min_keep,
         max_snapshot_age_ms = max_snap_age,
         max_ref_age_ms = max_ref_age
-    ))
-}
-
-/// The snapshot a branch or tag points at.
-#[extendr]
-fn rs_table_ref_snapshot(tbl: ExternalPtr<RTable>, name: &str) -> Nullable<String> {
-    match tbl.metadata().snapshot_for_ref(name) {
-        Some(s) => NotNull(s.snapshot_id().to_string()),
-        None => Null,
-    }
+    )
 }
 
 #[extendr]
@@ -894,6 +889,5 @@ extendr_module! {
     fn rs_table_metadata_location;
     fn rs_table_metadata_log;
     fn rs_table_refs;
-    fn rs_table_ref_snapshot;
     fn rs_table_properties;
 }

@@ -163,6 +163,12 @@ than that half of it did. If another writer committed in between, the swap is
 rejected and retried against the new state, which is how all three lakehouse
 formats handle concurrency [@armbrust2020delta; @jain2023lakehouse].
 
+A server can also make the swap and lose the answer. So before a function that
+changes a table reports a failure, it looks at the table: if the change is there, it
+succeeds, and if nobody can say, the error is of class `icebergr_commit_unknown` and
+the data files stay where they are. `?icebergr_errors` lists the classes that a script
+can act on.
+
 A REST catalog's server makes that swap, and so does a `directory` catalog,
 with an exclusive create of the next metadata file: of two processes racing for
 the same version, one wins and the other retries on top of it. That makes a

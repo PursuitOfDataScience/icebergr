@@ -10,21 +10,14 @@ use std::collections::HashMap;
 use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::spec::Type;
-use iceberg::transaction::{AddColumn, ApplyTransactionAction, Transaction};
+use iceberg::transaction::{AddColumn, ApplyTransactionAction};
 
 use crate::arrow_bridge::import_schema;
-use crate::errors::{RResult, ctx};
-use crate::runtime::block_on;
+use crate::commit::commit;
+use crate::errors::{RError, RResult, ctx};
 use crate::table::{
     ColumnOverride, RTable, SortFieldSpec, apply_overrides, format_version, sort_order,
 };
-
-fn handle(tbl: &RTable, table: iceberg::table::Table) -> ExternalPtr<RTable> {
-    ExternalPtr::new(RTable {
-        catalog: tbl.catalog.clone(),
-        table,
-    })
-}
 
 /// Set and remove table properties in one commit.
 #[extendr]
@@ -34,20 +27,21 @@ fn rs_update_properties(
     set_values: Vec<String>,
     remove: Vec<String>,
 ) -> RResult<ExternalPtr<RTable>> {
-    let table = block_on(async {
-        let tx = Transaction::new(&tbl.table);
-        let mut action = tx.update_table_properties();
-        for (k, v) in set_keys.into_iter().zip(set_values) {
-            action = action.set(k, v);
-        }
-        for k in remove {
-            action = action.remove(k);
-        }
-        let tx = action.apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
-    })
-    .map_err(|e| ctx("could not update the table's properties", e))?;
-    Ok(handle(&tbl, table))
+    commit(
+        &tbl,
+        "could not update the table's properties",
+        None,
+        |tx| {
+            let mut action = tx.update_table_properties();
+            for (k, v) in set_keys.into_iter().zip(set_values) {
+                action = action.set(k, v);
+            }
+            for k in remove {
+                action = action.remove(k);
+            }
+            action.apply(tx)
+        },
+    )
 }
 
 /// Add optional columns and drop columns in one commit.
@@ -75,7 +69,7 @@ fn rs_update_schema(
         let parent = parent.into_option();
         for field in schema.as_struct().fields() {
             if field.required {
-                return Err(Error::Other(format!(
+                return Err(RError::new(format!(
                     "cannot add {:?} as a required column: rows already in the table have no \
                      value for it. Iceberg allows that only with an initial default, which \
                      needs format version 3. Add it as optional.",
@@ -106,8 +100,7 @@ fn rs_update_schema(
         }
     }
 
-    let table = block_on(async {
-        let tx = Transaction::new(&tbl.table);
+    commit(&tbl, "could not update the table's schema", None, |tx| {
         let mut action = tx.update_schema();
         for add in additions {
             action = action.add_column(add);
@@ -115,11 +108,8 @@ fn rs_update_schema(
         for name in drop_columns {
             action = action.delete_column(name);
         }
-        let tx = action.apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
+        action.apply(tx)
     })
-    .map_err(|e| ctx("could not update the table's schema", e))?;
-    Ok(handle(&tbl, table))
 }
 
 /// Remove snapshots from the table's metadata.
@@ -142,8 +132,7 @@ fn rs_expire_snapshots(
         .iter()
         .map(|id| tbl.resolve_snapshot(id))
         .collect::<RResult<_>>()?;
-    let table = block_on(async {
-        let tx = Transaction::new(&tbl.table);
+    commit(&tbl, "could not expire snapshots", None, |tx| {
         let mut action = tx.expire_snapshots();
         if !ids.is_empty() {
             action = action.expire_snapshot_ids(ids);
@@ -156,27 +145,24 @@ fn rs_expire_snapshots(
         if let Some(n) = retain_last.into_option() {
             action = action.retain_last(n.max(0) as usize);
         }
-        let tx = action.apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
+        action.apply(tx)
     })
-    .map_err(|e| ctx("could not expire snapshots", e))?;
-    Ok(handle(&tbl, table))
 }
 
 /// Upgrade the table's format version.
 #[extendr]
 fn rs_upgrade_format(tbl: ExternalPtr<RTable>, version: i32) -> RResult<ExternalPtr<RTable>> {
     let target = format_version(version)?;
-    let table = block_on(async {
-        let tx = Transaction::new(&tbl.table);
-        let tx = tx
-            .upgrade_table_version()
-            .set_format_version(target)
-            .apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
-    })
-    .map_err(|e| ctx("could not upgrade the table's format version", e))?;
-    Ok(handle(&tbl, table))
+    commit(
+        &tbl,
+        "could not upgrade the table's format version",
+        None,
+        |tx| {
+            tx.upgrade_table_version()
+                .set_format_version(target)
+                .apply(tx)
+        },
+    )
 }
 
 /// Replace the table's default sort order.
@@ -190,26 +176,27 @@ fn rs_replace_sort_order(
     // Validated against the schema here, where the column names can be
     // reported, before the action resolves them again.
     sort_order(tbl.metadata().current_schema(), &fields)?;
-    let table = block_on(async {
-        let tx = Transaction::new(&tbl.table);
-        let mut action = tx.replace_sort_order();
-        for f in &fields {
-            let null_order = if f.null_order == "first" {
-                iceberg::spec::NullOrder::First
-            } else {
-                iceberg::spec::NullOrder::Last
-            };
-            action = if f.direction == "asc" {
-                action.asc(&f.source, null_order)
-            } else {
-                action.desc(&f.source, null_order)
-            };
-        }
-        let tx = action.apply(tx)?;
-        tx.commit(tbl.catalog.as_ref()).await
-    })
-    .map_err(|e| ctx("could not replace the table's sort order", e))?;
-    Ok(handle(&tbl, table))
+    commit(
+        &tbl,
+        "could not replace the table's sort order",
+        None,
+        |tx| {
+            let mut action = tx.replace_sort_order();
+            for f in &fields {
+                let null_order = if f.null_order == "first" {
+                    iceberg::spec::NullOrder::First
+                } else {
+                    iceberg::spec::NullOrder::Last
+                };
+                action = if f.direction == "asc" {
+                    action.asc(&f.source, null_order)
+                } else {
+                    action.desc(&f.source, null_order)
+                };
+            }
+            action.apply(tx)
+        },
+    )
 }
 
 extendr_module! {

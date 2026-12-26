@@ -127,9 +127,9 @@ included, even where Iceberg's rules differ: `NaN` matches no comparison,
 `is.na()` is `TRUE` for it, and `!(x %in% c(1, 2))` keeps the rows where `x` is
 `NA`. `?icebergr_scan` names the one exception, string ordering.
 
-## Three things that do not push down
+## Two things that do not push down
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` 0.11 has no row limit
+**`limit` bounds decoding, not planning.** `iceberg-rust` has no row limit
 in its scan API, so every file the predicate admits is still planned:
 
 ```{r}
@@ -141,21 +141,6 @@ I/O. Use a predicate to reduce I/O.
 
 **A filter on a nested field.** Iceberg cannot push a predicate onto a field
 inside a `struct`; read the parent column and subset it in R.
-
-**A `decimal` ordering comparison, at the row level only.** It is pushed down, but
-with `iceberg-rust`'s row-level selection turned off for that scan, because in
-0.11 that stage drops every row of an ordering comparison against a decimal.
-File and row-group pruning still apply, so the scan is slightly less selective and
-still correct. `icebergr_spec_support()` records this as a known upstream
-limitation rather than leaving it to be discovered:
-
-```{r}
-features <- icebergr_spec_support()$features
-features[
-  grepl("decimal|limit", features$feature, ignore.case = TRUE),
-  c("feature", "supported", "reason")
-]
-```
 
 ## Naming what you mean: pronouns and injection
 

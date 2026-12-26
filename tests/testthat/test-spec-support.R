@@ -6,9 +6,11 @@ test_that("spec support reports versions, catalogs and features", {
 
   expect_s3_class(support, "icebergr_spec_support")
   expect_equal(support$spec_versions, c(1L, 2L))
-  expect_equal(support$iceberg_rust_version, "0.11.0")
   # Both are read out of Cargo.lock by build.rs, so each is a real version and
-  # never the "unknown" it falls back to.
+  # never the "unknown" it falls back to. A build from git names the release it
+  # comes after and the revision, since iceberg-rust's own number is out of date
+  # there: main still calls itself 0.10.1.
+  expect_match(support$iceberg_rust_version, "^0[.]1[1-9][.][0-9]+([+][0-9a-f]{7})?$")
   expect_match(support$arrow_version, "^[0-9]+[.][0-9]+[.][0-9]+$")
   expect_true(all(c("rest", "memory", "directory") %in% support$catalogs))
   expect_true("local" %in% support$storage)

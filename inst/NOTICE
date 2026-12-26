@@ -28,7 +28,10 @@ BUNDLED APACHE SOFTWARE
 
 The compiled form of this package statically links Apache Iceberg Rust
 (https://github.com/apache/iceberg-rust), which is licensed under the Apache
-License, Version 2.0. Its NOTICE file is reproduced below.
+License, Version 2.0. It is a modified copy: a revision of the project's
+development branch with a few patches on top, each one commit on the branch
+icebergr-0.4 of https://github.com/PursuitOfDataScience/iceberg-rust. The
+modifications are under the same licence. Its NOTICE file is reproduced below.
 
     Apache Iceberg
     Copyright 2017-2026 The Apache Software Foundation

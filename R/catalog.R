@@ -38,10 +38,12 @@ aws_fallbacks <- c(
 
 # Property names that should never be typed into a script.
 secret_props <- c(
-  "token", "credential", "s3.access-key-id", "s3.secret-access-key",
-  "s3.session-token", "gcs.oauth2.token", "gcs.credentials-json",
+  "token", "credential", "rest.access-key-id", "rest.secret-access-key",
+  "rest.session-token", "s3.access-key-id", "s3.secret-access-key",
+  "s3.session-token", "s3.sse.key", "gcs.oauth2.token", "gcs.credentials-json",
   "adls.sas-token", "adls.connection-string", "adls.account-key",
-  "adls.client-secret"
+  "adls.client-secret", "aws_access_key_id", "aws_secret_access_key",
+  "aws_session_token"
 )
 
 # Whether a property carries a credential.
@@ -136,15 +138,11 @@ uri_host <- function(x) {
 
 # A URI that would carry a credential in the clear.
 #
-# No scheme at all is not this function's business -- iceberg-rust will reject
-# it -- and loopback over http is the ordinary development case.
+# Only plain http is this function's business: anything that is not a URL is for
+# iceberg-rust to reject, and loopback is the ordinary development case.
 #' @noRd
 sends_in_cleartext <- function(x) {
-  if (is.null(x) || !nzchar(x) || !grepl("://", x, fixed = TRUE)) {
-    return(FALSE)
-  }
-  scheme <- tolower(sub("://.*$", "", x))
-  if (scheme %in% c("https", "wss")) {
+  if (is.null(x) || !grepl("^http://", x, ignore.case = TRUE)) {
     return(FALSE)
   }
   # Lowercased, because a host name is case-insensitive and `http://LOCALHOST`
@@ -156,6 +154,25 @@ sends_in_cleartext <- function(x) {
   !loopback
 }
 
+# The properties that a request may be sent to. There are several beside `uri`:
+# `s3.endpoint`, `gcs.service.host`, `adls.authority-host`. So every property is
+# looked at, but for a header, which can hold any text, and the warehouse, which is
+# a name or a location.
+#' @noRd
+address_props <- function(props) {
+  keys <- names(props)
+  props[!(startsWith(tolower(keys), "header.") | keys == "warehouse")]
+}
+
+# The credentials that must not travel unencrypted.
+#' @noRd
+guarded_props <- function(props) {
+  if (env_flag("ICEBERGR_ALLOW_INSECURE_CREDENTIALS")) {
+    return(character())
+  }
+  as.character(names(props)[is_secret_prop(names(props))])
+}
+
 # Refuse to put a credential on the wire unencrypted.
 #
 # `properties_from_env()` has already loaded whatever the environment holds, so
@@ -163,26 +180,14 @@ sends_in_cleartext <- function(x) {
 # header. Over `http://` that header, and the OAuth2 exchange's
 # `client_id:client_secret` body, are readable by anything on the path. An error
 # rather than a warning, because a warning does not stop the request; the escape
-# hatch is one environment variable, and loopback is exempt already.
+# hatch is one environment variable, and loopback is exempt already. A server can
+# name other addresses later, which src/rust/src/auth.rs and storage.rs check.
 #' @noRd
 check_credential_transport <- function(props, call = rlang::caller_env()) {
-  supplied <- names(props)[is_secret_prop(names(props))]
-  if (!length(supplied)) {
-    return(invisible(NULL))
-  }
-  if (env_flag("ICEBERGR_ALLOW_INSECURE_CREDENTIALS")) {
-    return(invisible(NULL))
-  }
-
-  endpoints <- c(
-    uri = props[["uri"]],
-    `oauth2-server-uri` = props[["oauth2-server-uri"]],
-    # A non-loopback http:// S3 endpoint carries the request signature and any
-    # session token in the clear, exactly as an http:// catalog would.
-    `s3.endpoint` = props[["s3.endpoint"]]
-  )
-  bad <- endpoints[vapply(endpoints, sends_in_cleartext, logical(1))]
-  if (!length(bad)) {
+  supplied <- guarded_props(props)
+  addresses <- address_props(props)
+  bad <- names(addresses)[vapply(addresses, sends_in_cleartext, logical(1))]
+  if (!length(supplied) || !length(bad)) {
     return(invisible(NULL))
   }
 
@@ -190,8 +195,9 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
     c(
       paste0(
         "Refusing to send a credential to ",
-        encodeString(unname(bad)[[1]]), " over an unencrypted connection."
+        encodeString(redact_userinfo(props[[bad[[1L]]]])), " over an unencrypted connection."
       ),
+      i = paste0("That is the address in the property `", bad[[1L]], "`."),
       i = paste0(
         "These credential properties are set: ",
         paste(sort(supplied), collapse = ", "), "."
@@ -206,21 +212,88 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
   )
 }
 
+# Refuse a user name or password inside an address.
+#
+# An address is an ordinary property, so the password was written to disk by
+# saveRDS() and shown by str(), whatever print() left out.
+#' @noRd
+check_no_userinfo <- function(props, call = rlang::caller_env()) {
+  addresses <- address_props(props)
+  bad <- names(addresses)[grepl("^https?://[^/?#]*@", addresses, ignore.case = TRUE)]
+  if (!length(bad)) {
+    return(invisible(NULL))
+  }
+  abort(
+    c(
+      paste0("`", bad[[1L]], "` has a user name or password in it."),
+      i = "It would be saved with the catalog, and shown with it.",
+      i = paste0(
+        "For OAuth2, set the ICEBERGR_REST_CREDENTIAL environment variable to ",
+        "\"client-id:client-secret\"."
+      ),
+      i = paste0(
+        "For HTTP basic authentication, pass `header.Authorization`: \"Basic \" and ",
+        "\"user:password\" in base64, read from an environment variable with Sys.getenv()."
+      )
+    ),
+    call = call
+  )
+}
+
+# Azure's connection string as the properties it stands for.
+#
+# iceberg-rust knows `adls.connection-string` and refuses it, so without this the
+# variable for it is of no use. A property that is given outright wins.
+#' @noRd
+expand_connection_string <- function(props, call = rlang::caller_env()) {
+  string <- props[["adls.connection-string"]]
+  if (is.null(string)) {
+    return(props)
+  }
+  props[["adls.connection-string"]] <- NULL
+  parts <- trimws(strsplit(string, ";", fixed = TRUE)[[1L]])
+  parts <- parts[nzchar(parts)]
+  # A key is base64, so a value can have `=` in it.
+  values <- trimws(sub("^[^=]*=", "", parts))
+  names(values) <- tolower(trimws(sub("=.*$", "", parts)))
+
+  # Azure is reached over https whatever this says, so ask for what is meant.
+  plain <- identical(tolower(unname(values["defaultendpointsprotocol"])), "http") ||
+    any(grepl("^http://", values, ignore.case = TRUE)) || "usedevelopmentstorage" %in% names(values)
+  if (plain) {
+    abort(
+      c(
+        "The Azure connection string is for plain http, and icebergr reaches Azure over https only.",
+        i = "Copy the string from the Azure portal, with `DefaultEndpointsProtocol=https`.",
+        i = "An emulator on this computer cannot be reached."
+      ),
+      call = call
+    )
+  }
+
+  known <- c(
+    accountname = "adls.account-name", accountkey = "adls.account-key",
+    sharedaccesssignature = "adls.sas-token"
+  )
+  found <- values[intersect(names(known), names(values))]
+  if (!any(c("accountkey", "sharedaccesssignature") %in% names(found))) {
+    abort(
+      "The Azure connection string has neither an `AccountKey` nor a `SharedAccessSignature`.",
+      call = call
+    )
+  }
+  names(found) <- known[names(found)]
+  utils::modifyList(as.list(found), props)
+}
+
 #' Connect to an Iceberg catalog
 #'
-#' Builds a catalog handle. For `type = "rest"` and `type = "glue"` this does
-#' **not** contact the server: `iceberg-rust` opens the connection lazily, on the
-#' first operation that needs it. So a mistyped `uri`, an unreachable host or a
-#' missing credential all return a handle here and fail later, at
-#' [icebergr_list_namespaces()] or [icebergr_table()], which can look like a
-#' fault in those functions rather than in the connection.
-#'
-#' To find out straight away, ask the catalog something:
-#' `icebergr_list_namespaces(catalog)` is the cheapest round trip.
-#'
-#' `type = "memory"` and `type = "directory"` are the exceptions, and are checked
-#' here: their `warehouse` has to be an existing directory, because there is no
-#' server to ask later.
+#' Builds a catalog handle. For `type = "rest"` this asks the server for its
+#' configuration, so a mistyped `uri`, an unreachable host or a credential that is
+#' refused is an error here. For `type = "glue"` nothing is asked until the first
+#' operation that needs it, so a mistake shows there, at [icebergr_table()] for
+#' example. For `type = "memory"` and `type = "directory"` the `warehouse` has to be
+#' an existing directory.
 #'
 #' @param type Catalog type:
 #'   \describe{
@@ -262,9 +335,13 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' Credentials are read from environment variables, never from arguments:
 #'
 #' \describe{
-#'   \item{`ICEBERGR_REST_TOKEN`}{Bearer token for a REST catalog.}
-#'   \item{`ICEBERGR_REST_CREDENTIAL`}{OAuth2 client credential.}
-#'   \item{`ICEBERGR_REST_OAUTH2_SERVER_URI`}{OAuth2 token endpoint.}
+#'   \item{`ICEBERGR_REST_TOKEN`}{Bearer token for a REST catalog. Such a token often
+#'     expires after an hour or so, and icebergr cannot renew it.}
+#'   \item{`ICEBERGR_REST_CREDENTIAL`}{OAuth2 client credential, `client-id:secret`.
+#'     icebergr exchanges it for tokens and renews them, so a session can go on for as
+#'     long as it likes. `ICEBERGR_REST_TOKEN` wins if both are set.}
+#'   \item{`ICEBERGR_REST_OAUTH2_SERVER_URI`}{OAuth2 token endpoint, if it is not
+#'     the catalog's own.}
 #'   \item{`ICEBERGR_REST_SCOPE`}{OAuth2 scope.}
 #'   \item{`ICEBERGR_S3_ACCESS_KEY_ID`, `ICEBERGR_S3_SECRET_ACCESS_KEY`,
 #'     `ICEBERGR_S3_SESSION_TOKEN`}{S3 credentials. `ICEBERGR_S3_REGION` and
@@ -273,7 +350,8 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #'     `ICEBERGR_GCS_PROJECT_ID`}{Google Cloud Storage credentials.}
 #'   \item{`ICEBERGR_ADLS_ACCOUNT_NAME`, `ICEBERGR_ADLS_ACCOUNT_KEY`,
 #'     `ICEBERGR_ADLS_SAS_TOKEN`, `ICEBERGR_ADLS_CONNECTION_STRING`,
-#'     `ICEBERGR_ADLS_CLIENT_SECRET`}{Azure Data Lake Storage credentials.}
+#'     `ICEBERGR_ADLS_CLIENT_SECRET`}{Azure Data Lake Storage credentials. The
+#'     connection string stands for the first three.}
 #' }
 #'
 #' The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*` ones,
@@ -284,17 +362,25 @@ check_credential_transport <- function(props, call = rlang::caller_env()) {
 #' `s3.endpoint`, at which point ambient keys would sign requests to a host it
 #' chose. Set `storage = "s3"` if a REST catalog identified by name needs them.
 #'
-#' A credential is never sent over an unencrypted connection: an `http://`
-#' `uri`, OAuth2 endpoint or `s3.endpoint` is an error whenever any credential
-#' property is populated. An `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key`
-#' header passed as a `header.` property counts as one. A loopback address is
-#' exempt, since developing against a local catalog is ordinary, and
-#' `ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check.
+#' A credential is never sent over an unencrypted connection. An `http://` address
+#' in any property, `uri` and `s3.endpoint` among them, is an error whenever a
+#' credential property is populated, and so is one that the server's configuration
+#' names later. An `Authorization`, `Proxy-Authorization`, `Cookie` or `X-Api-Key`
+#' header passed as a `header.` property counts as a credential. A loopback address
+#' is exempt, since developing against a local catalog is ordinary, and
+#' `ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true` overrides the check. A redirect is
+#' followed only on the same scheme, host and port.
 #'
-#' Catalog properties are never printed, logged or included in error messages,
-#' and `user:password@` in a `uri` is redacted when a catalog is printed. A
-#' credential property passed through `...` anyway is accepted but warned about,
-#' since a script is the one place it should not be.
+#' Catalog properties are never printed, logged or included in error messages, and
+#' an address with `user:password@` in it is refused, because the address is saved
+#' with the catalog. A credential property passed through `...` anyway is accepted
+#' but warned about, since a script is the one place it should not be.
+#'
+#' @section Slow connections and lost answers:
+#' A request to object storage has 30 seconds, and files are sent in pieces of 8 MiB.
+#' For a connection that sends less than 300 kB per second, pass
+#' `` `opendal.io-timeout-ms` `` with more milliseconds, and see [icebergr_errors] for
+#' what happens when the answer to a change is lost.
 #'
 #' @return An `icebergr_catalog` object. It remembers how it was made, minus any
 #'   credential, so a catalog or table handle restored with `readRDS()` or sent
@@ -414,6 +500,8 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
   }
 
   # After `...`, so that a credential passed there is covered too.
+  check_no_userinfo(props)
+  props <- expand_connection_string(props)
   check_credential_transport(props)
 
   # A catalog with no properties at all is legitimate (a REST catalog whose
@@ -424,7 +512,8 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
     name = name,
     storage = storage,
     keys = as.character(names(props)),
-    values = as.character(unlist(props, use.names = FALSE))
+    values = as.character(unlist(props, use.names = FALSE)),
+    guarded = guarded_props(props)
   )
 
   structure(

@@ -110,18 +110,15 @@ identical(
 )
 ```
 
-Nothing was renamed here, so the two agree. Where they would not, `filter` and
-`select` are resolved against the schema of the snapshot actually being read,
-not the current one. That is what makes a historical read reproducible: the names
-that worked then still work, and you do not have to know what happened to the
-schema in between.
+Nothing was renamed here, so the two agree. Where they would not, a read of a
+snapshot, by id, by time or through a tag, resolves `filter` and `select` against
+that snapshot's schema. That is what makes a historical read reproducible: the
+names that worked then still work, and you do not have to know what happened to
+the schema in between.
 
-A read of the current state is a read of the current snapshot, and follows its
-schema in the same way. That is the table's current schema too, except straight
-after another engine changes the schema without writing anything, as an
-`ALTER TABLE ... ADD COLUMN` does: until the next commit, a read still has the
-columns the current snapshot was written with, while `icebergr_schema()` already
-shows the new ones.
+A read of the current state, or of a branch, has the table's current schema. A
+column another engine has just added with `ALTER TABLE ... ADD COLUMN` is there at
+once, `NA` in every row written before it.
 
 ## Isolation, and why a handle looks stale
 

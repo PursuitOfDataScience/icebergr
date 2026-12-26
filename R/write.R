@@ -147,11 +147,9 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
 #'   `"year(col)"`, `"month(col)"`, `"day(col)"`, `"hour(col)"`,
 #'   `"bucket(n, col)"`, `"truncate(width, col)"` or `"void(col)"`. Each
 #'   partition field is named as Java names it (`col_day`, `col_bucket`, ...)
-#'   unless the element is named: `c(signup = "day(created_at)")`. Such a name
-#'   may hold only letters, digits and `_`, so any other character in a column's
-#'   name becomes `_` in the default: `"Petal.Width"` gives `Petal_Width`. The
-#'   column itself keeps its name. Inside a transform, a column name that is not
-#'   valid R goes in backticks: ``"day(`event-time`)"``.
+#'   unless the element is named: `c(signup = "day(created_at)")`. Inside a
+#'   transform, a column name that is not valid R goes in backticks:
+#'   ``"day(`event-time`)"``.
 #' @param sort_by The table's sort order, as a character vector of columns,
 #'   each optionally wrapped as `"desc(col)"` or `"asc(col)"`, with
 #'   `nulls = "first"` or `"last"` inside to override the default (first for
@@ -547,7 +545,8 @@ is_reserved_summary_key <- function(keys) {
 #' A failed append leaves nothing behind. Every check that can be made before
 #' writing is made then; a failure part way, such as a value in a later batch
 #' that does not fit its column or a commit another writer won, removes the data
-#' files the append had written.
+#' files the append had written. Ctrl-C does the same. The one exception is a
+#' commit whose outcome the catalog cannot tell; see [icebergr_errors].
 #'
 #' @section Several writers at once:
 #' A REST catalog's server and a `directory` catalog both commit atomically:
@@ -606,7 +605,6 @@ icebergr_append <- function(tbl,
     abort("`max_partitions` must be at least 1.")
   }
   check_bool(evolve, "evolve")
-  check_partition_names(tbl)
 
   keys <- character()
   values <- character()
@@ -649,7 +647,7 @@ icebergr_append <- function(tbl,
   values <- c(values, unname(provenance))
 
   if (evolve && is.data.frame(data)) {
-    extra <- setdiff(names(data), table_columns(tbl))
+    extra <- setdiff(names(data), read_schema(tbl)$name)
     if (length(extra)) {
       tbl <- icebergr_update_schema(tbl, add = data[0, extra, drop = FALSE])
     }
@@ -657,19 +655,11 @@ icebergr_append <- function(tbl,
 
   data <- sort_for_table(tbl, data)
 
-  memory_guard <- identical(tbl$catalog$type, "memory")
-  if (memory_guard) {
-    # The catalog's own view, which includes commits this process made through
-    # other handles; only a newer file on disk than that is another process.
-    tbl <- new_icebergr_table(rs_table_reload(tbl$ptr), tbl$catalog)
-    check_no_newer_metadata(tbl)
-  }
-
   before <- rs_table_current_snapshot(tbl$ptr)
 
   # The stream must outlive the call: Rust drains it during the append.
   holder <- export_stream(data)
-  ptr <- rs_table_append(
+  out <- committed(tbl, rs_table_append(
     tbl = tbl$ptr,
     stream_addr = holder$addr,
     compression = compression,
@@ -679,17 +669,14 @@ icebergr_append <- function(tbl,
     # which only some catalogs do; see derives_next_metadata_location().
     catalog_kind = tbl$catalog$type,
     max_partitions = as.integer(max_partitions)
-  )
+  ))
 
   # Reported from what Rust actually did rather than from nrow(data), which only
   # exists for a data frame: an Arrow stream carrying no batches used to be a
   # silent no-op.
-  if (identical(rs_table_current_snapshot(ptr), before)) {
+  if (identical(rs_table_current_snapshot(out$ptr), before)) {
     warn("`data` has no rows; the table is unchanged and no snapshot was committed.")
   }
-
-  out <- new_icebergr_table(ptr, tbl$catalog)
-  if (memory_guard) check_no_fork(out)
   out
 }
 
@@ -752,86 +739,6 @@ package_version_string <- function() {
   as.character(utils::packageVersion("icebergr"))
 }
 
-# The local metadata directory and version of a handle's metadata file, or NULL
-# when it is not a local `<...>/metadata/<file>` the checks below can list.
-#' @noRd
-local_metadata <- function(tbl) {
-  location <- tbl$metadata_location
-  if (is.null(location) || !is_local_dir(location)) {
-    return(NULL)
-  }
-  dir <- dirname(location)
-  version <- metadata_file_version(location)
-  if (is.na(version) || !dir.exists(dir)) {
-    return(NULL)
-  }
-  list(dir = dir, version = version, file = location)
-}
-
-# Refuse an append through a memory catalog when another process has already
-# committed a newer version than the catalog knows about: committing anyway
-# writes a second file for the same version, and one of the two commits is
-# lost from the table's history.
-#' @noRd
-check_no_newer_metadata <- function(tbl, call = rlang::caller_env()) {
-  local <- local_metadata(tbl)
-  if (is.null(local)) {
-    return(invisible(NULL))
-  }
-  found <- metadata_files(local$dir)
-  if (any(found$versions > local$version)) {
-    newest <- max(found$versions)
-    abort(
-      c(
-        paste0(
-          "Another writer has committed version ", format(newest, scientific = FALSE),
-          " of this table since this catalog loaded version ",
-          format(local$version, scientific = FALSE), "."
-        ),
-        i = "Appending now would fork the table and lose one of the two commits.",
-        i = paste(
-          "Re-register the table's directory with icebergr_register_table() and",
-          "append again, or use a `directory` catalog, which commits atomically."
-        )
-      ),
-      class = "icebergr_concurrent_commit",
-      call = call
-    )
-  }
-  invisible(NULL)
-}
-
-# After a memory-catalog append: if another process committed the same version
-# at the same time, the table has forked, and the user has to hear about it now.
-#' @noRd
-check_no_fork <- function(tbl, call = rlang::caller_env()) {
-  local <- local_metadata(tbl)
-  if (is.null(local)) {
-    return(invisible(NULL))
-  }
-  found <- metadata_files(local$dir)
-  same <- found$files[found$versions == local$version]
-  if (length(same) > 1L) {
-    abort(
-      c(
-        paste0(
-          "This append committed version ", format(local$version, scientific = FALSE),
-          ", and so did another writer at the same time: the table has forked."
-        ),
-        i = paste0("Files: ", paste(basename(same), collapse = ", "), "."),
-        i = paste(
-          "Each file holds only its own writer's rows. Decide which to keep,",
-          "move the other out of the metadata directory, and re-run its append.",
-          "A `directory` catalog commits atomically and prevents this."
-        )
-      ),
-      class = "icebergr_concurrent_commit",
-      call = call
-    )
-  }
-  invisible(NULL)
-}
-
 #' Create a table, append to one, or both
 #'
 #' One call for the common case of "put this data frame in that table": the
@@ -879,16 +786,22 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
   create_args <- list(...)
 
   if (exists && mode == "create") {
-    abort(c(
-      paste0("Table ", table, " already exists."),
-      i = "Use mode = \"append\" or \"auto\" to add rows to it."
-    ))
+    abort(
+      c(
+        paste0("Table ", table, " already exists."),
+        i = "Use mode = \"append\" or \"auto\" to add rows to it."
+      ),
+      class = c("icebergr_already_exists", "icebergr_error")
+    )
   }
   if (!exists && mode == "append") {
-    abort(c(
-      paste0("Table ", table, " does not exist."),
-      i = "Use mode = \"create\" or \"auto\" to create it."
-    ))
+    abort(
+      c(
+        paste0("Table ", table, " does not exist."),
+        i = "Use mode = \"create\" or \"auto\" to create it."
+      ),
+      class = c("icebergr_not_found", "icebergr_error")
+    )
   }
 
   if (exists) {

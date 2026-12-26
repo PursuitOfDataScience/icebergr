@@ -18,7 +18,7 @@ as_lazy_scan <- function(x, call = rlang::caller_env()) {
 #' The columns a scan would return
 #' @noRd
 scan_vars <- function(scan) {
-  if (!is.null(scan$select)) scan$select else snapshot_schema(scan$tbl, scan$snapshot_id)$name
+  if (!is.null(scan$select)) scan$select else scan_schema(scan)$name
 }
 
 #' @noRd
@@ -42,27 +42,24 @@ dplyr_filter <- function(.data, ..., .by = NULL, .preserve = FALSE) {
       i = "Filter first, or collect() before filtering."
     ))
   }
-  schema <- snapshot_schema(scan$tbl, scan$snapshot_id)
+  schema <- scan_schema(scan)
   booleans <- schema$name[schema$field_type == "boolean"]
   trees <- lapply(dots, function(q) {
     translate_filter(q, schema$name, rlang::quo_get_env(q),
       case_sensitive = scan$case_sensitive, booleans = booleans
     )
   })
-  for (tree in trees) check_filter_types(tree, schema)
   and <- function(a, b) list(op = "and", args = list(a, b))
-  combined <- Reduce(and, c(if (!is.null(scan$filter_tree)) list(scan$filter_tree), unname(trees)))
-  exprs <- c(
+  scan$filter_tree <- Reduce(and, c(
+    if (!is.null(scan$filter_tree)) list(scan$filter_tree),
+    unname(trees)
+  ))
+  scan$filter_json <- filter_to_json(scan$filter_tree)
+  scan$filter_expr <- Reduce(function(a, b) call("&", a, b), c(
     if (!is.null(scan$filter_expr)) list(scan$filter_expr),
     lapply(unname(dots), rlang::quo_get_expr)
-  )
-  combined_expr <- Reduce(function(a, b) call("&", a, b), exprs)
-  new_scan(
-    tbl = scan$tbl, select = scan$select, filter_tree = combined,
-    filter_expr = combined_expr, snapshot_id = scan$snapshot_id, ref = scan$ref,
-    limit = scan$limit, batch_size = scan$batch_size,
-    case_sensitive = scan$case_sensitive, concurrency = scan$concurrency
-  )
+  ))
+  scan
 }
 
 #' @noRd

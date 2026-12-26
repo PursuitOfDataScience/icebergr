@@ -21,22 +21,22 @@ VENDOR_DIR = $(CURDIR)/vendor
 # CRAN note: cargo and rustc versions are reported during configure by
 # tools/msrv.R, which is also the gate on the minimum version.
 #
-# --ignore-rust-version is why that gate can be the only one. Four crates in the
-# tree -- iceberg, iceberg-catalog-rest, iceberg-catalog-glue and fastnum --
-# declare rust-version = "1.94" under iceberg-rust's rolling-MSRV policy, and
-# cargo treats a dependency's declaration as a hard error rather than a warning.
-# None of them actually needs it: the tree compiles and the tests pass on 1.88,
-# below the 1.91 and 1.92 that CRAN's oldest macOS and Windows builders carry.
-# Without this flag neither could build the package at all. tools/msrv.R still refuses anything below the
-# floor in DESCRIPTION, so nothing is silently unchecked.
+# --ignore-rust-version is why that gate can be the only one. The iceberg crates
+# declare rust-version = "1.95" under their rolling-MSRV policy and fastnum
+# declares 1.94, and cargo treats a dependency's declaration as a hard error
+# rather than a warning. None of them actually needs it: the tree compiles and
+# the tests pass on 1.88, below the 1.91 and 1.92 that CRAN's oldest macOS and
+# Windows builders carry. Without this flag neither could build the package at
+# all. tools/msrv.R still refuses anything below the floor in DESCRIPTION, so
+# nothing is silently unchecked.
 #
 # tools/config.R decides @USE_VENDOR@: true for a CRAN build that has
 # vendor.tar.xz to unpack, in which case cargo is pointed at the unpacked tree
 # and @CRAN_FLAGS@ carries --offline, so the build touches the network at no
 # point. It is false when NOT_CRAN is set, when the archive is absent, and when
 # @FEATURES@ asks for an optional backend -- the archive is pruned down to the
-# crates the default build compiles, so a feature build has to resolve from
-# crates.io. RUSTFLAGS gains --print=native-static-libs so that any missing
+# crates the default build compiles, so a feature build has to download the
+# rest. RUSTFLAGS gains --print=native-static-libs so that any missing
 # platform link flag shows up in the build log rather than as an inscrutable
 # linker error.
 $(STATLIB):

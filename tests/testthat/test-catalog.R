@@ -75,7 +75,7 @@ test_that("tables are listed within their namespace", {
 
 test_that("opening a table that does not exist is an informative error", {
   catalog <- local_namespace()
-  expect_error(icebergr_table(catalog, "db.absent"), "could not open table")
+  expect_error(icebergr_table(catalog, "db.absent"), "Could not open table")
 })
 
 test_that("a table identifier must include a namespace", {
@@ -135,7 +135,8 @@ test_that("a failure to connect reports property keys, and only keys", {
       name = "icebergr",
       storage = "auto",
       keys = c("uri", "token"),
-      values = c("", "super-secret-token")
+      values = c("", "super-secret-token"),
+      guarded = "token"
     ),
     error = function(e) conditionMessage(e)
   )

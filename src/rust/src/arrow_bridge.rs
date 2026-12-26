@@ -10,17 +10,18 @@
 //! there is no reason to build that assumption in.
 
 use std::panic::AssertUnwindSafe;
+use std::sync::Mutex;
 
-use arrow::ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream};
+use arrow::ffi_stream::{FFI_ArrowArrayStream, RecordBatchStreamReader};
 use arrow_array::{RecordBatch, RecordBatchReader};
 use arrow_schema::{ArrowError, SchemaRef};
-use extendr_api::Error as RError;
+use extendr_api::prelude::*;
 use futures::StreamExt;
 use iceberg::scan::ArrowRecordBatchStream;
 
 use crate::convert::ForR;
-use crate::errors::{RResult, ctx};
-use crate::runtime::block_on;
+use crate::errors::{RError, RResult, ctx};
+use crate::runtime::wait;
 
 /// Parse a pointer address supplied by R.
 fn parse_addr(addr: &str) -> RResult<usize> {
@@ -32,9 +33,7 @@ fn parse_addr(addr: &str) -> RResult<usize> {
     };
     let p = parsed.map_err(|e| ctx(&format!("not a valid Arrow stream address ({s:?})"), e))?;
     if p == 0 {
-        return Err(RError::Other(
-            "received a null Arrow stream pointer from R".to_string(),
-        ));
+        return Err("received a null Arrow stream pointer from R".into());
     }
     Ok(p)
 }
@@ -70,7 +69,7 @@ impl BlockingBatchReader {
         // schema from the Iceberg schema instead risks disagreeing with the
         // batches over field order or metadata, and a C stream whose schema does
         // not match its arrays is undefined behaviour on the consumer side.
-        match block_on(stream.next()) {
+        match wait(stream.next()).map_err(|e| ctx("scan failed", e))? {
             Some(Ok(batch)) => {
                 let batch = match &for_r {
                     Some(conv) => conv
@@ -99,28 +98,31 @@ impl BlockingBatchReader {
     }
 
     /// The body of `next`, minus the panic guard around it.
-    fn next_batch(&mut self) -> Option<std::result::Result<RecordBatch, ArrowError>> {
+    fn next_batch(&mut self) -> Option<RResult<RecordBatch>> {
         if let Some(batch) = self.pending.take() {
             return Some(Ok(batch));
         }
         let stream = self.stream.as_mut()?;
-        match block_on(stream.next()) {
-            Some(Ok(batch)) => Some(match &self.for_r {
-                Some(conv) => conv.convert_batch(batch),
+        match wait(stream.next()) {
+            Ok(Some(Ok(batch))) => Some(match &self.for_r {
+                Some(conv) => conv
+                    .convert_batch(batch)
+                    .map_err(|e| ctx("could not convert the scan for R", e)),
                 None => Ok(batch),
             }),
-            Some(Err(e)) => {
-                // Do not keep polling a stream that has already failed.
-                self.stream = None;
-                Some(Err(ArrowError::ExternalError(Box::new(e))))
-            }
-            None => {
-                self.stream = None;
-                None
-            }
+            Ok(Some(Err(e))) => Some(Err(ctx("scan failed", e))),
+            Ok(None) => None,
+            Err(e) => Some(Err(ctx("scan failed", e))),
         }
     }
 }
+
+/// The error that ended the last read, with all that R needs to raise it.
+///
+/// An Arrow stream has only text for an error, and nanoarrow, which pulls the
+/// batches, raises that as its own. `read_batches()` in R/errors.R asks here for the
+/// real one.
+static LAST_READ_ERROR: Mutex<Option<RError>> = Mutex::new(None);
 
 impl Iterator for BlockingBatchReader {
     type Item = std::result::Result<RecordBatch, ArrowError>;
@@ -132,27 +134,36 @@ impl Iterator for BlockingBatchReader {
         // down, unsaved work included -- so a panic anywhere below (in
         // iceberg-rust, in a Parquet decoder, in tokio) has to be turned into an
         // ordinary error here rather than allowed to escape.
-        match std::panic::catch_unwind(AssertUnwindSafe(|| self.next_batch())) {
-            Ok(item) => item,
-            Err(payload) => {
-                // A panicked stream is not safe to poll again.
+        let next = std::panic::catch_unwind(AssertUnwindSafe(|| self.next_batch()));
+        let e = match next {
+            Ok(Some(Ok(batch))) => return Some(Ok(batch)),
+            Ok(Some(Err(e))) => e,
+            Ok(None) => {
                 self.stream = None;
-                self.pending = None;
-                let what = panic_message(&*payload);
-                // One of our own deliberate aborts (an interrupt, a timeout, a
-                // forked process) already says what happened, and calling it a
-                // panic made pressing Ctrl-C mid-read look like a crash.
-                let message = if crate::panic::is_deliberate_message(Some(&what)) {
-                    what
-                } else {
-                    format!("icebergr: the Iceberg scan panicked while reading: {what}")
-                };
-                // ComputeError rather than ExternalError: the latter wants a
-                // Send + Sync payload, which extendr's Error is not (it can hold
-                // a SEXP).
-                Some(Err(ArrowError::ComputeError(message)))
+                return None;
             }
+            Err(payload) => RError::new(format!(
+                "the Iceberg scan panicked while reading: {}",
+                panic_message(&*payload)
+            )),
+        };
+        // A stream that has failed is not safe to poll again.
+        self.stream = None;
+        let text = e.to_string();
+        if let Ok(mut last) = LAST_READ_ERROR.lock() {
+            *last = Some(e);
         }
+        Some(Err(ArrowError::ComputeError(text)))
+    }
+}
+
+/// The error that ended the last read, or `NULL` if none did since this was last
+/// asked. Returned rather than raised, because it may be of another stream.
+#[extendr]
+fn rs_last_read_error() -> Robj {
+    match LAST_READ_ERROR.lock().ok().and_then(|mut last| last.take()) {
+        Some(e) => e.into(),
+        None => ().into(),
     }
 }
 
@@ -201,12 +212,17 @@ pub fn import_schema(addr: &str) -> RResult<arrow_schema::Schema> {
 }
 
 /// Take ownership of an Arrow stream that R has populated at `addr`.
-pub fn import_reader(addr: &str) -> RResult<ArrowArrayStreamReader> {
+pub fn import_reader(addr: &str) -> RResult<RecordBatchStreamReader> {
     let ptr = parse_addr(addr)? as *mut FFI_ArrowArrayStream;
 
     // SAFETY: `addr` points at an ArrowArrayStream that the R side has filled
     // in from a data frame or Arrow object. from_raw moves the stream out and
     // marks the source released, so ownership is unambiguous afterwards.
-    unsafe { ArrowArrayStreamReader::from_raw(ptr) }
+    unsafe { RecordBatchStreamReader::from_raw(ptr) }
         .map_err(|e| ctx("could not import the Arrow stream from R", e))
+}
+
+extendr_module! {
+    mod arrow_bridge;
+    fn rs_last_read_error;
 }

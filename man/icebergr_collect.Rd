@@ -48,6 +48,10 @@ canonical string and a \code{fixed} or \code{binary} column as a \code{blob}.
 
 If the dplyr package is installed, \code{dplyr::collect()} also works on these
 objects.
+
+Rows arrive in the order the files are read, which is not a promise: Iceberg
+tables have no row order, and an append or a compaction can change it. Sort
+the result where the order matters.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

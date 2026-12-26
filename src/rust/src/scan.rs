@@ -15,7 +15,7 @@ use std::sync::Arc;
 use arrow_schema::{Field, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::TryStreamExt;
-use iceberg::arrow::{schema_to_arrow_schema, type_to_arrow_type};
+use iceberg::arrow::{ArrowReaderOptions, schema_to_arrow_schema, type_to_arrow_type};
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_PARTITION, get_metadata_field, get_metadata_field_id, is_metadata_column_name,
 };
@@ -24,21 +24,20 @@ use iceberg::spec::Type;
 
 use crate::arrow_bridge::{BlockingBatchReader, export_reader};
 use crate::convert::ForR;
-use crate::errors::{RResult, ctx};
+use crate::errors::{RError, RResult, ctx};
 use crate::predicate::build_predicate;
 use crate::runtime::block_on;
-use crate::table::RTable;
+use crate::table::{RTable, ReadAt};
 
-#[allow(clippy::too_many_arguments)]
+/// Plan a scan: which files, which columns, which rows.
+///
+/// How the files are then read is a separate matter; see `reader_options`.
 fn configure(
     tbl: &RTable,
     select: &Option<Vec<String>>,
     filter_json: &Option<String>,
-    snapshot: Option<i64>,
-    batch_size: Option<i32>,
+    at: &ReadAt,
     case_sensitive: bool,
-    row_group_filtering: bool,
-    mut row_selection: bool,
     concurrency: Option<i32>,
 ) -> RResult<TableScan> {
     // Always case-sensitive upstream, whatever the caller asked for. Every name
@@ -58,57 +57,63 @@ fn configure(
         _ => builder.select_all(),
     };
 
-    if let Some(id) = snapshot {
-        builder = builder.snapshot_id(id);
-    }
+    builder = match at {
+        ReadAt::Current => builder,
+        ReadAt::Branch(name) => builder.use_ref(name.clone()),
+        ReadAt::Snapshot(id) => builder.snapshot_id(*id),
+    };
 
     // Predicate pushdown: used to prune manifests, files and row groups.
     if let Some(json) = filter_json {
-        let schema = tbl.read_schema(snapshot)?;
-        let built = build_predicate(json, &schema, case_sensitive)?;
-        // A decimal comparison and iceberg-rust's row-selection filter cannot
-        // both be had: see BuiltPredicate::has_decimal for what that filter does
-        // to `price > 2.25`. Correct rows at the cost of the narrowest pruning
-        // stage is not a close call.
-        if built.has_decimal {
-            row_selection = false;
-        }
-        builder = builder.with_filter(built.predicate);
+        let schema = tbl.schema_at(at)?;
+        builder = builder.with_filter(build_predicate(json, &schema, case_sensitive)?);
     }
 
-    if let Some(n) = batch_size
-        && n > 0
-    {
-        builder = builder.with_batch_size(Some(n as usize));
+    if let Some(n) = positive(concurrency) {
+        builder = builder.with_concurrency_limit(n);
     }
-
-    if let Some(n) = concurrency
-        && n > 0
-    {
-        builder = builder.with_concurrency_limit(n as usize);
-    }
-
-    builder = builder
-        .with_row_group_filtering_enabled(row_group_filtering)
-        .with_row_selection_enabled(row_selection);
 
     builder
         .build()
         .map_err(|e| ctx("could not plan the scan", e))
 }
 
+/// A setting R passes as a count, where absent means iceberg-rust's default.
+fn positive(n: Option<i32>) -> Option<usize> {
+    n.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0)
+}
+
+/// How the planned files are read: batch size, pruning inside a file, and how
+/// many files are open at once.
+fn reader_options(
+    batch_size: Option<i32>,
+    row_group_filtering: bool,
+    row_selection: bool,
+    concurrency: Option<i32>,
+) -> ArrowReaderOptions {
+    let options = ArrowReaderOptions::builder()
+        .with_row_group_filtering_enabled(row_group_filtering)
+        .with_row_selection_enabled(row_selection);
+    // The builder records in its type which settings were given, so the four
+    // cases cannot share a variable.
+    match (positive(batch_size), positive(concurrency)) {
+        (Some(b), Some(c)) => options
+            .with_batch_size(b)
+            .with_data_file_concurrency_limit(c)
+            .build(),
+        (Some(b), None) => options.with_batch_size(b).build(),
+        (None, Some(c)) => options.with_data_file_concurrency_limit(c).build(),
+        (None, None) => options.build(),
+    }
+}
+
 /// The schema to report when a scan yields no batches at all.
 ///
-/// Derived from the schema of the snapshot being read, which for a read of the
-/// current state is the current snapshot's (see `RTable::read_schema`): a read
-/// of a table whose columns have since changed must report the columns that
-/// snapshot had, whether or not it happens to be empty.
-fn fallback_schema(
-    tbl: &RTable,
-    select: &Option<Vec<String>>,
-    snapshot: Option<i64>,
-) -> RResult<SchemaRef> {
-    let iceberg_schema = tbl.read_schema(snapshot)?;
+/// Derived from the schema the scan was planned with (see `RTable::schema_at`):
+/// a read of a table whose columns have since changed must report the columns
+/// it would have had, whether or not it happens to be empty.
+fn fallback_schema(tbl: &RTable, select: &Option<Vec<String>>, at: &ReadAt) -> RResult<SchemaRef> {
+    let iceberg_schema = tbl.schema_at(at)?;
     let full = schema_to_arrow_schema(iceberg_schema.as_ref())
         .map_err(|e| ctx("could not convert the Iceberg schema to Arrow", e))?;
 
@@ -117,14 +122,14 @@ fn fallback_schema(
             let mut fields = Vec::with_capacity(cols.len());
             for c in cols {
                 // A metadata column is not in the table schema; its type comes
-                // from Iceberg's reserved fields, and `_partition`'s from the
-                // partition spec.
+                // from Iceberg's reserved fields, and `_partition`'s from every
+                // partition spec the table has had, which is what a read that
+                // finds rows reports.
                 if is_metadata_column_name(c) && full.field_with_name(c).is_err() {
                     let data_type = if c == RESERVED_COL_NAME_PARTITION {
                         let ptype = tbl
                             .metadata()
-                            .default_partition_spec()
-                            .partition_type(&iceberg_schema)
+                            .unified_partition_type(&iceberg_schema)
                             .map_err(|e| ctx("could not type the _partition column", e))?;
                         type_to_arrow_type(&Type::Struct(ptype))
                     } else {
@@ -153,7 +158,7 @@ fn fallback_schema(
                         let mut names: Vec<&str> =
                             full.fields().iter().map(|f| f.name().as_str()).collect();
                         names.sort_unstable();
-                        extendr_api::Error::Other(format!(
+                        RError::new(format!(
                             "cannot select {c:?}: no such column.\nAvailable columns: {}",
                             names.join(", ")
                         ))
@@ -178,6 +183,7 @@ fn rs_scan_to_stream(
     select: Nullable<Vec<String>>,
     filter_json: Nullable<String>,
     snapshot_id: Nullable<String>,
+    branch: Nullable<String>,
     batch_size: Nullable<i32>,
     case_sensitive: bool,
     row_group_filtering: bool,
@@ -188,23 +194,28 @@ fn rs_scan_to_stream(
 ) -> RResult<()> {
     let select = select.into_option();
     let filter_json = filter_json.into_option();
-    let snapshot = tbl.resolve_snapshot_opt(&snapshot_id.into_option())?;
+    let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
 
+    let concurrency = concurrency.into_option();
     let scan = configure(
         &tbl,
         &select,
         &filter_json,
-        snapshot,
-        batch_size.into_option(),
+        &at,
         case_sensitive,
+        concurrency,
+    )?;
+    let options = reader_options(
+        batch_size.into_option(),
         row_group_filtering,
         row_selection,
-        concurrency.into_option(),
-    )?;
+        concurrency,
+    );
 
-    let stream = block_on(scan.to_arrow()).map_err(|e| ctx("could not start the scan", e))?;
-    let fallback = fallback_schema(&tbl, &select, snapshot)?;
-    let converter = ForR::new(tbl.read_schema(snapshot)?.as_ref(), for_r);
+    let stream =
+        block_on(scan.to_arrow(options)).map_err(|e| ctx("could not start the scan", e))?;
+    let fallback = fallback_schema(&tbl, &select, &at)?;
+    let converter = ForR::new(tbl.schema_at(&at)?.as_ref(), for_r);
     let reader = BlockingBatchReader::new(stream, fallback, Some(converter))?;
 
     export_reader(stream_addr, Box::new(reader))
@@ -222,21 +233,19 @@ fn rs_scan_plan(
     select: Nullable<Vec<String>>,
     filter_json: Nullable<String>,
     snapshot_id: Nullable<String>,
+    branch: Nullable<String>,
     case_sensitive: bool,
 ) -> RResult<List> {
-    let snapshot = tbl.resolve_snapshot_opt(&snapshot_id.into_option())?;
+    let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
     let scan = configure(
         &tbl,
         &select.into_option(),
         &filter_json.into_option(),
-        snapshot,
-        None,
+        &at,
         case_sensitive,
-        true,
-        true,
         None,
     )?;
-    let schema = tbl.read_schema(snapshot)?;
+    let schema = tbl.schema_at(&at)?;
 
     // Drained into the output columns as it arrives, rather than collected into
     // a Vec<FileScanTask> first: a task carries its schema, its predicate and
@@ -288,16 +297,16 @@ fn rs_scan_plan(
             delete_counts.push(task.deletes().len() as i32);
             for d in task.deletes() {
                 del_row.push(row);
-                del_path.push(d.file_path.clone());
+                del_path.push(d.file_path().to_string());
                 del_type.push(
-                    match d.file_type {
+                    match d.file_type() {
                         iceberg::spec::DataContentType::Data => "data",
                         iceberg::spec::DataContentType::PositionDeletes => "position_deletes",
                         iceberg::spec::DataContentType::EqualityDeletes => "equality_deletes",
                     }
                     .to_string(),
                 );
-                del_records.push(match d.record_count {
+                del_records.push(match d.record_count() {
                     Some(n) => Rfloat::from(n as f64),
                     None => Rfloat::na(),
                 });

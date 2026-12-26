@@ -41,14 +41,88 @@ const MAX_WORKER_THREADS: usize = 64;
 /// Default wall-clock ceiling on a single await, in seconds.
 const DEFAULT_TIMEOUT_SECONDS: u64 = 300;
 
+/// Why a wait ended before what it was waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The user pressed Ctrl-C.
+    Interrupted,
+    /// `ICEBERGR_TIMEOUT_SECONDS`, which was this many, ran out.
+    TimedOut(u64),
+    /// This process was forked from the one the runtime belongs to.
+    Forked,
+}
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Stopped::Interrupted => f.write_str("interrupted"),
+            Stopped::TimedOut(seconds) => write!(
+                f,
+                "gave up after {seconds}s waiting for the catalog or storage to \
+                 respond. Raise or remove the ceiling with \
+                 ICEBERGR_TIMEOUT_SECONDS (0 disables it)."
+            ),
+            Stopped::Forked => f.write_str(
+                "this process was forked from one that had already used icebergr, \
+                 and its async runtime does not survive a fork, so nothing here can \
+                 complete. Use a PSOCK cluster, from parallel::makeCluster(), rather \
+                 than parallel::mclapply(), and open the catalog inside each worker.",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+/// Why `block_on()` has no result.
+#[derive(Debug)]
+pub enum Failed {
+    /// What iceberg-rust answered.
+    Iceberg(iceberg::Error),
+    /// Nothing did, because the wait ended first.
+    Stopped(Stopped),
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failed::Iceberg(e) => e.fmt(f),
+            Failed::Stopped(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Failed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Failed::Iceberg(e) => e.source(),
+            Failed::Stopped(_) => None,
+        }
+    }
+}
+
+impl From<iceberg::Error> for Failed {
+    fn from(e: iceberg::Error) -> Self {
+        Failed::Iceberg(e)
+    }
+}
+
+impl From<Stopped> for Failed {
+    fn from(e: Stopped) -> Self {
+        Failed::Stopped(e)
+    }
+}
+
 /// The shared runtime, started on first use.
 ///
 /// Two worker threads by default. That keeps us inside CRAN's limit on
 /// parallelism during checks and is ample for work that is almost entirely IO
 /// bound; it can be raised for large scans with `ICEBERGR_WORKER_THREADS`, up
 /// to `MAX_WORKER_THREADS`.
-fn tokio_runtime() -> &'static TokioRuntime {
+fn tokio_runtime() -> Result<&'static TokioRuntime, Stopped> {
     let (owner, rt) = TOKIO.get_or_init(|| {
+        // Here because nothing reads a manifest except on this runtime.
+        crate::avro::accept_any_field_name();
         let workers = std::env::var("ICEBERGR_WORKER_THREADS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
@@ -61,22 +135,14 @@ fn tokio_runtime() -> &'static TokioRuntime {
             .thread_name("icebergr")
             .enable_all()
             .build()
-            .expect("icebergr: could not start the tokio runtime");
+            .expect("could not start the threads that wait for the catalog and storage");
         (std::process::id(), rt)
     });
-    if !owned_by_this_process(*owner) {
-        // A panic, like the interrupt and the timeout, because callers want the
-        // runtime itself rather than a Result; see block_on for why that is
-        // safe. The prefix keeps the panic hook quiet.
-        panic!(
-            "icebergr: this process was forked from one that had already used \
-             icebergr, and its async runtime does not survive a fork, so nothing \
-             here can complete. Use a PSOCK cluster, from parallel::makeCluster(), \
-             rather than parallel::mclapply(), and open the catalog inside each \
-             worker."
-        );
+    if owned_by_this_process(*owner) {
+        Ok(rt)
+    } else {
+        Err(Stopped::Forked)
     }
-    rt
 }
 
 /// Whether the runtime recorded as started by `owner` belongs to this process.
@@ -87,7 +153,7 @@ fn owned_by_this_process(owner: u32) -> bool {
 /// How long a single await may take before it is abandoned.
 ///
 /// `ICEBERGR_TIMEOUT_SECONDS` overrides it; `0` disables the ceiling entirely.
-fn timeout_duration() -> Option<Duration> {
+pub fn timeout_duration() -> Option<Duration> {
     let secs = std::env::var("ICEBERGR_TIMEOUT_SECONDS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
@@ -155,6 +221,18 @@ fn take_interrupt() -> bool {
     }
 }
 
+/// `Err` if the user has pressed Ctrl-C.
+///
+/// `wait()` looks at R's flag only when it has waited longer than one slice, so a
+/// loop whose every step is quicker than that has to ask by itself.
+pub fn check_interrupt() -> Result<(), Stopped> {
+    if take_interrupt() {
+        Err(Stopped::Interrupted)
+    } else {
+        Ok(())
+    }
+}
+
 /// Run `fut` to completion on the shared runtime, interruptibly and under a
 /// timeout.
 ///
@@ -170,16 +248,16 @@ fn take_interrupt() -> bool {
 /// request, or a single record batch -- so it bounds one await rather than a
 /// whole read, and a large scan is many awaits and is not truncated by it.
 ///
-/// Both give up by panicking rather than returning, because `F::Output` is the
-/// future's own type and there is no error value to put in it. That is the
-/// mechanism extendr documents: it wraps every `#[extendr]` call in
-/// `catch_unwind` and turns a panic into an R condition, which is also why
-/// `panic = "unwind"` is pinned in Cargo.toml. The one path with no extendr
-/// frame on the stack, pulling batches 2..n, has its own `catch_unwind` in
-/// `arrow_bridge`.
-pub fn block_on<F: Future>(fut: F) -> F::Output {
-    let rt = tokio_runtime();
-    let deadline = timeout_duration().map(|d| (Instant::now() + d, d));
+/// Giving up drops the future where it stands. A caller that was changing
+/// something has to find out how far it got.
+pub fn wait<F: Future>(fut: F) -> Result<F::Output, Stopped> {
+    wait_for(fut, timeout_duration())
+}
+
+/// `wait()` with a limit of its own.
+pub fn wait_for<F: Future>(fut: F, limit: Option<Duration>) -> Result<F::Output, Stopped> {
+    let rt = tokio_runtime()?;
+    let deadline = limit.map(|d| (Instant::now() + d, d));
 
     // Pinned once, outside the loop, so each slice resumes the same future
     // rather than restarting it. `tokio::time::timeout` on a `&mut` borrow
@@ -194,24 +272,22 @@ pub fn block_on<F: Future>(fut: F) -> F::Output {
         // call into an error.
         let slice = rt.block_on(async { tokio::time::timeout(POLL, &mut fut).await });
         if let Ok(out) = slice {
-            return out;
+            return Ok(out);
         }
 
-        if take_interrupt() {
-            panic!("icebergr: interrupted.");
-        }
+        check_interrupt()?;
 
         if let Some((at, total)) = deadline
             && Instant::now() >= at
         {
-            panic!(
-                "icebergr: gave up after {}s waiting for the catalog or storage \
-                 to respond. Raise or remove the ceiling with \
-                 ICEBERGR_TIMEOUT_SECONDS (0 disables it).",
-                total.as_secs()
-            );
+            return Err(Stopped::TimedOut(total.as_secs()));
         }
     }
+}
+
+/// `wait()` for one of iceberg-rust's operations.
+pub fn block_on<T>(fut: impl Future<Output = iceberg::Result<T>>) -> Result<T, Failed> {
+    Ok(wait(fut)??)
 }
 
 /// The iceberg-rust runtime handle wrapping our runtime.
@@ -219,8 +295,8 @@ pub fn block_on<F: Future>(fut: F) -> F::Output {
 /// Passed explicitly to every catalog builder. `Runtime::current()` would
 /// otherwise be called inside `load()`, which only works when already inside a
 /// runtime context and would tie the catalog to whatever happened to be current.
-pub fn iceberg_runtime() -> iceberg::Runtime {
-    iceberg::Runtime::new(tokio_runtime())
+pub fn iceberg_runtime() -> Result<iceberg::Runtime, Stopped> {
+    Ok(iceberg::Runtime::new(tokio_runtime()?))
 }
 
 #[cfg(test)]
@@ -244,7 +320,7 @@ mod tests {
 
     /// Run `f` with the module's globals to itself, leaving the flag clear.
     fn serialised<T>(f: impl FnOnce() -> T) -> T {
-        // Poisoning is expected: one of these tests panics on purpose.
+        // A test that failed must not take the others with it.
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         let out = f();
@@ -292,7 +368,7 @@ mod tests {
 
     #[test]
     fn a_future_that_finishes_inside_one_slice_returns_normally() {
-        serialised(|| assert_eq!(block_on(async { 41 + 1 }), 42));
+        serialised(|| assert_eq!(wait(async { 41 + 1 }), Ok(42)));
     }
 
     #[test]
@@ -300,11 +376,11 @@ mod tests {
         // POLL is 200ms, so this one is resumed rather than restarted -- the
         // bug a future pinned inside the loop instead of outside it would have.
         serialised(|| {
-            let out = block_on(async {
+            let out = wait(async {
                 tokio::time::sleep(Duration::from_millis(450)).await;
                 "resumed"
             });
-            assert_eq!(out, "resumed");
+            assert_eq!(out, Ok("resumed"));
         });
     }
 
@@ -317,16 +393,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 raise();
             });
-            let caught = std::panic::catch_unwind(|| {
-                block_on(async { tokio::time::sleep(Duration::from_secs(30)).await })
-            });
-            let err = caught.expect_err("a raised flag must end the call");
-            let msg = err
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| err.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or_default();
-            assert!(msg.contains("interrupted"), "{msg}");
+            let out = wait(async { tokio::time::sleep(Duration::from_secs(30)).await });
+            assert_eq!(out, Err(Stopped::Interrupted));
         });
     }
 
@@ -334,15 +402,8 @@ mod tests {
     fn the_timeout_still_fires_when_nothing_completes() {
         serialised(|| {
             temp_env_var("ICEBERGR_TIMEOUT_SECONDS", "1", || {
-                let caught = std::panic::catch_unwind(|| {
-                    block_on(async { tokio::time::sleep(Duration::from_secs(30)).await })
-                });
-                let err = caught.expect_err("a 30s sleep under a 1s ceiling must give up");
-                let msg = err
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                assert!(msg.contains("gave up after 1s"), "{msg}");
+                let out = wait(async { tokio::time::sleep(Duration::from_secs(30)).await });
+                assert_eq!(out, Err(Stopped::TimedOut(1)));
             });
         });
     }

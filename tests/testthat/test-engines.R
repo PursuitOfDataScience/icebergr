@@ -1,0 +1,321 @@
+# Tables that Spark and PyIceberg wrote, read and appended to by icebergr.
+#
+# The scripts in tests/engines make them. Paths inside Iceberg metadata are
+# absolute, so the tables are made where they are read and are not kept in the
+# repository. These tests run where ICEBERGR_TEST_ENGINES names the directory they
+# were made in, as the `engines` job in CI does.
+
+# A table PyIceberg wrote. Its catalog is a SQLite file, so the newest metadata is
+# registered in a catalog of our own.
+pyiceberg_table <- function(name, env = parent.frame()) {
+  tables <- utils::read.delim(file.path(engines(), "pyiceberg.tsv"),
+    header = FALSE, col.names = c("name", "metadata")
+  )
+  catalog <- local_namespace(env = env)
+  # `confine = FALSE` because the files are PyIceberg's, outside this warehouse.
+  icebergr_register_table(
+    catalog, paste0("db.", name), tables$metadata[tables$name == name],
+    confine = FALSE
+  )
+}
+
+# A table Spark wrote to a Hadoop catalog, which a directory catalog opens in place.
+spark_table <- function(name) {
+  catalog <- icebergr_catalog("directory", warehouse = file.path(engines(), "spark"))
+  icebergr_table(catalog, paste0("db.", name))
+}
+
+# A copy of one to write to. It shares the files of the original, and gets its own
+# metadata with a location of its own, so that what a test adds goes there.
+spark_copy <- function(name, env = parent.frame()) {
+  warehouse <- file.path(engines(), "spark")
+  from <- file.path(warehouse, "db", name, "metadata")
+  versions <- list.files(from, pattern = "^v[0-9]+\\.metadata\\.json$")
+  newest <- versions[[which.max(as.numeric(gsub("[^0-9]", "", versions)))]]
+  text <- paste(readLines(file.path(from, newest), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+
+  copies <- file.path(warehouse, "copies")
+  dir <- tempfile(paste0(name, "_"), copies)
+  dir.create(file.path(dir, "metadata"), recursive = TRUE)
+  withr::defer(unlink(dir, recursive = TRUE), envir = env)
+  place <- "(\"location\"\\s*:\\s*\")[^\"]*"
+  writeLines(sub(place, paste0("\\1", dir), text), file.path(dir, "metadata", "v1.metadata.json"), useBytes = TRUE)
+  writeLines("1", file.path(dir, "metadata", "version-hint.text"))
+  icebergr_table(icebergr_catalog("directory", warehouse = warehouse), paste0("copies.", basename(dir)))
+}
+
+ids <- function(tbl, ...) {
+  sort(as.numeric(icebergr_collect(icebergr_scan(tbl, ...))$id))
+}
+
+# --- PyIceberg -------------------------------------------------------------------
+
+test_that("filters on a widened column keep the rows written before the change", {
+  tbl <- pyiceberg_table("widened")
+  expect_equal(ids(tbl), c(1, 2, 3, 2^33))
+  expect_equal(ids(tbl, filter = id < 2^31), 1:3)
+  expect_equal(ids(tbl, filter = id != 2), c(1, 3, 2^33))
+  expect_equal(ids(tbl, filter = id %in% c(1, 2^33)), c(1, 2^33))
+  expect_equal(icebergr_count(icebergr_scan(tbl, filter = id < 2^31)), 3)
+  expect_equal(ids(tbl, filter = x < 2), 1:2)
+  expect_equal(ids(tbl, filter = x >= 2.5), c(3, 2^33))
+})
+
+test_that("an identity partition on a widened column prunes to its rows", {
+  tbl <- pyiceberg_table("widened_partition")
+  expect_equal(ids(tbl, filter = id == 3), 3)
+  expect_equal(ids(tbl, filter = id >= 3), c(3, 2^33))
+})
+
+test_that("renamed, moved and swapped columns keep their own values", {
+  tbl <- pyiceberg_table("renamed")
+  got <- icebergr_collect(tbl)
+  got <- got[order(got$k), ]
+  expect_equal(got$payment, c(10, 20, 30))
+  expect_equal(got$refund, c(1, 2, 3))
+  got <- icebergr_collect(icebergr_scan(tbl, select = c("refund", "payment", "k")))
+  expect_equal(got$payment[order(got$k)], c(10, 20, 30))
+  expect_equal(
+    icebergr_collect(icebergr_scan(tbl, filter = payment == 20))$refund, 2
+  )
+
+  got <- icebergr_collect(pyiceberg_table("swapped"))
+  expect_equal(sort(got$b), 1:3)
+  expect_equal(sort(got$a), 11:13)
+})
+
+test_that("changes inside a struct reach the rows written before them", {
+  nested <- function(name) {
+    got <- icebergr_collect(pyiceberg_table(name))
+    got$n[order(got$k), , drop = FALSE]
+  }
+  got <- nested("struct_added")
+  expect_equal(got$a, 1:3)
+  expect_equal(got$b, c("x", "y", "z"))
+  expect_equal(got$c, c(NA, NA, 0.5))
+  got <- nested("struct_renamed")
+  expect_equal(got$bb, c("x", "y", "z"))
+  got <- nested("struct_dropped")
+  expect_named(got, "b")
+  expect_equal(got$b, c("x", "y", "z"))
+  got <- nested("struct_widened")
+  expect_equal(as.numeric(got$a), c(1, 2, 2^33))
+  got <- nested("struct_moved")
+  expect_named(got, c("b", "a"))
+  expect_equal(got$a, 1:3)
+  expect_equal(got$b, 11:13)
+})
+
+test_that("changes inside a list or a map reach the rows written before them", {
+  nested <- function(name) {
+    got <- icebergr_collect(pyiceberg_table(name))
+    as.list(got$n[order(got$k)])
+  }
+  got <- nested("list_added")
+  expect_equal(got[[1]]$b, c("x", "y"))
+  expect_equal(got[[1]]$c, c(NA_real_, NA_real_))
+  expect_equal(NROW(got[[2]]), 0L)
+  expect_equal(got[[3]]$c, 0.5)
+  got <- nested("list_renamed")
+  expect_equal(got[[1]]$bb, c("x", "y"))
+  expect_equal(got[[3]]$bb, "z")
+  got <- nested("map_widened")
+  expect_equal(vapply(got, function(m) as.numeric(m$value), 0), c(1, 2, 2^33))
+})
+
+# --- Files another tool wrote, registered by Spark's add_files --------------------
+
+test_that("tables migrated from Hive read their partitions and old timestamps", {
+  tbl <- spark_table("mig")
+  got <- icebergr_collect(tbl)
+  got <- got[order(got$id), ]
+  expect_equal(got$g, c("a", "a", "b", NA))
+  expect_equal(got$v, c("x", "y", NA, "z"))
+  expect_equal(
+    as.numeric(got$ts),
+    as.numeric(as.POSIXct(
+      c("2020-01-01 12:00:00", "1969-07-20 20:17:40", NA, "2026-01-01 00:00:00"),
+      tz = "UTC"
+    )) + c(0, 5e-6, 0, 0),
+    tolerance = 1e-12
+  )
+  expect_equal(ids(tbl, filter = g == "a"), 1:2)
+  expect_equal(ids(tbl, filter = is.na(g)), 4)
+  expect_equal(ids(tbl, filter = !is.na(g)), 1:3)
+  expect_equal(ids(tbl, filter = v == "x"), 1)
+  expect_equal(ids(tbl, filter = ts < as.POSIXct("1970-01-01", tz = "UTC")), 2)
+})
+
+test_that("nested columns of a migrated table are found by name", {
+  got <- icebergr_collect(spark_table("mignest"))
+  got <- got[order(got$id), ]
+  expect_equal(got$st$a, c(1L, NA))
+  expect_equal(got$st$b, c("x", NA))
+  expect_equal(as.integer(got$li[[1]]), 1:2)
+  expect_equal(got$mp[[1]]$value, 1L)
+})
+
+# --- Partitioning that changed ----------------------------------------------------
+
+test_that("tables whose partitioning changed read and filter", {
+  tbl <- spark_table("dh")
+  expect_equal(ids(tbl), 1:3)
+  expect_equal(ids(tbl, filter = ts >= as.POSIXct("2026-01-02", tz = "UTC")), 2:3)
+  tbl <- spark_table("bid")
+  expect_equal(ids(tbl), 1:3)
+  expect_equal(ids(tbl, filter = id == 3L), 3)
+  expect_equal(ids(tbl, filter = id == 1L), 1)
+  tbl <- spark_table("rebucket")
+  expect_equal(ids(tbl), 1:3)
+  expect_equal(ids(tbl, filter = id %in% c(1L, 3L)), c(1, 3))
+  for (name in c("v1drop", "v2drop")) {
+    tbl <- spark_table(name)
+    expect_equal(ids(tbl), 1:3)
+    expect_equal(ids(tbl, filter = g == "a"), c(1, 3))
+  }
+  for (name in c("v1up", "readd")) {
+    tbl <- spark_table(name)
+    expect_equal(ids(tbl), 1:4)
+    expect_equal(ids(tbl, filter = g == "a"), c(1, 3))
+    expect_equal(ids(tbl, filter = g != "a"), c(2, 4))
+  }
+  tbl <- spark_table("dropsrc")
+  expect_named(icebergr_collect(tbl), "id")
+  expect_equal(ids(tbl), 1:3)
+})
+
+test_that("partition fields named by Spark after odd columns read and filter", {
+  columns <- c(dash = "event-type", dot = "event.type", digit = "9col", accent = "\u00e9t\u00e9")
+  for (name in names(columns)) {
+    tbl <- spark_table(name)
+    column <- as.name(columns[[name]])
+    expect_equal(ids(tbl), 1:3)
+    expect_equal(ids(tbl, filter = !!column == "a"), 1)
+    expect_equal(ids(tbl, filter = !is.na(!!column)), 1:2)
+    expect_equal(ids(tbl, filter = is.na(!!column)), 3)
+    expect_equal(icebergr_count(icebergr_scan(tbl, filter = !!column == "b")), 1)
+  }
+})
+
+test_that("partitions of times before 1970, decimals and accented text keep their rows", {
+  tbl <- spark_table("old_days")
+  at <- function(x) as.POSIXct(x, tz = "UTC")
+  expect_equal(ids(tbl, filter = ts < at("1969-12-31")), 1)
+  expect_equal(ids(tbl, filter = ts >= at("1969-12-31") & ts < at("1970-01-01")), 2)
+  expect_equal(ids(tbl, filter = ts >= at("1970-01-01")), 3)
+
+  tbl <- spark_table("old_zone")
+  expect_equal(ids(tbl), 1:2)
+  expect_equal(ids(tbl, filter = ts < at("1950-01-01")), 1)
+  expect_equal(nrow(icebergr_files(tbl)), 2L)
+
+  tbl <- spark_table("dec_trunc")
+  expect_equal(ids(tbl, filter = d == 12.34), 3)
+  expect_equal(ids(tbl, filter = d < 0), 4)
+  expect_equal(ids(tbl, filter = d >= 1.05 & d < 2), 1:2)
+
+  tbl <- spark_table("city")
+  expect_equal(ids(tbl, filter = startsWith(city, "\u00c9v")), 1:2)
+  expect_equal(ids(tbl, filter = startsWith(city, "Ev")), 3)
+  expect_equal(ids(tbl, filter = city == "\u00c9pinal"), 4)
+})
+
+# --- Appends to tables another engine made ----------------------------------------
+
+test_that("an append to a table Spark made is what every engine then reads", {
+  at <- function(x) as.POSIXct(x, tz = "UTC")
+  odd <- function(column) stats::setNames(data.frame(4:5, c("a", NA)), c("id", column))
+  rows <- list(
+    dash = odd("event-type"), dot = odd("event.type"), digit = odd("9col"),
+    accent = odd("\u00e9t\u00e9"),
+    # The current spec has no field, a `void` one, or one that was put back.
+    v1drop = data.frame(id = 8:9, g = c("a", "c")), v1up = data.frame(id = 8:9, g = c("a", "c")),
+    v2drop = data.frame(id = 8:9, g = c("a", "c")), readd = data.frame(id = 8:9, g = c("a", "c")),
+    dropsrc = data.frame(id = 8:9),
+    dh = data.frame(id = 8:9, ts = at(c("2026-01-02 02:30:00", "2026-01-05 23:59:59"))),
+    bid = data.frame(id = 8:9, v = c("d", NA)), rebucket = data.frame(id = 8:9, v = c("d", NA)),
+    old_days = data.frame(id = 8:9, ts = at(c("1969-12-31 00:00:00.25", "1960-02-29 12:00:00"))),
+    old_zone = data.frame(id = 8:9, ts = at(c("1901-01-01", "1899-12-31 23:59:59"))),
+    dec_trunc = data.frame(id = 8:9, d = c(1.07, -0.01)),
+    city = data.frame(id = 8:9, city = c("\u00c9vreux", "\u65e5\u672c\u8a9e\u6587")),
+    mig = data.frame(id = 8:9, v = c("x", "w"), ts = at(c("2020-01-01 12:00:00", NA)), g = c("a", "c")),
+    objects = data.frame(id = 8:9, g = c("a", "c")),
+    # A delete reaches the rows written before it only, so this "a" stays.
+    eqdel = data.frame(id = 8:9, v = c("a", "b")), posdel = data.frame(id = 8:9, v = c("3", "6"))
+  )
+  # DuckDB does not read the accent that Spark leaves in a manifest, and PyIceberg
+  # does not support equality deletes.
+  cannot <- list(accent = "DuckDB", eqdel = "PyIceberg")
+  tables <- skip <- list()
+  for (name in names(rows)) {
+    tbl <- spark_copy(name)
+    before <- icebergr_collect(tbl)
+    after <- icebergr_append(tbl, rows[[name]])
+    got <- icebergr_collect(after)
+    expect_equal(sort(got$id), sort(c(before$id, rows[[name]]$id)), label = name)
+    column <- setdiff(names(rows[[name]]), "id")[1]
+    if (!is.na(column)) {
+      one <- rows[[name]][[column]][[1]]
+      expect_equal(
+        ids(after, filter = .data[[!!column]] == !!one),
+        sort(got$id[!is.na(got[[column]]) & got[[column]] == one]),
+        label = paste("filter on", name)
+      )
+    }
+    table <- paste(after$ident, collapse = ".")
+    tables[[table]] <- got
+    skip[[table]] <- cannot[[name]]
+  }
+  expect_engines_agree(file.path(engines(), "spark"), tables, skip = skip)
+})
+
+# --- Deletes ----------------------------------------------------------------------
+
+test_that("rows Spark deleted stay deleted", {
+  kept <- setdiff(1:10, c(3, 6, 9))
+  expect_equal(ids(spark_table("posdel")), kept)
+  expect_equal(icebergr_count(spark_table("posdel")), 7)
+  expect_equal(ids(spark_table("posdel"), filter = id > 5L), kept[kept > 5])
+  expect_equal(ids(spark_table("dv")), kept)
+  expect_equal(icebergr_count(spark_table("dv")), 7)
+  expect_equal(ids(spark_table("eqdel")), 2)
+  expect_equal(icebergr_count(spark_table("eqdel")), 1)
+})
+
+# --- Format version 3 -------------------------------------------------------------
+
+test_that("the default of a v3 column fills files older than the column", {
+  tbl <- spark_table("dflt")
+  expect_equal(icebergr_collect(tbl)$n, c(7L, 7L, 7L))
+  expect_equal(ids(tbl, filter = n == 7L), 1:3)
+  expect_equal(ids(tbl, filter = is.na(n)), numeric())
+  expect_equal(ids(tbl, filter = n != 7L), numeric())
+})
+
+test_that("a v3 table opens whatever types its columns have", {
+  for (name in c("unk", "geom", "geog", "variant")) {
+    tbl <- spark_table(name)
+    expect_equal(ids(tbl, select = "id"), 1:3)
+    expect_length(icebergr_schema(tbl)$name, 2L)
+  }
+})
+
+# --- Layouts, compression, references ---------------------------------------------
+
+test_that("object-storage layouts and compressed metadata read", {
+  tbl <- spark_table("objects")
+  expect_equal(ids(tbl), 1:2)
+  expect_equal(ids(tbl, filter = g == "b"), 2)
+  expect_equal(ids(spark_table("zipped")), 1:2)
+})
+
+test_that("branches and tags with retention settings read, on both older versions", {
+  for (name in c("refs_v1", "refs_v2")) {
+    tbl <- spark_table(name)
+    expect_equal(ids(tbl), 1:2)
+    refs <- icebergr_refs(tbl)
+    expect_setequal(refs$name, c("main", "audit", "v1.0"))
+    expect_equal(ids(tbl, ref = "v1.0"), 1:2)
+    expect_equal(ids(tbl, ref = "audit"), 1:2)
+  }
+})

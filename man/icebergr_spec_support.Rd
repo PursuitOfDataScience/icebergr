@@ -9,7 +9,10 @@ icebergr_spec_support()
 \value{
 A list with class \code{icebergr_spec_support}:
 \describe{
-\item{\code{iceberg_rust_version}}{The pinned \code{iceberg-rust} version.}
+\item{\code{iceberg_rust_version}}{The \code{iceberg-rust} this build contains: a
+release, or \code{"0.11.0+224f0a5"} for a revision of the development branch
+after that release, which is kept at
+\url{https://github.com/PursuitOfDataScience/iceberg-rust}.}
 \item{\code{arrow_version}}{The version of the Rust \code{arrow} crate the
 interchange layer was built against.}
 \item{\code{spec_versions}}{Iceberg table spec versions that can be read and
