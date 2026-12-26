@@ -63,6 +63,11 @@
 <li>Rows can come back in another order than before: files are now read oldest first. Iceberg promises no order, so sort the result where it matters.</li>
 </ul></div>
 <div class="section level3">
+<h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
+<ul><li>
+<code><a href="../reference/icebergr_check.html">icebergr_check()</a></code> says whether a table is intact: it reports each file that is missing, damaged or not of the size that the table has for it, two versions made at the same time, and what an earlier release of icebergr left wrong. It works on a table that does not open as well.</li>
+</ul></div>
+<div class="section level3">
 <h3 id="errors-that-a-program-can-handle-development-version">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-development-version"></a></h3>
 <ul><li>
 <strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code> and <code>icebergr_http_error</code>, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
@@ -77,7 +82,7 @@
 <ul><li>
 <strong><code>filter = x == v</code> on a <code>double</code> column missed about one value in five</strong>, and <code>%in%</code> as well, whenever <code>v</code> has many digits, such as <code>0.1 + 0.2</code>: the number was read back one unit off in its last place on the way to the scan. 0.3.0 and earlier have this bug.</li>
 <li>
-<strong>A filter could lose every row of a large append with long text in it.</strong> Where some values of a text column are longer than 64 bytes and an append has more than 1,048,576 rows, the file could be given the bounds of its shorter values only, and then <code>x == "a"</code> found nothing. Other engines skip such a file as well, so write a large append of long text that 0.3.0 or earlier made once more.</li>
+<strong>A filter could lose every row of a large append with long text in it.</strong> Where some values of a text column are longer than 64 bytes and an append has more than 1,048,576 rows, the file could be given the bounds of its shorter values only, and then <code>x == "a"</code> found nothing. Other engines skip such a file as well. <code><a href="../reference/icebergr_check.html">icebergr_check()</a></code> finds the ones that 0.3.0 and earlier wrote.</li>
 <li>
 <strong><code>limit</code> was ignored when a scan was appended, streamed or read in batches</strong>: <code>icebergr_append(tbl, icebergr_scan(other, limit = 5))</code> copied the whole table.</li>
 <li><strong>Lists of 64-bit integers were stored as zeros.</strong></li>
@@ -167,6 +172,7 @@
 <li>A filter on a <code>time</code> column works.</li>
 <li>
 <code>partition_by</code> and <code>sort_by</code> take a column’s name as it is, so one that is not valid R, such as <code>"event-type"</code>, no longer needs backticks.</li>
+<li>On Windows, a row whose partition value has a <code>*</code> in it or ends in two dots can be written. Windows has no directory of such a name.</li>
 <li>On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45. Loading it ended in “A dynamic link library (DLL) initialization routine failed”, because Rtools’ linker has Windows move the offsets by which that release of Rust finds its thread-local variables.</li>
 </ul></div>
 </div>

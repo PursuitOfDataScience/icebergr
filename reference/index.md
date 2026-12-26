@@ -111,8 +111,11 @@ reaches the warehouse.
 ## Maintaining
 
 Metadata-only changes, each one commit: properties, columns, snapshot
-expiry, format version and sort order.
+expiry, format version and sort order. And a look at whether every file
+of a table is there and whole.
 
+- [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
+  : Check that a table is intact
 - [`icebergr_update_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.md)
   : Set and remove table properties
 - [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
