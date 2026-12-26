@@ -10,8 +10,9 @@
 //! The write streams: the incoming schema is checked against the table before
 //! the first batch is read, each batch is aligned and handed to the writer as
 //! it arrives, and nothing is buffered beyond what the Parquet writer itself
-//! holds. A failure part way, in a later batch's cast or at the commit, removes
-//! every data file the append had written, so a failed append leaves the
+//! holds. Only a data frame, which is here all at once, is put in the order the
+//! table asks for. A failure part way, in a later batch's cast or at the commit,
+//! removes every data file the append had written, so a failed append leaves the
 //! warehouse as it found it. The one exception is a commit whose outcome nobody
 //! knows; see `commit.rs`.
 
@@ -22,8 +23,10 @@ use arrow_array::{Array, ArrayRef, RecordBatch, RecordBatchReader, UInt64Array};
 use arrow_schema::{ArrowError, DataType};
 use extendr_api::prelude::*;
 use iceberg::arrow::RecordBatchPartitionSplitter;
-use iceberg::compression::CompressionCodec;
-use iceberg::spec::{DataFile, DataFileFormat, PartitionKey, Struct, TableMetadata};
+use iceberg::spec::{
+    DataFile, DataFileFormat, PartitionKey, PartitionSpecRef, SchemaRef, SortOrderRef, Struct,
+    TableMetadata, TableProperties,
+};
 use iceberg::transaction::ApplyTransactionAction;
 use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
 use iceberg::writer::file_writer::ParquetWriterBuilder;
@@ -35,14 +38,13 @@ use iceberg::writer::file_writer::rolling_writer::RollingFileWriterBuilder;
 use iceberg::writer::partitioning::PartitioningWriter;
 use iceberg::writer::partitioning::fanout_writer::FanoutWriter;
 use iceberg::writer::{IcebergWriter, IcebergWriterBuilder};
-use parquet::basic::{BrotliLevel, Compression, GzipLevel, ZstdLevel};
-use parquet::file::properties::WriterProperties;
 
 use crate::align::Aligner;
 use crate::arrow_bridge::import_reader;
 use crate::commit::{Written, check_same_table, commit};
 use crate::errors::{RError, RResult, ctx};
 use crate::runtime::{block_on, check_interrupt};
+use crate::sort::sort_batch;
 use crate::storage::{Backend, backend_for};
 use crate::table::RTable;
 
@@ -92,64 +94,26 @@ fn uncommittable_because(location: &str) -> Option<&'static str> {
 /// Rows handed to the Parquet writer per call. See the write loop.
 const WRITE_SLICE_ROWS: usize = 64 * 1024;
 
-/// The codec an explicit `compression` argument names.
-fn compression_from(name: &str) -> RResult<Compression> {
-    Ok(match name.to_ascii_lowercase().as_str() {
-        "zstd" => Compression::ZSTD(ZstdLevel::default()),
-        "snappy" => Compression::SNAPPY,
-        "gzip" => Compression::GZIP(GzipLevel::default()),
-        "lz4" => Compression::LZ4_RAW,
-        "uncompressed" | "none" => Compression::UNCOMPRESSED,
-        other => {
-            return Err(RError::new(format!(
-                "unknown compression {other:?}; expected one of \"zstd\", \
-                 \"snappy\", \"gzip\", \"lz4\", \"uncompressed\""
-            )));
-        }
-    })
-}
-
-/// The codec a table's `write.parquet.compression-codec` (and level) names.
-fn compression_of_table(codec: CompressionCodec) -> RResult<Compression> {
-    let bad = |what: &str| RError::new(format!("invalid {what} compression level"));
-    Ok(match codec {
-        CompressionCodec::None => Compression::UNCOMPRESSED,
-        CompressionCodec::Snappy => Compression::SNAPPY,
-        CompressionCodec::Lzo => Compression::LZO,
-        CompressionCodec::Lz4 => Compression::LZ4,
-        CompressionCodec::Lz4Raw => Compression::LZ4_RAW,
-        CompressionCodec::Zstd(level) => {
-            Compression::ZSTD(ZstdLevel::try_new(level as i32).map_err(|_| bad("zstd"))?)
-        }
-        CompressionCodec::Gzip(level) => {
-            Compression::GZIP(GzipLevel::try_new(level as u32).map_err(|_| bad("gzip"))?)
-        }
-        CompressionCodec::Brotli(level) => {
-            Compression::BROTLI(BrotliLevel::try_new(level as u32).map_err(|_| bad("brotli"))?)
-        }
-    })
-}
-
-/// Parquet writer settings: the table's `write.parquet.*` properties, as every
-/// other engine writing the table would use them, with the codec overridden
-/// when the caller named one.
-fn writer_properties(
+/// The Parquet settings of the table's `write.*` properties, as every other engine writing the
+/// table would use them, with the codec replaced when the caller named one.
+fn parquet_writer(
     metadata: &TableMetadata,
-    compression: Option<&str>,
-) -> RResult<WriterProperties> {
-    let props = metadata.table_properties();
-    let p = |e| ctx("the table has an invalid write property", e);
-    let codec = match compression {
-        Some(name) => compression_from(name)?,
-        None => compression_of_table(props.parquet_compression_codec().map_err(p)?)?,
-    };
-    Ok(WriterProperties::builder()
-        .set_compression(codec)
-        .set_max_row_group_bytes(Some(props.parquet_row_group_size_bytes().map_err(p)?))
-        .set_data_page_size_limit(props.parquet_page_size_bytes().map_err(p)?)
-        .set_data_page_row_count_limit(props.parquet_page_row_limit().map_err(p)?)
-        .set_dictionary_page_size_limit(props.parquet_dict_size_bytes().map_err(p)?)
-        .build())
+    schema: SchemaRef,
+    compression: Option<String>,
+) -> RResult<ParquetWriterBuilder> {
+    let mut properties = metadata.properties().clone();
+    if let Some(codec) = compression {
+        // The name `lz4` alone is an older format, which few readers know.
+        let codec = if codec == "lz4" {
+            "lz4_raw".into()
+        } else {
+            codec
+        };
+        properties.insert("write.parquet.compression-codec".to_string(), codec);
+        properties.remove("write.parquet.compression-level");
+    }
+    ParquetWriterBuilder::from_table_properties(&TableProperties::new(&properties), schema)
+        .map_err(|e| ctx("the table has an invalid write property", e))
 }
 
 /// A location generator that remembers every location it hands out.
@@ -291,7 +255,7 @@ fn rs_table_append(
     aligner.check_columns(reader.schema().as_ref())?;
     check_same_table(&tbl, "could not append")?;
 
-    let writer_props = writer_properties(metadata, compression.into_option().as_deref())?;
+    let parquet = parquet_writer(metadata, iceberg_schema.clone(), compression.into_option())?;
     let target_file_size = metadata
         .table_properties()
         .write_target_file_size_bytes()
@@ -308,11 +272,15 @@ fn rs_table_append(
         Some(uuid::Uuid::new_v4().to_string()),
         DataFileFormat::Parquet,
     );
-    let parquet = ParquetWriterBuilder::new(writer_props, iceberg_schema.clone());
     let where_err = |e| ctx("could not determine where to write data files", e);
 
-    let spec = metadata.default_partition_spec().clone();
-    let max_partitions = max_partitions.max(1) as usize;
+    let into = Into {
+        schema: iceberg_schema,
+        spec: metadata.default_partition_spec().clone(),
+        order: (from_r && !metadata.default_sort_order().is_unsorted())
+            .then(|| metadata.default_sort_order().clone()),
+        max_partitions: max_partitions.max(1) as usize,
+    };
 
     // Generic over the location generator, so each branch below names its own
     // concrete type once.
@@ -330,14 +298,7 @@ fn rs_table_append(
                 file_name_generator,
             );
             let builder = DataFileWriterBuilder::new(rolling);
-            write_all(
-                &mut reader,
-                builder,
-                &spec,
-                &iceberg_schema,
-                &mut aligner,
-                max_partitions,
-            )
+            write_all(&mut reader, builder, &into, &mut aligner)
         }};
     }
     let data_files: RResult<Option<Vec<DataFile>>> = if object_storage {
@@ -369,48 +330,69 @@ fn rs_table_append(
     })
 }
 
+/// What the rows are written into, as the table's metadata has it.
+struct Into {
+    schema: SchemaRef,
+    spec: PartitionSpecRef,
+    /// The order to put the rows in, if they are all here at once and the table has one.
+    order: Option<SortOrderRef>,
+    max_partitions: usize,
+}
+
 /// Read every batch, align it, route it to its partition and write it.
 ///
 /// `Ok(None)` when the stream held no rows, in which case nothing was written.
 ///
+/// The files say that they are in the table's sort order only if all rows were sorted
+/// together: engines may take a file's word for it.
+///
 /// Asks for an interrupt between the pieces it writes: each is quicker than the
 /// time after which `block_on()` looks for one, so an append that took a minute
 /// could not be stopped.
-fn write_all<B>(
+fn write_all<L: LocationGenerator>(
     reader: &mut arrow::ffi_stream::RecordBatchStreamReader,
-    builder: B,
-    spec: &iceberg::spec::PartitionSpecRef,
-    schema: &iceberg::spec::SchemaRef,
+    builder: DataFileWriterBuilder<ParquetWriterBuilder, L, DefaultFileNameGenerator>,
+    into: &Into,
     aligner: &mut Aligner,
-    max_partitions: usize,
-) -> RResult<Option<Vec<DataFile>>>
-where
-    B: IcebergWriterBuilder,
-{
+) -> RResult<Option<Vec<DataFile>>> {
     let write_err = |e| ctx("could not write the data files", e);
     let interrupted = || check_interrupt().map_err(|e| ctx("could not append", e));
-    let mut sink: Option<Sink<B>> = None;
+    let Into { schema, spec, .. } = into;
+    let mut sink = None;
     let mut builder = Some(builder);
 
     let pieces = reader.by_ref().flat_map(|batch| match batch {
-        Ok(batch) => halve_large(batch, i32::MAX.into())
-            .into_iter()
-            .map(Ok)
-            .collect(),
+        Ok(batch) => {
+            let pieces = halve_large(batch, i32::MAX.into());
+            let whole = pieces.len() == 1;
+            pieces.into_iter().map(|b| Ok((b, whole))).collect()
+        }
         Err(e) => vec![Err(e)],
     });
-    for batch in pieces {
-        let batch = batch
-            .and_then(|b| count_from_zero(b, i32::MAX.into()))
+    for piece in pieces {
+        let (batch, whole) = piece
+            .and_then(|(b, whole)| Ok((count_from_zero(b, i32::MAX.into())?, whole)))
             .map_err(|e| ctx("could not read the data from R", e))?;
         if batch.num_rows() == 0 {
             continue;
         }
-        let batch = aligner.align(&batch)?;
+        let mut batch = aligner.align(&batch)?;
+        let mut in_order = None;
+        if let Some(order) = &into.order
+            && let Some(sorted) = sort_batch(&batch, order)?
+        {
+            batch = sorted;
+            in_order = whole.then_some(order);
+        }
 
         // Built on the first non-empty batch, so an empty append opens no file.
         if sink.is_none() {
-            let b = builder.take().expect("builder is consumed once");
+            let mut b = builder.take().expect("builder is consumed once");
+            if let Some(order) = in_order {
+                b = b
+                    .with_sort_order(order)
+                    .map_err(|e| ctx("could not write the data files", e))?;
+            }
             sink = Some(if spec.is_unpartitioned() {
                 // A table that was partitioned once has a spec of its own, with no
                 // fields left or, in format version 1, only `void` ones. Its files
@@ -431,7 +413,7 @@ where
                     splitter,
                     writer: FanoutWriter::new(b),
                     open: HashSet::new(),
-                    limit: max_partitions,
+                    limit: into.max_partitions,
                 }
             });
         }

@@ -179,3 +179,5 @@ rs_table_append <- function(tbl, stream_addr, compression, property_keys,
 
 # Returned as it is, for `read_batches()` to look at.
 rs_last_read_error <- function() .Call(wrap__rs_last_read_error)
+
+rs_read_as_na <- function() rust(.Call(wrap__rs_read_as_na))

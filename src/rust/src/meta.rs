@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 
 use extendr_api::prelude::*;
-use iceberg::spec::{DataContentType, DataFileFormat, ManifestContentType, ManifestStatus};
+use iceberg::spec::{
+    DataContentType, DataFileFormat, Datum, ManifestContentType, ManifestStatus, PrimitiveLiteral,
+};
 
 use crate::errors::{RResult, ctx};
 use crate::runtime::block_on;
@@ -30,6 +32,18 @@ fn opt_f64(v: Option<u64>) -> Rfloat {
     match v {
         Some(n) => Rfloat::from(n as f64),
         None => Rfloat::na(),
+    }
+}
+
+/// The smallest or the largest value of a column as text. iceberg-rust puts text in quotes, and
+/// a string in R ends at a NUL.
+fn bound(value: Option<&Datum>) -> Rstr {
+    match value {
+        None => Rstr::na(),
+        Some(datum) => Rstr::from(match datum.literal() {
+            PrimitiveLiteral::String(text) => text.replace('\0', "\\0"),
+            _ => datum.to_string(),
+        }),
     }
 }
 
@@ -151,14 +165,8 @@ fn rs_table_files(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> RR
                         stat_values.push(get(file.value_counts(), id));
                         stat_nulls.push(get(file.null_value_counts(), id));
                         stat_nans.push(get(file.nan_value_counts(), id));
-                        stat_lower.push(match file.lower_bounds().get(&id) {
-                            Some(d) => Rstr::from(d.to_string()),
-                            None => Rstr::na(),
-                        });
-                        stat_upper.push(match file.upper_bounds().get(&id) {
-                            Some(d) => Rstr::from(d.to_string()),
-                            None => Rstr::na(),
-                        });
+                        stat_lower.push(bound(file.lower_bounds().get(&id)));
+                        stat_upper.push(bound(file.upper_bounds().get(&id)));
                     }
                 }
             }

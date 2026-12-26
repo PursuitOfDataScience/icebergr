@@ -30,6 +30,7 @@ local_metadata <- function(tbl) {
   if (is.null(location) || !is_local_dir(location)) {
     return(NULL)
   }
+  location <- local_path(location)
   dir <- dirname(location)
   version <- metadata_file_version(location)
   if (is.na(version) || !dir.exists(dir)) {

@@ -220,3 +220,74 @@ test_that("a forked metadata directory is refused on registration", {
   icebergr_create_namespace(reopened, "db")
   expect_error(icebergr_register_table(reopened, "db.events", meta), "forked")
 })
+
+test_that("evolve adds the columns of a stream as well", {
+  catalog <- local_directory_catalog()
+  by_id <- function(tbl) {
+    got <- icebergr_collect(tbl)
+    got[order(got$id), ]
+  }
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:2))
+  more <- data.frame(id = 3:4, z = c(0.5, NA), s = c("a", "b"))
+  tbl <- icebergr_append(tbl, nanoarrow::as_nanoarrow_array_stream(more), evolve = TRUE)
+  got <- by_id(tbl)
+  expect_equal(got$z, c(NA, NA, 0.5, NA))
+  expect_equal(got$s, c(NA, NA, "a", "b"))
+
+  # From a scan, whose column may be required in its own table and cannot be here.
+  last <- data.frame(id = 5L, z = 1, s = "c", w = 1.5)
+  from <- icebergr_append(icebergr_create_table(catalog, "db.from", last, required = "w"), last)
+  tbl <- icebergr_append(tbl, nanoarrow::as_nanoarrow_array_stream(icebergr_scan(from)), evolve = TRUE)
+  expect_equal(by_id(tbl)$w, c(NA, NA, NA, NA, 1.5))
+  expect_false(any(icebergr_schema(tbl)$required))
+})
+
+test_that("a struct column is optional, and can be added", {
+  catalog <- local_directory_catalog()
+  d <- tibble::tibble(id = 1:2, place = tibble::tibble(lat = c(1.5, NA), tags = list("a", c("b", "c"))))
+  tbl <- icebergr_write(catalog, "db.t", d["id"])
+  tbl <- icebergr_append(tbl, d, evolve = TRUE)
+  expect_equal(icebergr_schema(tbl)$type, c("int", "struct<lat: double, tags: list<string>>"))
+  expect_false(any(icebergr_schema(tbl)$required))
+  got <- icebergr_collect(tbl)
+  expect_equal(sort(got$id), c(1L, 1L, 2L, 2L))
+  expect_equal(got$place$lat[!is.na(got$place$lat)], 1.5)
+  expect_setequal(lapply(got$place$tags, identity), list("a", c("b", "c"), NULL))
+
+  tbl <- icebergr_update_schema(tbl, add = tibble::tibble(more = tibble::tibble(x = 1L)))
+  expect_equal(icebergr_schema(tbl)$type[[3L]], "struct<x: int>")
+  expect_equal(nrow(icebergr_collect(tbl)), 4L)
+})
+
+test_that("a table made of no rows is made without a warning, and an append of none has one", {
+  catalog <- local_directory_catalog()
+  none <- data.frame(id = integer(), s = character())
+  expect_no_warning(tbl <- icebergr_write(catalog, "db.t", none))
+  expect_equal(nrow(icebergr_collect(tbl)), 0L)
+  expect_equal(nrow(icebergr_snapshots(tbl)), 0L)
+  expect_warning(icebergr_write(catalog, "db.t", none), "no rows", class = "icebergr_no_rows")
+  expect_warning(icebergr_append(tbl, none), "no rows", class = "icebergr_no_rows")
+})
+
+test_that("the table's settings for Parquet files and column metrics are followed", {
+  catalog <- local_directory_catalog()
+  data <- data.frame(id = seq_len(20000), s = sprintf("%05d", seq_len(20000)), x = as.double(1:20000))
+  tbl <- icebergr_write(catalog, "db.small", data, properties = c(
+    "write.parquet.row-group-size-bytes" = "65536",
+    "write.metadata.metrics.default" = "none",
+    "write.metadata.metrics.column.id" = "full",
+    "write.metadata.metrics.column.s" = "counts"
+  ))
+  expect_equal(icebergr_count(tbl), 20000)
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = id == 12345L))$s, "12345")
+  stats <- icebergr_files(tbl)$column_stats[[1L]]
+  row <- function(column) stats[match(column, stats$column), ]
+  expect_equal(row("id")$upper_bound, "20000")
+  expect_true(is.na(row("s")$upper_bound))
+  expect_equal(row("s")$value_count, 20000)
+  expect_true(is.na(row("x")$value_count))
+
+  # tests/engines looks at the row groups themselves.
+  plain <- icebergr_write(catalog, "db.plain", data)
+  expect_false(icebergr_files(tbl)$file_size_in_bytes == icebergr_files(plain)$file_size_in_bytes)
+})

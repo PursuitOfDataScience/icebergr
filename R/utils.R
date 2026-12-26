@@ -56,10 +56,8 @@ parse_identifier <- function(x, call = rlang::caller_env()) {
     abort("`table` must be a single non-empty string.", call = call)
   }
 
-  parts <- strsplit(x, ".", fixed = TRUE)[[1L]]
-  parts <- parts[nzchar(parts)]
-
-  if (length(parts) < 2L) {
+  parts <- name_levels(x)
+  if (length(parts) < 2L || !all(nzchar(parts))) {
     abort(
       c(
         paste0("Could not read ", encodeString(x, quote = "\""), " as a table identifier."),
@@ -74,6 +72,13 @@ parse_identifier <- function(x, call = rlang::caller_env()) {
     namespace = parts[-length(parts)],
     name = parts[[length(parts)]]
   )
+}
+
+#' The levels of a dotted name, those that are empty too
+#' @noRd
+name_levels <- function(x) {
+  # strsplit() leaves out one that is empty at the end.
+  strsplit(paste0(x, "."), ".", fixed = TRUE)[[1L]]
 }
 
 #' @noRd
@@ -129,8 +134,10 @@ check_count <- function(x, arg, max = NULL, call = rlang::caller_env()) {
 #' serialising parallel worker comes back pointing at nothing. Dereferencing it
 #' is caught in Rust, but the message describes the mechanism rather than the
 #' mistake.
+#'
+#' `why` is the error of an attempt to reconnect.
 #' @noRd
-check_live_ptr <- function(x, what, call = rlang::caller_env(), revivable = FALSE) {
+check_live_ptr <- function(x, what, call = rlang::caller_env(), why = NULL) {
   if (ptr_is_dead(x)) {
     abort(
       c(
@@ -140,8 +147,8 @@ check_live_ptr <- function(x, what, call = rlang::caller_env(), revivable = FALS
           "saveRDS(), a restored .RData, or a parallel worker that serialises",
           "its inputs."
         ),
-        i = if (revivable) {
-          "Reconnecting it failed; open it again with `icebergr_catalog()`."
+        i = if (!is.null(why)) {
+          "Reconnecting it failed, for the reason below."
         } else {
           paste(
             "It cannot reconnect on its own because its catalog was given a",
@@ -151,6 +158,7 @@ check_live_ptr <- function(x, what, call = rlang::caller_env(), revivable = FALS
         }
       ),
       class = c("icebergr_dead_handle", "icebergr_error"),
+      parent = why,
       call = call
     )
   }
@@ -199,15 +207,31 @@ as_iceberg_location <- function(path, windows = .Platform$OS.type == "windows") 
 #' @noRd
 absolute_path <- function(path, windows = .Platform$OS.type == "windows") {
   path <- path.expand(path)
-  absolute <- if (windows) {
-    grepl("^([A-Za-z]:)?[/\\\\]", path)
-  } else {
-    startsWith(path, "/")
-  }
-  if (!absolute) {
+  if (!is_absolute(path, windows)) {
     path <- file.path(getwd(), path)
   }
   normalizePath(path, mustWork = FALSE)
+}
+
+#' @noRd
+is_absolute <- function(path, windows = .Platform$OS.type == "windows") {
+  if (windows) grepl("^([A-Za-z]:)?[/\\\\]", path) else startsWith(path, "/")
+}
+
+#' The path of a local file, from however it is written
+#'
+#' Java puts a scheme before one, `file:/dir/file`, and others `file:///dir/file`. On
+#' Windows a drive letter follows the slash.
+#' @noRd
+local_path <- function(x, windows = .Platform$OS.type == "windows") {
+  path <- sub("^file:(//(localhost)?(?=/))?", "", x, perl = TRUE, ignore.case = TRUE)
+  if (windows) sub("^/([A-Za-z]:)", "\\1", path) else path
+}
+
+#' Which elements of `x` are not text that Rust can take: it has to be UTF-8
+#' @noRd
+not_text <- function(x) {
+  which(Encoding(x) == "bytes" | !validUTF8(enc2utf8(x)))
 }
 
 #' Is an environment variable set to something meaning "yes"?
@@ -227,10 +251,10 @@ env_flag <- function(name) {
 #' A warehouse can be a directory, an `s3://` URL, or -- for a REST catalog --
 #' a name the server resolves. Only the first can be compared against a local
 #' file path. A Windows drive letter is `C:/`, never `C://`, so requiring the
-#' double slash does not misread one as a scheme.
+#' double slash does not misread one as a scheme. A `file:` address is a path here too.
 #' @noRd
 is_local_dir <- function(x) {
-  !grepl("^[A-Za-z][A-Za-z0-9+.-]*://", x)
+  grepl("^file:", x, ignore.case = TRUE) | !grepl("^[A-Za-z][A-Za-z0-9+.-]*://", x)
 }
 
 #' Is `path` inside `root`?

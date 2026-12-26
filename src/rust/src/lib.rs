@@ -21,6 +21,7 @@ mod meta;
 mod predicate;
 mod runtime;
 mod scan;
+mod sort;
 mod storage;
 mod table;
 mod write;

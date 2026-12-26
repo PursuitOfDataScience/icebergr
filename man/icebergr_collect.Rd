@@ -14,15 +14,29 @@ icebergr_collect(x, ...)
 
 \method{icebergr_collect}{icebergr_table}(x, ..., decimal = getOption("icebergr.decimal", "double"))
 
-\method{as.data.frame}{icebergr_scan}(x, row.names = NULL, optional = FALSE, ...)
+\method{as.data.frame}{icebergr_scan}(
+  x,
+  row.names = NULL,
+  optional = FALSE,
+  ...,
+  decimal = getOption("icebergr.decimal", "double")
+)
 
-\method{as.data.frame}{icebergr_table}(x, row.names = NULL, optional = FALSE, ...)
+\method{as.data.frame}{icebergr_table}(
+  x,
+  row.names = NULL,
+  optional = FALSE,
+  ...,
+  decimal = getOption("icebergr.decimal", "double")
+)
 }
 \arguments{
 \item{x}{An \code{icebergr_scan} from \code{\link[=icebergr_scan]{icebergr_scan()}}, or an \code{icebergr_table}
 (equivalent to scanning all of it).}
 
-\item{...}{Unused, for S3 consistency.}
+\item{...}{Nothing else, so that a mistyped argument is an error.
+\code{as.data.frame()} ignores what it does not know, as \code{\link[base:data.frame]{base::data.frame()}}
+expects of it.}
 
 \item{decimal}{How to return \code{decimal} columns: \code{"double"} (the default) or
 \code{"character"}, which is exact. A double holds about 15 significant digits,

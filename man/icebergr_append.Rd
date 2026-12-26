@@ -19,7 +19,9 @@ icebergr_append(
 
 \item{data}{A data frame, or anything \code{\link[nanoarrow:as_nanoarrow_array_stream]{nanoarrow::as_nanoarrow_array_stream()}}
 accepts, such as an Arrow Table, a DuckDB result or another table's scan.
-A stream is written batch by batch, so it need not fit in memory.}
+A stream is written batch by batch, so it need not fit in memory. The rows of a
+data frame are put in the table's sort order, and those of a stream stay in
+their own.}
 
 \item{compression}{Parquet compression: \code{NULL} (the default) uses the table's
 \code{write.parquet.compression-codec} property, which is \code{"zstd"} unless the

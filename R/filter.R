@@ -54,9 +54,18 @@ data_pronoun_name <- function(e, env, call) {
 #' `case_sensitive = FALSE` work: `iceberg-rust` binds the snapshot-level
 #' predicate case-sensitively regardless of the scan's own setting, so a
 #' differently-cased name has to be resolved here rather than left to it.
+#'
+#' `{{ col }}` arrives as a quosure inside the expression, and what it names was written
+#' where the quosure was made.
 #' @noRd
 column_ref <- function(e, columns, case_sensitive = TRUE,
                        call = rlang::caller_env(), env = emptyenv()) {
+  if (rlang::is_quosure(e)) {
+    return(column_ref(
+      rlang::quo_get_expr(e), columns, case_sensitive,
+      call = call, env = rlang::quo_get_env(e)
+    ))
+  }
   if (is_data_pronoun(e)) {
     name <- data_pronoun_name(e, env, call)
     hit <- column_index(name, columns, case_sensitive, call = call)
@@ -100,6 +109,9 @@ unsupported_filter <- function(what, call, hint = NULL) {
 #' which R looks up as a function rather than as data.
 #' @noRd
 expression_vars <- function(e) {
+  if (rlang::is_quosure(e)) {
+    return(expression_vars(rlang::quo_get_expr(e)))
+  }
   if (is.symbol(e)) {
     name <- as.character(e)
     return(if (nzchar(name)) name else character())
@@ -159,6 +171,9 @@ value_columns <- function(e, columns, case_sensitive = TRUE, env = emptyenv(),
 #' Every column a `.data` pronoun names anywhere in `e`
 #' @noRd
 data_pronoun_columns <- function(e, env, call) {
+  if (rlang::is_quosure(e)) {
+    return(data_pronoun_columns(rlang::quo_get_expr(e), rlang::quo_get_env(e), call))
+  }
   if (is_data_pronoun(e)) {
     return(data_pronoun_name(e, env, call))
   }
@@ -166,6 +181,12 @@ data_pronoun_columns <- function(e, env, call) {
     return(character())
   }
   unique(unlist(lapply(as.list(e), data_pronoun_columns, env = env, call = call), use.names = FALSE))
+}
+
+#' An expression as it was written, for a message: a quosure in it as what it holds
+#' @noRd
+as_written <- function(e) {
+  encodeString(deparse1(rlang::quo_squash(e)), quote = "`")
 }
 
 #' @noRd
@@ -180,8 +201,7 @@ eval_literal <- function(e, env, call) {
       abort(
         c(
           paste0(
-            "Could not evaluate ", encodeString(deparse1(e), quote = "`"),
-            " in the filter."
+            "Could not evaluate ", as_written(e), " in the filter."
           ),
           x = conditionMessage(err),
           i = "A bare name is read as a column only if the table has a column of that name."
@@ -216,8 +236,7 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
     if (length(named)) {
       unsupported_filter(
         paste0(
-          encodeString(named[[1L]], quote = "`"), " in ",
-          encodeString(deparse1(whole), quote = "`"),
+          encodeString(named[[1L]], quote = "`"), " in ", as_written(whole),
           " is a column of the table, and an Iceberg predicate compares a column ",
           "with a value, never with another column"
         ),
@@ -271,7 +290,7 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
   }
 
   if (!is.call(e)) {
-    unsupported_filter(paste0(encodeString(deparse1(e), quote = "`"), " is not an expression"), call)
+    unsupported_filter(paste0(as_written(e), " is not an expression"), call)
   }
 
   fn <- deparse1(e[[1L]])
@@ -317,6 +336,12 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
 
   if (fn == "!") {
     inner <- e[[2L]]
+    if (rlang::is_quosure(inner)) {
+      return(translate_filter(
+        call("!", rlang::quo_get_expr(inner)), columns, rlang::quo_get_env(inner),
+        case_sensitive, call, booleans
+      ))
+    }
     # `!flag` on a boolean column keeps the FALSE rows, as in R; the NA rows are
     # dropped either way.
     flag <- if (is.symbol(inner) || is_data_pronoun(inner)) as_column(inner)
@@ -409,8 +434,7 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
     } else {
       unsupported_filter(
         paste0(
-          "neither side of ", encodeString(deparse1(e), quote = "`"),
-          " names a column of the table. Columns are: ",
+          "neither side of ", as_written(e), " names a column of the table. Columns are: ",
           paste(columns, collapse = ", ")
         ),
         call
@@ -444,6 +468,16 @@ translate_filter <- function(e, columns, env, case_sensitive = TRUE,
 #' @noRd
 json_string <- function(x) {
   x <- enc2utf8(as.character(x))
+  bad <- not_text(x)
+  if (length(bad)) {
+    abort(
+      c(
+        paste0(encodeString(x[[bad[[1L]]]], quote = "\""), " is not UTF-8, as text in a table is."),
+        i = "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\")."
+      ),
+      call = user_call()
+    )
+  }
   x <- gsub("\\", "\\\\", x, fixed = TRUE)
   x <- gsub('"', '\\"', x, fixed = TRUE)
   x <- gsub("\b", "\\b", x, fixed = TRUE)
@@ -473,7 +507,8 @@ json_string <- function(x) {
 #' A number written out in full, to the last digit that tells it from its neighbours
 #' @noRd
 json_number <- function(x) {
-  format(x, digits = 17L, scientific = FALSE, trim = TRUE)
+  # Whatever `options(OutDec)` says of numbers that are for people.
+  format(x, digits = 17L, scientific = FALSE, trim = TRUE, decimal.mark = ".")
 }
 
 #' A value to compare with, in the form that predicate.rs reads

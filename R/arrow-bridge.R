@@ -126,11 +126,35 @@ collect_stream <- function(stream, decimal = "double") {
   schema <- stream$get_schema()
   note_decimal_precision(schema, decimal)
   ptype <- collect_ptype(schema, decimal = decimal)
-  if (is.null(ptype)) {
-    return(any_tibble(read_batches(nanoarrow::convert_array_stream(stream))))
+  data <- if (is.null(ptype)) {
+    read_batches(nanoarrow::convert_array_stream(stream))
+  } else {
+    nearest_times(read_batches(nanoarrow::convert_array_stream(stream, to = ptype)), ptype)
   }
-  data <- read_batches(nanoarrow::convert_array_stream(stream, to = ptype))
-  any_tibble(nearest_times(data, ptype))
+  warn_read_as_na()
+  any_tibble(data)
+}
+
+#' Say that a number was read as `NA`, which is how R's integers write their smallest one
+#' @noRd
+warn_read_as_na <- function(call = rlang::caller_env()) {
+  found <- rs_read_as_na()
+  # Without bit64, a `long` is a double, and a double has that number.
+  keep <- found$type_ == "int" | has_integer64()
+  if (!any(keep)) {
+    return(invisible(NULL))
+  }
+  smallest <- c(int = "-2147483648", long = "-9223372036854775808")[found$type_[keep]]
+  columns <- encodeString(found$column[keep], quote = "`")
+  # A field inside a column cannot be filtered on.
+  whole <- columns[!grepl(".", columns, fixed = TRUE)]
+  warn(
+    c(
+      paste0(columns, " holds the number ", smallest, ", which is `NA` in R.", collapse = "\n"),
+      i = if (length(whole)) paste0("The filter is.na(", whole[[1L]], ") finds the rows that have no value at all.")
+    ),
+    call = call
+  )
 }
 
 #' A tibble whose columns keep the names they have in the table, `...` too

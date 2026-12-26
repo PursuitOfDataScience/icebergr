@@ -113,3 +113,34 @@ test_that("handles print their sort order and summary", {
   expect_output(print(tbl), "db.events")
   expect_output(print(icebergr_scan(tbl, ref = "main")), "ref:      main")
 })
+
+test_that("a bound of text is the text, and not a quotation of it", {
+  catalog <- local_directory_catalog()
+  s <- c("a \"b\"", "c\\d", "\u65e5\u672c")
+  tbl <- icebergr_write(catalog, "db.t", tibble::tibble(s = s, l = list("x", "y", "z")))
+  stats <- icebergr_files(tbl)$column_stats[[1L]]
+  expect_equal(stats$column, c("s", "l.element"))
+  expect_equal(stats$lower_bound, c("a \"b\"", "x"))
+  expect_equal(stats$upper_bound, c("\u65e5\u672c", "z"))
+  # What is in a list has bounds, and no counts that would be of its rows.
+  expect_equal(stats$value_count, c(3, NA))
+  expect_equal(stats$null_count, c(0, NA))
+})
+
+test_that("a summary says when anything about the table last changed", {
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data.frame(id = 1L))
+  first <- summary(tbl)$last_updated
+  expect_s3_class(first, "POSIXct")
+  expect_equal(first, icebergr_snapshots(tbl)$timestamp, tolerance = 1e-9)
+  Sys.sleep(0.05)
+  tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
+  expect_gt(as.numeric(summary(tbl)$last_updated), as.numeric(first))
+  # Also of one that has never held a row, and whatever R prints as a decimal mark.
+  none <- icebergr_write(local_directory_catalog(), "db.t", data.frame(id = integer()))
+  expect_output(print(summary(none)), "last commit:    20")
+  withr::local_options(OutDec = ",")
+  big <- summary(tbl)
+  big$total_records <- 1234567
+  expect_silent(out <- utils::capture.output(print(big)))
+  expect_match(out, "records:        1,234,567", all = FALSE, fixed = TRUE)
+})

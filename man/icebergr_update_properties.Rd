@@ -27,6 +27,13 @@ engine-specific settings.
 The keys Iceberg reserves for its own metadata, such as \code{format-version} and
 \code{current-snapshot-id}, are refused; use \code{\link[=icebergr_upgrade_format]{icebergr_upgrade_format()}} for the
 format version.
+
+A property that icebergr does not act on is stored all the same, for the engines that
+do, and a message says so once in a session.
+
+\code{write.metadata.compression-codec = "gzip"} makes the metadata files of a table with
+many snapshots or columns several times smaller. DuckDB has to be told of them:
+\code{iceberg_scan(path, metadata_compression_codec = 'gzip')}.
 }
 \examples{
 warehouse <- tempfile("warehouse")

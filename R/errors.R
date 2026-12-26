@@ -148,6 +148,8 @@ user_call <- function() {
 #' @noRd
 read_batches <- function(code) {
   tryCatch(code, error = function(e) {
+    # What was found before is for nobody now.
+    rs_read_as_na()
     kept <- rs_last_read_error()
     # nanoarrow has errors of its own too, and the one that is kept may be of a
     # stream that something else was reading.

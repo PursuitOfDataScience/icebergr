@@ -103,9 +103,16 @@ pub fn local_path(location: &str) -> PathBuf {
     let path = location
         .strip_prefix("file://")
         .or_else(|| location.strip_prefix("file:"));
-    match path {
-        Some(path) if !path.starts_with('/') => PathBuf::from(format!("/{path}")),
-        path => PathBuf::from(path.unwrap_or(location)),
+    let path = match path {
+        Some(path) if !path.starts_with('/') => format!("/{path}"),
+        path => path.unwrap_or(location).to_string(),
+    };
+    match path.as_bytes() {
+        // file:///C:/dir
+        [b'/', drive, b':', ..] if cfg!(windows) && drive.is_ascii_alphabetic() => {
+            PathBuf::from(&path[1..])
+        }
+        _ => PathBuf::from(path),
     }
 }
 
@@ -220,8 +227,17 @@ impl FileWrite for InPieces {
 // Under some feature combinations `config` is used by no arm.
 #[allow(unused_variables)]
 fn build_backend(backend: Backend, config: &StorageConfig, path: &str) -> Result<Arc<dyn Storage>> {
-    // The backends below share one HTTP transport, which has to be there first.
-    crate::http::prepare();
+    #[cfg(feature = "opendal-storage")]
+    if backend != Backend::Local {
+        // The backends below share one HTTP transport, which has to be there first.
+        crate::http::check().map_err(|e| {
+            Error::new(
+                ErrorKind::Unexpected,
+                "could not set up the HTTP client for object storage",
+            )
+            .with_source(e)
+        })?;
+    }
     match backend {
         Backend::Local => Ok(Arc::new(LocalFsStorage::new())),
         #[cfg(feature = "s3")]
@@ -582,6 +598,17 @@ mod tests {
             assert_eq!(build(&props), Ok(()), "{props:?}");
         }
         assert!(!format!("{factory:?}").contains(&mine.1));
+    }
+
+    #[test]
+    fn a_local_location_is_a_path_however_it_is_spelt() {
+        for location in ["/w/t", "file:/w/t", "file:///w/t", "file://w/t"] {
+            assert_eq!(local_path(location), PathBuf::from("/w/t"), "{location}");
+        }
+        let drive = if cfg!(windows) { "C:/w" } else { "/C:/w" };
+        for location in ["file:/C:/w", "file:///C:/w"] {
+            assert_eq!(local_path(location), PathBuf::from(drive), "{location}");
+        }
     }
 
     #[test]

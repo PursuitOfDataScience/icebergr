@@ -51,12 +51,15 @@ ascending, last for descending): \code{c("day", "desc(amount, nulls = 'first')")
 
 \item{types}{A named character vector of Iceberg types for columns whose type
 R cannot express, overriding what is inferred from \code{data}:
-\code{c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")}.}
+\code{c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")}. A field inside a column is named with the column:
+\code{"place.lat"} in a struct, \code{"tags.element"} in a list, \code{"scores.key"} and
+\code{"scores.value"} in a map.}
 
-\item{required}{Names of columns that may never be \code{NA}. An append with an
-\code{NA} there is refused before anything is written.}
+\item{required}{Names of columns, or of fields inside them, that may never be
+\code{NA}. An append with an \code{NA} there is refused before anything is written.}
 
-\item{doc}{A named character vector of column documentation.}
+\item{doc}{A named character vector of documentation for columns, or for fields
+inside them.}
 
 \item{format_version}{The Iceberg table format version, \code{2} (the default) or
 \code{1} for older readers.}

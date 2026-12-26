@@ -15,7 +15,8 @@
 An \code{icebergr_table_summary}, a list printed as a short report:
 \code{table}, \code{location}, \code{format_version}, \code{snapshot_id}, \code{snapshots},
 \code{total_records}, \code{data_files}, \code{delete_files}, \code{total_size_bytes},
-\code{partitioned_by}, \code{sorted_by}, \code{properties} and \code{last_updated}.
+\code{partitioned_by}, \code{sorted_by}, \code{properties} and \code{last_updated}, the time of the
+last commit of any kind.
 }
 \description{
 Everything here comes from the table's metadata and its current snapshot's

@@ -29,7 +29,8 @@ says so.
 
 A \code{memory} catalog only forgets the registration. A \code{directory} catalog has
 no registration to forget, since the table is its directory, so it needs
-\code{purge = TRUE}.
+\code{purge = TRUE}. It then also deletes the files that expired snapshots and failed
+writes have left in the directory, and names whatever is not Iceberg's and stays.
 }
 \examples{
 warehouse <- tempfile("warehouse")

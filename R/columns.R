@@ -99,6 +99,16 @@ each_column <- function(x, path, call, f) {
       call = call
     )
   }
+  unread <- not_text(fields)
+  if (length(unread)) {
+    abort(
+      c(
+        paste0("The name of column ", unread[[1L]], " of ", of, " is not UTF-8."),
+        i = "Convert it first, for example with iconv(names(x), \"latin1\", \"UTF-8\")."
+      ),
+      call = call
+    )
+  }
   twice <- unique(fields[duplicated(fields)])
   if (length(twice)) {
     abort(
@@ -138,7 +148,8 @@ is_bytes <- function(x) {
 column_schema <- function(x, path, call) {
   x <- known_column(x, path, call)
   if (is.data.frame(x)) {
-    return(nanoarrow::na_struct(each_column(x, path, call, column_schema)))
+    # As every other column, and not as nanoarrow has it, which is for a whole data frame.
+    return(nanoarrow::na_struct(each_column(x, path, call, column_schema), nullable = TRUE))
   }
   if (is.list(x)) {
     if (is_bytes(x)) {
@@ -211,7 +222,20 @@ column_array <- function(x, path, call) {
     # Iceberg has no order for labels to have.
     class(x) <- "factor"
   }
-  nanoarrow::as_nanoarrow_array(x)
+  tryCatch(nanoarrow::as_nanoarrow_array(x), error = function(e) {
+    # Text that is marked as bytes, which has no characters until somebody says what
+    # they are. Text that says it is UTF-8 and is not, align.rs finds.
+    text <- if (is.factor(x)) as.character(x) else x
+    bad <- if (is.character(text)) not_text(text)
+    if (!length(bad)) stop(e)
+    abort(
+      c(
+        paste0("Column `", path, "` holds text that is not UTF-8", in_row(path, bad[[1L]]), "."),
+        i = "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\")."
+      ),
+      call = call
+    )
+  })
 }
 
 #' A vector without its class, or any other attribute
@@ -235,7 +259,7 @@ micros_array <- function(micros, schema) {
 
 #' @noRd
 struct_array <- function(columns, rows) {
-  schema <- nanoarrow::na_struct(lapply(columns, nanoarrow::infer_nanoarrow_schema))
+  schema <- nanoarrow::na_struct(lapply(columns, nanoarrow::infer_nanoarrow_schema), nullable = TRUE)
   nanoarrow::nanoarrow_array_modify(
     nanoarrow::nanoarrow_array_init(schema),
     list(length = rows, null_count = 0L, buffers = list(NULL), children = columns)

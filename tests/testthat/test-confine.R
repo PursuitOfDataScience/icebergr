@@ -184,3 +184,60 @@ test_that("a warehouse that is a name, not a directory, does not confine", {
     "reached the catalog"
   )
 })
+
+test_that("a local path is found in every way that it is written", {
+  for (address in c("/w/t.json", "file:/w/t.json", "file:///w/t.json", "file://localhost/w/t.json", "FILE:///w/t.json")) {
+    expect_equal(local_path(address, windows = FALSE), "/w/t.json", info = address)
+    expect_true(is_local_dir(address), info = address)
+  }
+  for (address in c("C:/w/t.json", "file:/C:/w/t.json", "file:///C:/w/t.json", "file://localhost/C:/w/t.json")) {
+    expect_equal(local_path(address, windows = TRUE), "C:/w/t.json", info = address)
+  }
+  # Another computer's file is not this one's.
+  expect_equal(local_path("file://host/w", windows = FALSE), "//host/w")
+  expect_equal(local_path("s3://bucket/file:/w", windows = FALSE), "s3://bucket/file:/w")
+})
+
+test_that("a metadata file can be registered by its file: address, as Java writes it", {
+  warehouse <- withr::local_tempdir("warehouse")
+  directory <- icebergr_catalog("directory", warehouse = warehouse)
+  tbl <- icebergr_write(directory, "db.t", data.frame(id = 1:3))
+  path <- tbl$metadata_location
+  slash <- if (!startsWith(path, "/")) "/"
+  for (scheme in c("file:", "file://")) {
+    catalog <- icebergr_catalog("memory", warehouse = warehouse)
+    icebergr_create_namespace(catalog, "db")
+    again <- icebergr_register_table(catalog, "db.t", paste0(scheme, slash, path))
+    expect_equal(icebergr_collect(again)$id, 1:3)
+    expect_equal(again$metadata_location, path)
+    # The table's directory, whose newest file is found.
+    icebergr_drop_table(catalog, "db.t")
+    again <- icebergr_register_table(catalog, "db.t", paste0(scheme, slash, dirname(dirname(path))))
+    expect_equal(again$metadata_location, path)
+  }
+  outside <- icebergr_catalog("memory", warehouse = withr::local_tempdir("elsewhere"))
+  icebergr_create_namespace(outside, "db")
+  expect_error(icebergr_register_table(outside, "db.t", paste0("file://", slash, path)), "outside the catalog's warehouse")
+  expect_error(icebergr_register_table(outside, "db.t", "file:///no/such/v1.metadata.json"), "No metadata file")
+})
+
+test_that("a warehouse with the name of a directory here is still a name", {
+  local_offline_rest()
+  withr::local_dir(withr::local_tempdir())
+  dir.create("analytics")
+  catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com", warehouse = "analytics")
+  metadata <- withr::local_tempfile(fileext = ".metadata.json")
+  writeLines("{}", metadata)
+  sent <- NULL
+  local_mocked_bindings(rs_register_table = function(ptr, namespace, name, location, ...) {
+    sent <<- location
+    stop("reached the catalog")
+  })
+  expect_error(icebergr_register_table(catalog, "db.events", metadata), "reached the catalog")
+  # A server that has locations with a scheme gets one, if that is what it was given.
+  path <- as_iceberg_location(normalizePath(metadata))
+  expect_equal(sent, path)
+  address <- paste0("file://", if (!startsWith(path, "/")) "/", path)
+  expect_error(icebergr_register_table(catalog, "db.events", address), "reached the catalog")
+  expect_equal(sent, address)
+})

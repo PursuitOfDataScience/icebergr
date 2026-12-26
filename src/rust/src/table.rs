@@ -16,9 +16,9 @@ use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
-    FormatVersion, NestedField, NestedFieldRef, NullOrder, PrimitiveType, Schema,
+    FormatVersion, ListType, MapType, NestedFieldRef, NullOrder, PrimitiveType, Schema,
     SchemaRef as IcebergSchemaRef, SnapshotRetention, SortDirection, SortField, SortOrder,
-    TableMetadata, Transform, Type, UnboundPartitionField, UnboundPartitionSpec,
+    StructType, TableMetadata, Transform, Type, UnboundPartitionField, UnboundPartitionSpec,
 };
 use iceberg::table::Table;
 use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
@@ -290,15 +290,7 @@ pub fn iceberg_schema(
     version: FormatVersion,
 ) -> RResult<Schema> {
     let fields = arrow.fields().iter().map(|field| {
-        let chosen = overrides
-            .get(field.name())
-            .is_some_and(|o| o.field_type.is_some());
-        let data_type = if chosen {
-            // Whichever it is, the user's takes its place below.
-            DataType::Boolean
-        } else {
-            storable(field.data_type(), field.name(), false, version)?
-        };
+        let data_type = storable(field.data_type(), field.name(), overrides, version)?;
         Ok(field.as_ref().clone().with_data_type(data_type))
     });
     let arrow = ArrowSchema::new(fields.collect::<RResult<Vec<_>>>()?);
@@ -309,22 +301,42 @@ pub fn iceberg_schema(
 
 /// The Arrow type that holds every value of `ty` and that iceberg-rust has an Iceberg type for.
 ///
-/// `path` is the column, or the field of one that it is `inside` of, which `types` does not
-/// reach.
-fn storable(ty: &DataType, path: &str, inside: bool, version: FormatVersion) -> RResult<DataType> {
+/// `path` is the name of the column, or of the field inside one as Iceberg gives it: `s.x`,
+/// `l.element`, `m.key` or `m.value`.
+fn storable(
+    ty: &DataType,
+    path: &str,
+    overrides: &HashMap<String, ColumnOverride>,
+    version: FormatVersion,
+) -> RResult<DataType> {
+    if let Some(chosen) = overrides.get(path).and_then(|o| o.field_type.as_ref()) {
+        let (what, inside) = match ty {
+            DataType::Struct(fields) => ("columns", fields.first().map_or("", |f| f.name())),
+            DataType::Map(..) => ("pairs", "value"),
+            DataType::Union(..) => ("", ""),
+            ty if ty.is_nested() => ("lists", "element"),
+            _ => ("", ""),
+        };
+        if !what.is_empty() {
+            return Err(RError::new(format!(
+                "column {path:?} cannot be {chosen:?}: it holds {what}.\n\
+                 Name a field inside it, as in `types = c(\"{path}.{inside}\" = {chosen:?})`."
+            )));
+        }
+        // Whichever it is, `apply_overrides()` puts the user's in its place.
+        return Ok(DataType::Boolean);
+    }
     let within = |field: &FieldRef, name: &str| -> RResult<FieldRef> {
-        let data_type = storable(field.data_type(), &format!("{path}.{name}"), true, version)?;
+        let path = format!("{path}.{name}");
+        let data_type = storable(field.data_type(), &path, overrides, version)?;
         Ok(Arc::new(field.as_ref().clone().with_data_type(data_type)))
     };
     let refuse = |what: &str, types: &str| {
-        let error = RError::new(format!("column {path:?} {what}."));
-        Err(if inside {
-            error.with_line("Convert it first.")
-        } else {
-            error.with_line(format!(
+        Err(
+            RError::new(format!("column {path:?} {what}.")).with_line(format!(
                 "Convert it first, or say what to store it as, with {types}."
-            ))
-        })
+            )),
+        )
     };
     let spelled = |ty: &str| format!("`types = c({path:?} = {ty:?})`");
     Ok(match ty {
@@ -395,8 +407,10 @@ fn storable(ty: &DataType, path: &str, inside: bool, version: FormatVersion) -> 
                 &spelled("string"),
             );
         }
-        DataType::Dictionary(_, values) => storable(values, path, inside, version)?,
-        DataType::RunEndEncoded(_, values) => storable(values.data_type(), path, inside, version)?,
+        DataType::Dictionary(_, values) => storable(values, path, overrides, version)?,
+        DataType::RunEndEncoded(_, values) => {
+            storable(values.data_type(), path, overrides, version)?
+        }
         DataType::List(element)
         | DataType::LargeList(element)
         | DataType::FixedSizeList(element, _)
@@ -421,7 +435,7 @@ fn storable(ty: &DataType, path: &str, inside: bool, version: FormatVersion) -> 
     })
 }
 
-/// Apply `overrides` to the top-level fields of `schema`.
+/// Apply `overrides` to the fields of `schema`, those inside its columns too.
 ///
 /// Field ids are kept, so this happens after they were assigned and before the
 /// schema reaches the catalog.
@@ -429,47 +443,61 @@ fn apply_overrides(schema: Schema, overrides: &HashMap<String, ColumnOverride>) 
     if overrides.is_empty() {
         return Ok(schema);
     }
-    let fields = schema.as_struct().fields();
-    for name in overrides.keys() {
-        if !fields.iter().any(|f| &f.name == name) {
-            let mut have: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
-            have.sort_unstable();
-            return Err(RError::new(format!(
-                "cannot set the type, requiredness or doc of {name:?}: the data has no such \
-                 column.\nColumns are: {}",
-                have.join(", ")
-            )));
-        }
+    let mut seen = Vec::new();
+    let fields = schema.as_struct().fields().iter();
+    let rebuilt = fields
+        .map(|f| override_field(f, f.name.clone(), overrides, &mut seen))
+        .collect::<RResult<Vec<_>>>()?;
+    if let Some(name) = overrides.keys().find(|name| !seen.contains(name)) {
+        return Err(RError::new(format!(
+            "cannot set the type, requiredness or doc of {name:?}: the data has no such \
+             column.\nColumns are: {}",
+            seen.join(", ")
+        )));
     }
-    let rebuilt: Vec<NestedFieldRef> = fields
-        .iter()
-        .map(|f| -> RResult<NestedFieldRef> {
-            let Some(o) = overrides.get(&f.name) else {
-                return Ok(f.clone());
-            };
-            let field_type = match &o.field_type {
-                Some(t) => Type::Primitive(parse_primitive(t)?),
-                None => (*f.field_type).clone(),
-            };
-            let required = o.required.unwrap_or(f.required);
-            let mut field = NestedField::new(f.id, f.name.clone(), field_type, required);
-            match &o.doc {
-                Some(d) => field = field.with_doc(d),
-                None => {
-                    if let Some(d) = &f.doc {
-                        field = field.with_doc(d);
-                    }
-                }
-            }
-            Ok(Arc::new(field))
-        })
-        .collect::<RResult<_>>()?;
     Schema::builder()
         .with_schema_id(schema.schema_id())
         .with_identifier_field_ids(schema.identifier_field_ids())
         .with_fields(rebuilt)
         .build()
         .map_err(|e| ctx("could not apply the column types", e))
+}
+
+/// The field that is called `path` with its override and those of the fields inside it, whose
+/// names are added to `seen`.
+fn override_field(
+    field: &NestedFieldRef,
+    path: String,
+    overrides: &HashMap<String, ColumnOverride>,
+    seen: &mut Vec<String>,
+) -> RResult<NestedFieldRef> {
+    seen.push(path.clone());
+    let mut inside = |f: &NestedFieldRef| {
+        let path = format!("{path}.{}", f.name);
+        override_field(f, path, overrides, seen)
+    };
+    let own = overrides.get(&path);
+    let mut new = field.as_ref().clone();
+    new.field_type = Box::new(match own.and_then(|o| o.field_type.as_ref()) {
+        Some(chosen) => Type::Primitive(parse_primitive(chosen)?),
+        None => match field.field_type.as_ref() {
+            Type::Struct(s) => {
+                let fields = s.fields().iter().map(inside);
+                Type::Struct(StructType::new(fields.collect::<RResult<_>>()?))
+            }
+            Type::List(l) => Type::List(ListType::new(inside(&l.element_field)?)),
+            Type::Map(m) => {
+                let key = inside(&m.key_field)?;
+                Type::Map(MapType::new(key, inside(&m.value_field)?))
+            }
+            other => other.clone(),
+        },
+    });
+    if let Some(own) = own {
+        new.required = own.required.unwrap_or(field.required);
+        new.doc = own.doc.clone().or(new.doc);
+    }
+    Ok(Arc::new(new))
 }
 
 /// The id of the top-level column `name`, or an error listing the columns.
@@ -1132,11 +1160,12 @@ mod tests {
                 said.starts_with("column \"x\" ") && said.contains(advice),
                 "{said}"
             );
-            // `types` does not reach into a column.
+            // `types` reaches into a column.
             let inside = Struct(Fields::from(vec![Field::new("a", ty.clone(), true)]));
             let said = as_iceberg(inside, FormatVersion::V2).unwrap_err();
             assert!(
-                said.starts_with("column \"x.a\" ") && !said.contains("types"),
+                said.starts_with("column \"x.a\" ")
+                    && said.contains(&advice.replace("\"x\"", "\"x.a\"")),
                 "{said}"
             );
 

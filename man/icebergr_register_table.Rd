@@ -15,7 +15,7 @@ icebergr_register_table(catalog, table, metadata_location, confine = TRUE)
 one metadata file in it. Given a directory, the metadata file with the
 highest version is used, which is the table's current state. A location in
 object storage, such as \code{"s3://bucket/db/events/metadata/..."}, has to name
-the file. A local path has to exist.}
+the file. A local path has to exist, and may start with \verb{file:}, as Java writes it.}
 
 \item{confine}{Whether to require \code{metadata_location} to sit inside the
 catalog's own \code{warehouse}. \code{TRUE} (the default) refuses anything outside

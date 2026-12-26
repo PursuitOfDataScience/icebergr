@@ -16,18 +16,6 @@ new_icebergr_table <- function(ptr, catalog) {
   )
 }
 
-#' @noRd
-check_table <- function(x, arg = "tbl", call = rlang::caller_env()) {
-  if (!inherits(x, "icebergr_table")) {
-    abort(
-      paste0("`", arg, "` must be a table opened with `icebergr_table()`."),
-      call = call
-    )
-  }
-  check_live_ptr(x$ptr, "table", call = call, revivable = !is.null(x$catalog$recipe))
-  invisible(NULL)
-}
-
 # The table to use: `x` itself, or a reopened copy when its pointer did not
 # survive serialisation.
 #
@@ -46,19 +34,17 @@ live_table <- function(x, arg = "tbl", call = rlang::caller_env()) {
   if (!ptr_is_dead(x$ptr)) {
     return(x)
   }
-  revived <- tryCatch(revive_table(x), error = function(e) NULL)
-  if (is.null(revived)) {
-    check_table(x, arg = arg, call = call)
+  if (is.null(x$catalog$recipe) || is.null(x$ident)) {
+    check_live_ptr(x$ptr, "table", call = call)
   }
-  revived
+  tryCatch(revive_table(x), error = function(e) {
+    check_live_ptr(x$ptr, "table", call = call, why = e)
+  })
 }
 
 #' @noRd
 revive_table <- function(x) {
   catalog <- revive_catalog(x$catalog)
-  if (is.null(catalog) || is.null(x$ident)) {
-    return(NULL)
-  }
   n <- length(x$ident)
   namespace <- x$ident[-n]
   name <- x$ident[[n]]
@@ -453,7 +439,8 @@ icebergr_manifests <- function(tbl, snapshot_id = NULL) {
 #'
 #' A `memory` catalog only forgets the registration. A `directory` catalog has
 #' no registration to forget, since the table is its directory, so it needs
-#' `purge = TRUE`.
+#' `purge = TRUE`. It then also deletes the files that expired snapshots and failed
+#' writes have left in the directory, and names whatever is not Iceberg's and stays.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -468,7 +455,21 @@ icebergr_drop_table <- function(catalog, table, purge = FALSE) {
   catalog <- live_catalog(catalog)
   check_bool(purge, "purge")
   ident <- parse_identifier(table)
-  rs_drop_table(catalog$ptr, ident$namespace, ident$name, purge)
+  left <- rs_drop_table(catalog$ptr, ident$namespace, ident$name, purge)
+  if (length(left)) {
+    shown <- utils::head(left, 5L)
+    rlang::inform(c(
+      paste0(
+        "Table ", table, " is gone, and ", length(left), " file(s) in its directory are not: ",
+        paste(encodeString(shown, quote = "\""), collapse = ", "),
+        if (length(left) > length(shown)) paste(" and", length(left) - length(shown), "more"), "."
+      ),
+      i = paste(
+        "They are not Iceberg's, or its data, which `gc.enabled = false` keeps. A new table can",
+        "have this name once they are moved or deleted."
+      )
+    ))
+  }
   invisible(catalog)
 }
 
@@ -620,7 +621,8 @@ print.icebergr_table <- function(x, ...) {
 #' @return An `icebergr_table_summary`, a list printed as a short report:
 #'   `table`, `location`, `format_version`, `snapshot_id`, `snapshots`,
 #'   `total_records`, `data_files`, `delete_files`, `total_size_bytes`,
-#'   `partitioned_by`, `sorted_by`, `properties` and `last_updated`.
+#'   `partitioned_by`, `sorted_by`, `properties` and `last_updated`, the time of the
+#'   last commit of any kind.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -633,7 +635,8 @@ summary.icebergr_table <- function(object, ...) {
   summary <- if (is.null(current)) "{}" else snaps$summary[match(current, snaps$snapshot_id)]
   partitions <- rs_table_partitions(tbl$ptr, FALSE)
   sort <- rs_table_sort_order(tbl$ptr)
-  log <- rs_table_history(tbl$ptr)
+  # Not the last snapshot, which a change of properties or columns does not make.
+  updated <- rs_table_metadata_log(tbl$ptr)$timestamp_ms
   structure(
     list(
       table = paste(rs_table_identifier(tbl$ptr), collapse = "."),
@@ -652,9 +655,7 @@ summary.icebergr_table <- function(object, ...) {
       },
       sorted_by = if (length(sort$source_name)) paste(sort$source_name, sort$direction) else character(),
       properties = length(rs_table_properties(tbl$ptr)$name),
-      last_updated = if (length(log$timestamp_ms)) {
-        as.POSIXct(max(log$timestamp_ms) / 1000, origin = "1970-01-01", tz = "UTC")
-      }
+      last_updated = as.POSIXct(updated[[length(updated)]] / 1000, origin = "1970-01-01", tz = "UTC")
     ),
     class = "icebergr_table_summary"
   )
@@ -662,7 +663,12 @@ summary.icebergr_table <- function(object, ...) {
 
 #' @export
 print.icebergr_table_summary <- function(x, ...) {
-  num <- function(v) if (is.null(v) || is.na(v)) "unknown" else format(v, big.mark = ",", scientific = FALSE)
+  num <- function(v) {
+    if (is.null(v) || is.na(v)) {
+      return("unknown")
+    }
+    format(v, big.mark = ",", decimal.mark = ".", scientific = FALSE)
+  }
   cat("<icebergr_table_summary> ", x$table, "\n", sep = "")
   cat("  location:       ", x$location, "\n", sep = "")
   cat("  format:         v", x$format_version, "\n", sep = "")
@@ -677,8 +683,6 @@ print.icebergr_table_summary <- function(x, ...) {
   cat("  partitioned by: ", if (length(x$partitioned_by)) paste(x$partitioned_by, collapse = ", ") else "<unpartitioned>", "\n", sep = "")
   cat("  sorted by:      ", if (length(x$sorted_by)) paste(x$sorted_by, collapse = ", ") else "<unsorted>", "\n", sep = "")
   cat("  properties:     ", x$properties, "\n", sep = "")
-  if (!is.null(x$last_updated)) {
-    cat("  last commit:    ", format(x$last_updated, "%Y-%m-%d %H:%M:%S UTC", tz = "UTC"), "\n", sep = "")
-  }
+  cat("  last commit:    ", format(x$last_updated, "%Y-%m-%d %H:%M:%S UTC", tz = "UTC"), "\n", sep = "")
   invisible(x)
 }

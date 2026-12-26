@@ -177,3 +177,74 @@ test_that("the warehouse has to be a local directory", {
   expect_error(icebergr_catalog("directory"), "`warehouse` is required")
   expect_error(icebergr_catalog("directory", warehouse = file.path(tempdir(), "nope-not-here")), "does not exist")
 })
+
+test_that("the warehouse can be written as a file: address, and not as a remote one", {
+  warehouse <- withr::local_tempdir()
+  path <- as_iceberg_location(normalizePath(warehouse))
+  # A drive letter has no slash before it.
+  address <- paste0("file://", if (!startsWith(path, "/")) "/", path)
+  for (type in c("directory", "memory")) {
+    catalog <- icebergr_catalog(type, warehouse = address)
+    expect_equal(catalog$warehouse, path)
+    tbl <- icebergr_write(catalog, paste0(type, ".t"), data.frame(id = 1:3))
+    expect_equal(icebergr_collect(tbl)$id, 1:3)
+    expect_true(dir.exists(file.path(warehouse, type, "t")))
+    for (remote in c("s3://bucket/warehouse", "https://host/warehouse")) {
+      err <- expect_error(icebergr_catalog(type, warehouse = remote), "in a local directory, which")
+      expect_match(conditionMessage(err), "\"rest\" or \"glue\" catalog", fixed = TRUE)
+    }
+  }
+})
+
+test_that("purge removes what expired snapshots and failed writes left", {
+  catalog <- local_directory_catalog()
+  data <- data.frame(id = 1:3)
+  tbl <- icebergr_append(icebergr_write(catalog, "db.t", data), data)
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
+  dir <- file.path(catalog$warehouse, "db", "t")
+  # As a process that was killed leaves them, and as Hadoop writes its checksums.
+  file.copy(parquet_files(catalog)[[1L]], file.path(dir, "data", "left-behind.parquet"))
+  writeLines("x", file.path(dir, "data", ".left-behind.parquet.crc"))
+  expect_no_message(icebergr_drop_table(catalog, "db.t", purge = TRUE))
+  expect_false(dir.exists(dir))
+  tbl <- icebergr_write(catalog, "db.t", data)
+  expect_equal(icebergr_collect(tbl)$id, 1:3)
+})
+
+test_that("purge leaves what is not Iceberg's, and names it", {
+  catalog <- local_directory_catalog()
+  data <- data.frame(id = 1:3)
+  icebergr_write(catalog, "db.t", data)
+  dir <- file.path(catalog$warehouse, "db", "t")
+  writeLines("mine", file.path(dir, "notes.txt"))
+  expect_message(
+    icebergr_drop_table(catalog, "db.t", purge = TRUE),
+    "Table db.t is gone, and 1 file.* in its directory are not: \".*/db/t/notes.txt\""
+  )
+  expect_equal(list.files(dir, recursive = TRUE), "notes.txt")
+  expect_false(icebergr_table_exists(catalog, "db.t"))
+  # A new table is not made on top of it.
+  err <- expect_error(icebergr_write(catalog, "db.t", data), "is there already and holds \"notes.txt\"")
+  expect_equal(list.files(dir, recursive = TRUE), "notes.txt")
+  file.remove(file.path(dir, "notes.txt"))
+  expect_no_error(icebergr_write(catalog, "db.t", data))
+})
+
+test_that("a table that keeps its data keeps it through a purge", {
+  catalog <- local_directory_catalog()
+  icebergr_write(catalog, "db.t", data.frame(id = 1:3), properties = c("gc.enabled" = "false"))
+  files <- parquet_files(catalog)
+  expect_length(files, 1L)
+  expect_message(icebergr_drop_table(catalog, "db.t", purge = TRUE), "gc.enabled = false")
+  expect_equal(parquet_files(catalog), files)
+  expect_false(icebergr_table_exists(catalog, "db.t"))
+})
+
+test_that("a name that no directory can have is refused as one", {
+  catalog <- local_directory_catalog()
+  long <- strrep("n", 256)
+  expect_error(icebergr_write(catalog, paste0("db.", long), data.frame(id = 1L)), "a name of 256 bytes is too long")
+  expect_error(icebergr_create_namespace(catalog, long), "a name of 256 bytes is too long")
+  # In bytes, as the file system counts, and not in characters.
+  expect_error(icebergr_create_namespace(catalog, strrep("\u65e5", 86)), "a name of 258 bytes")
+})

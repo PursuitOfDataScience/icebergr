@@ -84,3 +84,58 @@ test_that("pronouns and injection work through filter()", {
   got <- dplyr::collect(dplyr::filter(tbl, id > !!id))
   expect_equal(sort(got$id), 1006:1010)
 })
+
+test_that("a function hands a column on with {{ }}", {
+  tbl <- local_fixture_table(rows = 10)
+  above <- function(x, column, cutoff) dplyr::filter(x, {{ column }} > cutoff)
+  within <- function(x, column, set) dplyr::filter(x, {{ column }} %in% set)
+  known <- function(x, column) dplyr::filter(x, !is.na({{ column }}))
+  not <- function(x, condition) dplyr::filter(x, !{{ condition }})
+  both <- function(x, condition) dplyr::filter(x, {{ condition }}, id < 1009)
+  ids <- function(x) sort(dplyr::pull(x, id))
+  # Neither function has a variable of the table's name, and `cutoff` is not the caller's.
+  cutoff <- 0
+  expect_equal(ids(above(tbl, id, 1005)), 1006:1010)
+  expect_equal(ids(above(tbl, .data$id, 1005)), 1006:1010)
+  expect_equal(ids(within(tbl, id, c(2, 1003))), c(2, 1003))
+  expect_equal(ids(known(tbl, event)), c(1:10, 1001:1010))
+  expect_equal(ids(not(tbl, id > 3)), 1:3)
+  from <- 1006
+  expect_equal(ids(both(tbl, id >= from)), 1006:1008)
+  # What is printed is what the caller wrote.
+  expect_output(print(both(tbl, id >= from)), "id >= from & id < 1009", fixed = TRUE)
+  err <- expect_error(above(tbl, amount * 2, 1), class = "icebergr_unsupported_filter")
+  expect_match(conditionMessage(err), "neither side of `amount * 2 > cutoff`", fixed = TRUE)
+})
+
+test_that("pull(name = ) keeps names and values together, and takes a column in any form", {
+  catalog <- local_directory_catalog()
+  d <- data.frame(k = sprintf("k%03d", 1:300), v = 1:300, g = rep(1:3, 100))
+  tbl <- icebergr_write(catalog, "db.t", d, partition_by = "g")
+  want <- stats::setNames(d$v, d$k)
+  expect_equal(dplyr::pull(tbl, v, name = k)[d$k], want)
+  expect_equal(dplyr::pull(tbl, v, name = "k")[d$k], want)
+  named <- function(x, value, name) dplyr::pull(x, {{ value }}, name = {{ name }})
+  expect_equal(named(tbl, v, k)[d$k], want)
+  self <- dplyr::pull(tbl, v, name = v)
+  expect_equal(unname(self), as.integer(names(self)))
+  expect_null(names(dplyr::pull(tbl, v)))
+  expect_error(dplyr::pull(tbl, v, name = nope), "nope")
+})
+
+test_that("count() takes its groups and weights as dplyr does", {
+  catalog <- local_directory_catalog()
+  d <- data.frame(g = c("a", "b", "a", NA), h = c(1L, 1L, 2L, 2L), amount = c(1.5, 2, 3, 4))
+  tbl <- icebergr_write(catalog, "db.t", d)
+  same <- function(got, want) expect_equal(as.data.frame(got), as.data.frame(want))
+  same(dplyr::count(tbl, g, wt = amount), dplyr::count(d, g, wt = amount))
+  same(dplyr::count(tbl, g, wt = amount * 2), dplyr::count(d, g, wt = amount * 2))
+  rate <- 3
+  same(dplyr::count(tbl, g, h, wt = amount * rate + h), dplyr::count(d, g, h, wt = amount * rate + h))
+  same(dplyr::count(tbl, wt = amount), dplyr::count(d, wt = amount))
+  by <- function(x, group, weight) dplyr::count(x, {{ group }}, wt = {{ weight }}, name = "total")
+  same(by(tbl, g, amount), by(d, g, amount))
+  same(by(tbl, h, amount / 2), by(d, h, amount / 2))
+  expect_error(dplyr::count(tbl, g, wt = nope), "no column named `nope`")
+  expect_error(dplyr::count(tbl, h > 1), "groups by columns only")
+})

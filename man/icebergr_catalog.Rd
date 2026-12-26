@@ -35,7 +35,7 @@ processes appending to one table can each commit the same version; see
 
 \item{uri}{Catalog URI. Required for \code{type = "rest"}, ignored otherwise.}
 
-\item{warehouse}{Warehouse location. A directory for \code{type = "memory"} and
+\item{warehouse}{Warehouse location. A local directory for \code{type = "memory"} and
 \code{type = "directory"}; for REST catalogs, the warehouse name or location the
 server expects.}
 

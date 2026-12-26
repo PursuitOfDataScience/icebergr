@@ -39,6 +39,13 @@ test_that("every type and every way to partition reads the same elsewhere", {
   }
   put("db.v1", data.frame(id = 1:3, g = c("a", "b", NA)), partition_by = "g", format_version = 1)
   put("db.zipped", data.frame(id = 1:3), properties = c("write.metadata.compression-codec" = "gzip"))
+  put("db.nested", tibble::tibble(
+    id = 1:3,
+    s = tibble::tibble(x = c(1.5, NA, 2), t = tibble::tibble(y = c("a", NA, "c"))),
+    l = list(c("a", "b"), character(), NULL),
+    # No NULL here: PyIceberg reads one as an empty list, whoever wrote it.
+    ls = list(data.frame(n = 1:2), data.frame(n = 3L), data.frame(n = 4:6))
+  ), types = c("s.x" = "float", "ls.element.n" = "long"), doc = c("s.t.y" = "a letter"))
 
   expect_engines_agree(catalog$warehouse, tables)
 })
@@ -48,6 +55,36 @@ test_that("a table that was changed after its first rows reads the same elsewher
   tbl <- icebergr_write(catalog, "db.grown", data.frame(id = 1:2, old = c("a", "b")))
   tbl <- icebergr_update_schema(tbl, add = data.frame(new = double()), drop = "old")
   tbl <- icebergr_append(tbl, data.frame(id = 3L, new = 0.5))
-  tables <- list(db.grown = data.frame(id = 1:3, new = c(NA, NA, 0.5)))
+  more <- tibble::tibble(id = 4L, new = 1, place = tibble::tibble(lat = 1.5))
+  icebergr_append(tbl, more, evolve = TRUE)
+  tables <- list(db.grown = tibble::tibble(id = 1:4, new = c(NA, NA, 0.5, 1), lat = c(NA, NA, NA, 1.5)))
+  # A struct that is null is one null, not a struct of them.
+  tables$db.grown$place <- ifelse(is.na(tables$db.grown$lat), NA, "{lat: 1.5}")
+  tables$db.grown$lat <- NULL
   expect_engines_agree(catalog$warehouse, tables)
+})
+
+test_that("the table's settings are those of its Parquet files", {
+  python <- Sys.getenv("ICEBERGR_TEST_PYTHON")
+  skip_if(!nzchar(python), "ICEBERGR_TEST_PYTHON names no Python")
+  catalog <- local_directory_catalog()
+  data <- data.frame(id = seq_len(20000), x = seq_len(20000) / 8)
+  looked <- function(...) {
+    name <- paste0("db.", basename(tempfile("t")))
+    tbl <- icebergr_write(catalog, name, data, ...)
+    file <- sub("^file://", "", icebergr_files(tbl)$file_path)
+    code <- paste(
+      "import sys, pyarrow.parquet as pq; m = pq.ParquetFile(sys.argv[1]).metadata;",
+      "c = m.row_group(0).column(0);",
+      "print(m.num_row_groups, c.compression, c.has_dictionary_page)"
+    )
+    system2(python, c("-I", "-c", shQuote(code), shQuote(file)), stdout = TRUE)
+  }
+  expect_equal(looked(), "1 ZSTD True")
+  small <- looked(properties = c(
+    "write.parquet.row-group-size-bytes" = "65536", "write.parquet.compression-codec" = "gzip"
+  ))
+  expect_match(small, "^[1-9][0-9]* GZIP True$")
+  expect_gt(as.integer(sub(" .*", "", small)), 1L)
+  expect_match(looked(compression = "snappy", properties = c("write.parquet.compression-codec" = "gzip")), "SNAPPY")
 })

@@ -226,9 +226,7 @@ icebergr_scan <- function(tbl,
 
   # A quosure, so the filter keeps the environment it was written in, and the
   # rlang operators (`!!`, `.data`, `.env`) work as they do in dplyr.
-  filter_quo <- rlang::enquo(filter)
-  filter_expr <- rlang::quo_get_expr(filter_quo)
-  filter_env <- rlang::quo_get_env(filter_quo)
+  filter <- rlang::enquo(filter)
 
   # The schema *of the state being read*. Iceberg keeps a schema per snapshot,
   # so a table that has been evolved has more than one, and both `select` and
@@ -241,7 +239,7 @@ icebergr_scan <- function(tbl,
   # Read only when something needs it, so an unfiltered whole-table scan still
   # crosses into Rust exactly once, at collect().
   historical <- if (is.null(branch)) snapshot
-  schema <- if (!is.null(select) || !is.null(filter_expr)) {
+  schema <- if (!is.null(select) || !rlang::quo_is_null(filter)) {
     read_schema(tbl, historical)
   }
   available <- schema$name
@@ -336,9 +334,9 @@ icebergr_scan <- function(tbl,
   }
 
   filter_tree <- NULL
-  if (!is.null(filter_expr)) {
+  if (!rlang::quo_is_null(filter)) {
     filter_tree <- translate_filter(
-      filter_expr, available, filter_env,
+      filter, available, rlang::quo_get_env(filter),
       case_sensitive = case_sensitive,
       booleans = schema$name[schema$field_type == "boolean"]
     )
@@ -348,7 +346,7 @@ icebergr_scan <- function(tbl,
     tbl = tbl,
     select = select,
     filter_tree = filter_tree,
-    filter_expr = filter_expr,
+    filter_expr = rlang::quo_squash(filter),
     snapshot_id = snapshot,
     ref = ref,
     branch = branch,
@@ -457,7 +455,9 @@ scan_prototype <- function(scan) {
 #'
 #' @param x An `icebergr_scan` from [icebergr_scan()], or an `icebergr_table`
 #'   (equivalent to scanning all of it).
-#' @param ... Unused, for S3 consistency.
+#' @param ... Nothing else, so that a mistyped argument is an error.
+#'   `as.data.frame()` ignores what it does not know, as [base::data.frame()]
+#'   expects of it.
 #' @param decimal How to return `decimal` columns: `"double"` (the default) or
 #'   `"character"`, which is exact. A double holds about 15 significant digits,
 #'   so a `decimal(38, 2)` amount past that comes back rounded as a double; the
@@ -495,6 +495,7 @@ icebergr_collect <- function(x, ...) {
 #' @rdname icebergr_collect
 #' @export
 icebergr_collect.icebergr_scan <- function(x, ..., decimal = getOption("icebergr.decimal", "double")) {
+  rlang::check_dots_empty()
   x <- check_scan(x)
   decimal <- check_decimal(decimal)
   collect_stream(scan_stream(x), decimal = decimal)
@@ -503,6 +504,7 @@ icebergr_collect.icebergr_scan <- function(x, ..., decimal = getOption("icebergr
 #' @rdname icebergr_collect
 #' @export
 icebergr_collect.icebergr_table <- function(x, ..., decimal = getOption("icebergr.decimal", "double")) {
+  rlang::check_dots_empty()
   icebergr_collect(icebergr_scan(x), decimal = decimal)
 }
 
@@ -518,14 +520,16 @@ check_decimal <- function(decimal, call = rlang::caller_env()) {
 #' @param row.names Unused, for consistency with [base::as.data.frame()].
 #' @param optional Unused, for consistency with [base::as.data.frame()].
 #' @export
-as.data.frame.icebergr_scan <- function(x, row.names = NULL, optional = FALSE, ...) {
-  as.data.frame(icebergr_collect(x, ...))
+as.data.frame.icebergr_scan <- function(x, row.names = NULL, optional = FALSE, ...,
+                                        decimal = getOption("icebergr.decimal", "double")) {
+  as.data.frame(icebergr_collect(x, decimal = decimal))
 }
 
 #' @rdname icebergr_collect
 #' @export
-as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, ...) {
-  as.data.frame(icebergr_collect(x, ...))
+as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, ...,
+                                         decimal = getOption("icebergr.decimal", "double")) {
+  as.data.frame(icebergr_collect(x, decimal = decimal))
 }
 
 #' A scan as an Arrow array stream
@@ -624,6 +628,7 @@ icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
     # list() so that a NULL result still takes its place.
     out[length(out) + 1L] <- list(fun(batch, ...))
   }
+  if (as == "tibble") warn_read_as_na()
   if (all(vapply(out, is.null, logical(1)))) invisible(out) else out
 }
 

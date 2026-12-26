@@ -152,3 +152,54 @@ test_that("type overrides name real columns and real types", {
     "v2"
   )
 })
+
+test_that("a field inside a column can have a type, a doc, and be required", {
+  catalog <- local_directory_catalog()
+  d <- tibble::tibble(
+    id = 1:2,
+    place = tibble::tibble(lat = c(1.5, 2), at = tibble::tibble(n = 1:2)),
+    tags = list("a", c("b", "c")),
+    amounts = list(1.25, c(2, 3.5)),
+    spots = list(data.frame(x = 1), data.frame(x = 2:3 / 2))
+  )
+  icebergr_create_namespace(catalog, "db")
+  tbl <- icebergr_create_table(catalog, "db.t", d,
+    types = c(
+      "place.lat" = "float", "place.at.n" = "long", "amounts.element" = "decimal(9, 2)",
+      "spots.element.x" = "float"
+    ),
+    required = c("place", "place.at.n", "tags.element"),
+    doc = c("place.lat" = "north", "tags.element" = "one tag")
+  )
+  expect_equal(icebergr_schema(tbl)$type, c(
+    "int", "struct<lat: float, at: struct<n: long>>", "list<string>", "list<decimal(9, 2)>",
+    "list<struct<x: float>>"
+  ))
+  expect_equal(icebergr_schema(tbl)$required, c(FALSE, TRUE, FALSE, FALSE, FALSE))
+  tbl <- icebergr_append(tbl, d)
+  got <- icebergr_collect(tbl)
+  expect_equal(got$place$lat, c(1.5, 2))
+  expect_equal(lapply(got$amounts, identity), d$amounts)
+  expect_equal(got$spots[[2L]]$x, c(1, 1.5))
+  metadata <- paste(readLines(local_path(tbl$metadata_location), warn = FALSE), collapse = "")
+  expect_match(metadata, '"doc":"north"', fixed = TRUE)
+  # What is required inside a column is refused like a column that is.
+  bad <- d
+  bad$tags[[1L]] <- NA_character_
+  expect_error(icebergr_append(tbl, bad), "tags.element")
+  bad <- d
+  bad$place$at$n[[2L]] <- NA
+  expect_error(icebergr_append(tbl, bad), "place.at.n")
+
+  # A name that is not there is answered with those that are.
+  err <- expect_error(icebergr_create_table(catalog, "db.u", d, types = c("place.lon" = "float")), "place.lon")
+  expect_match(conditionMessage(err), "place.lat", fixed = TRUE)
+  err <- expect_error(icebergr_create_table(catalog, "db.u", d, required = "tags.key"), "tags.key")
+  expect_match(conditionMessage(err), "tags.element", fixed = TRUE)
+  # A column that holds others is given a type by theirs.
+  err <- expect_error(icebergr_create_table(catalog, "db.u", d, types = c(place = "float")), "it holds columns")
+  expect_match(conditionMessage(err), "`types = c(\"place.lat\" = \"float\")`", fixed = TRUE)
+  err <- expect_error(icebergr_create_table(catalog, "db.u", d, types = c(tags = "uuid")), "it holds lists")
+  expect_match(conditionMessage(err), "\"tags.element\"", fixed = TRUE)
+  expect_false(icebergr_table_exists(catalog, "db.u"))
+})

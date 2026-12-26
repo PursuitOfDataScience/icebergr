@@ -67,6 +67,18 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
         .build()
 }
 
+/// Make sure that an HTTP client can be made on this machine, which may have no root
+/// certificates. A storage backend makes its own, and panics if it cannot.
+#[cfg(feature = "opendal-storage")]
+pub fn check() -> reqwest::Result<()> {
+    static WORKS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if WORKS.get().is_none() {
+        client()?;
+        let _ = WORKS.set(());
+    }
+    Ok(())
+}
+
 /// The scheme, host and port of `url`, if a request there would be readable on the way:
 /// plain http to another computer.
 pub fn cleartext_origin(url: &str) -> Option<String> {

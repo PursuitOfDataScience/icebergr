@@ -58,7 +58,7 @@ dplyr_filter <- function(.data, ..., .by = NULL, .preserve = FALSE) {
   scan$filter_json <- filter_to_json(scan$filter_tree)
   scan$filter_expr <- Reduce(function(a, b) call("&", a, b), c(
     if (!is.null(scan$filter_expr)) list(scan$filter_expr),
-    lapply(unname(dots), rlang::quo_get_expr)
+    lapply(unname(dots), rlang::quo_squash)
   ))
   scan
 }
@@ -118,13 +118,13 @@ dplyr_pull <- function(.data, var = -1, name = NULL, ...) {
   scan <- as_lazy_scan(.data)
   vars <- scan_vars(scan)
   col <- tidyselect::vars_pull(vars, !!rlang::enquo(var))
-  scan$select <- col
-  out <- icebergr_collect(scan)[[col]]
-  if (!is.null(name)) {
-    nm <- tidyselect::vars_pull(vars, !!rlang::enquo(name))
-    scan$select <- nm
-    names(out) <- icebergr_collect(scan)[[nm]]
-  }
+  name <- rlang::enquo(name)
+  name <- if (!rlang::quo_is_null(name)) tidyselect::vars_pull(vars, !!name)
+  # Both in one read: the rows of two can come in different orders.
+  scan$select <- unique(c(col, name))
+  data <- icebergr_collect(scan)
+  out <- data[[col]]
+  if (!is.null(name)) names(out) <- data[[name]]
   out
 }
 
@@ -132,7 +132,8 @@ dplyr_pull <- function(.data, var = -1, name = NULL, ...) {
 dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
   scan <- as_lazy_scan(x)
   dots <- rlang::enquos(...)
-  if (!length(dots) && rlang::quo_is_null(rlang::enquo(wt))) {
+  wt <- rlang::enquo(wt)
+  if (!length(dots) && rlang::quo_is_null(wt)) {
     out <- tibble::tibble(n = icebergr_count(scan))
     if (!is.null(name)) names(out) <- name
     return(out)
@@ -140,7 +141,7 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
   # Grouped counts need the grouping columns themselves, so read just those and
   # let dplyr count them.
   cols <- vapply(dots, function(q) {
-    e <- rlang::quo_get_expr(q)
+    e <- rlang::quo_squash(q)
     if (!is.symbol(e)) {
       abort(c(
         "A lazy `count()` groups by columns only.",
@@ -149,18 +150,21 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
     }
     as.character(e)
   }, "")
-  wt_expr <- rlang::quo_get_expr(rlang::enquo(wt))
-  needed <- unique(c(cols, if (is.symbol(wt_expr)) as.character(wt_expr)))
-  absent <- setdiff(needed, scan_vars(scan))
+  vars <- scan_vars(scan)
+  weight <- rlang::quo_squash(wt)
+  # A weight that is worked out can name what is no column, which is then the caller's.
+  weights <- if (is.symbol(weight)) as.character(weight) else value_columns(weight, vars, env = rlang::quo_get_env(wt))
+  needed <- unique(c(cols, weights))
+  absent <- setdiff(needed, vars)
   if (length(absent)) {
     abort(c(
       paste0("`count()` found no column named ", paste(encodeString(absent, quote = "`"), collapse = ", "), "."),
-      i = paste0("Columns are: ", paste(scan_vars(scan), collapse = ", "), ".")
+      i = paste0("Columns are: ", paste(vars, collapse = ", "), ".")
     ))
   }
   scan$select <- needed
   data <- icebergr_collect(scan)
-  dplyr::count(data, ..., wt = {{ wt }}, sort = sort, name = name)
+  dplyr::count(data, ..., wt = !!wt, sort = sort, name = name)
 }
 
 #' The first rows of a table or scan

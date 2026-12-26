@@ -14,18 +14,26 @@
 //! every Arrow consumer reads that encoding, and it is an artefact of how
 //! iceberg-rust builds a constant column rather than a type Iceberg defines, so
 //! it is decoded to the plain values type on both paths.
+//!
+//! Two sorts of values have no counterpart in R: text with a NUL in it, which is an
+//! error here because R would raise one that names no column, and the smallest `int`
+//! and `long`, which are how R writes `NA`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
+use arrow_array::types::{ArrowPrimitiveType, Int32Type, Int64Type};
 use arrow_array::{
-    Array, ArrayRef, LargeListArray, ListArray, MapArray, RecordBatch, StringArray, StructArray,
+    Array, ArrayRef, ArrowNativeTypeOp, GenericStringArray, LargeListArray, ListArray, MapArray,
+    OffsetSizeTrait, PrimitiveArray, RecordBatch, StringArray, StructArray,
 };
 use arrow_schema::{
     ArrowError, DataType, Field, FieldRef, Fields, Schema as ArrowSchema, SchemaRef,
 };
 use iceberg::spec::{PrimitiveType, Schema, Type};
+
+use crate::errors::{RError, RResult};
 
 /// The Arrow metadata key carrying a field's Iceberg id.
 const FIELD_ID: &str = "PARQUET:field_id";
@@ -250,6 +258,80 @@ impl ForR {
             .collect::<Result<Vec<_>, _>>()?;
         RecordBatch::try_new(self.convert_schema(&schema), columns)
     }
+
+    /// Look for values that R has no way to write: an error for text, and for integers the
+    /// names of their columns, each with its type.
+    pub fn check(&self, batch: &RecordBatch) -> RResult<Vec<(String, &'static str)>> {
+        let mut found = Vec::new();
+        if self.for_r {
+            for (column, field) in batch.columns().iter().zip(batch.schema_ref().fields()) {
+                unwritable(column, field.name(), &mut found);
+            }
+        }
+        if let Some((column, _)) = found.iter().find(|(_, ty)| *ty == "string") {
+            return Err(RError::new(format!(
+                "column {column:?} holds text with a NUL byte, which R has no way to store.\n\
+                 Read the others, with the `select` of icebergr_scan(). An Arrow stream has \
+                 the text as it is: nanoarrow::as_nanoarrow_array_stream(scan)."
+            )));
+        }
+        Ok(found)
+    }
+}
+
+/// Add the columns with a value that R has no way to write to `found`: `array`, which is
+/// called `path`, or those inside it.
+fn unwritable(array: &ArrayRef, path: &str, found: &mut Vec<(String, &'static str)>) {
+    let mut inside = |name: &str, array: &ArrayRef| {
+        unwritable(array, &format!("{path}.{name}"), found);
+    };
+    let (yes, ty) = match array.data_type() {
+        DataType::Utf8 => (has_nul(array.as_string::<i32>()), "string"),
+        DataType::LargeUtf8 => (has_nul(array.as_string::<i64>()), "string"),
+        DataType::Int32 => (has_smallest(array.as_primitive::<Int32Type>()), "int"),
+        DataType::Int64 => (has_smallest(array.as_primitive::<Int64Type>()), "long"),
+        DataType::Struct(fields) => {
+            for (field, column) in fields.iter().zip(array.as_struct().columns()) {
+                inside(field.name(), column);
+            }
+            return;
+        }
+        // Only what the rows here hold: a scan's limit can have cut others off.
+        DataType::List(_) => {
+            let list = array.as_list::<i32>();
+            let (first, last) = (list.offsets()[0], list.offsets()[list.len()]);
+            let elements = list.values().slice(first as usize, (last - first) as usize);
+            inside("element", &elements);
+            return;
+        }
+        DataType::Map(..) => {
+            let map = array.as_map();
+            let (first, last) = (map.offsets()[0], map.offsets()[map.len()]);
+            let pairs = map.entries().slice(first as usize, (last - first) as usize);
+            inside("key", pairs.column(0));
+            inside("value", pairs.column(1));
+            return;
+        }
+        _ => return,
+    };
+    if yes {
+        found.push((path.to_string(), ty));
+    }
+}
+
+fn has_nul<O: OffsetSizeTrait>(text: &GenericStringArray<O>) -> bool {
+    let offsets = text.value_offsets();
+    let (first, last) = (offsets[0].as_usize(), offsets[text.len()].as_usize());
+    // The bytes of all rows at once, which is nearly always the end of it.
+    text.value_data()[first..last].contains(&0) && text.iter().flatten().any(|s| s.contains('\0'))
+}
+
+fn has_smallest<T: ArrowPrimitiveType>(numbers: &PrimitiveArray<T>) -> bool
+where
+    T::Native: PartialEq,
+{
+    let smallest = T::Native::MIN_TOTAL_ORDER;
+    numbers.values().contains(&smallest) && numbers.iter().any(|n| n == Some(smallest))
 }
 
 /// A `FixedSizeBinary(16)` column of uuids as canonical lowercase strings.
@@ -381,8 +463,47 @@ mod tests {
     }
 
     #[test]
+    fn what_r_has_no_way_to_write_is_found_in_the_rows_that_are_read() {
+        use arrow_array::{Int32Array, Int64Array};
+        let conv = ForR::new(&Schema::builder().build().unwrap(), true);
+        let text: ArrayRef = Arc::new(StringArray::from(vec!["a", "b\0c", "d"]));
+        let int: ArrayRef = Arc::new(Int32Array::from(vec![Some(i32::MIN), None, Some(1)]));
+        let batch = RecordBatch::try_from_iter(vec![("s", text), ("n", int.clone())]).unwrap();
+        let said = conv.check(&batch).unwrap_err().to_string();
+        assert!(
+            said.starts_with("column \"s\" holds text with a NUL byte"),
+            "{said}"
+        );
+        let n = |batch: &RecordBatch| conv.check(batch).unwrap();
+        assert_eq!(n(&batch.slice(0, 1)), [("n".to_string(), "int")]);
+        assert_eq!(n(&batch.slice(2, 1)), []);
+        // For another consumer, both are values like any other.
+        let raw = ForR::new(&Schema::builder().build().unwrap(), false);
+        assert_eq!(raw.check(&batch).unwrap(), []);
+
+        // A null is one whatever lies beneath it, and a list has only the rows it shows.
+        let hidden = Int64Array::new(vec![i64::MIN, 7].into(), Some(vec![false, true].into()));
+        let of = |ty| Arc::new(Field::new("element", ty, true));
+        let longs = ListArray::new(
+            of(DataType::Int64),
+            arrow::buffer::OffsetBuffer::new(vec![0, 1, 2].into()),
+            Arc::new(hidden),
+            None,
+        );
+        let ints = ListArray::new(
+            of(DataType::Int32),
+            arrow::buffer::OffsetBuffer::new(vec![0, 1, 3].into()),
+            int,
+            None,
+        );
+        let columns: Vec<(&str, ArrayRef)> = vec![("l", Arc::new(longs)), ("i", Arc::new(ints))];
+        let batch = RecordBatch::try_from_iter(columns).unwrap();
+        assert_eq!(n(&batch), [("i.element".to_string(), "int")]);
+        assert_eq!(n(&batch.slice(1, 1)), []);
+    }
+
+    #[test]
     fn run_end_encoding_is_decoded_on_both_paths() {
-        use arrow_array::types::Int32Type;
         use arrow_array::{Int32Array, RunArray};
         let schema = Schema::builder().build().unwrap();
         let values = StringArray::from(vec!["a.parquet", "b.parquet"]);

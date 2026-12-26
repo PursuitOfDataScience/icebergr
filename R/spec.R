@@ -13,6 +13,13 @@ reserved_table_properties <- c(
   "current-schema", "default-partition-spec", "default-sort-order"
 )
 
+# Settings of other engines: how they read, delete, distribute and stage, and what they put
+# into files that icebergr does not write.
+others_table_properties <- paste0(
+  "^(read[.]|engine[.]|commit[.]manifest|write[.](avro|orc|delete|update|merge|upsert|spark|wap",
+  "|distribution-mode|parquet[.]bloom-filter|metadata[.]metrics[.]max-inferred))"
+)
+
 #' A named character vector argument, checked; `NULL` becomes an empty one
 #' @noRd
 check_named_chr <- function(x, arg, call = rlang::caller_env()) {
@@ -67,6 +74,21 @@ check_table_properties <- function(keys, arg, call = rlang::caller_env()) {
     )
   }
   invisible(NULL)
+}
+
+#' Say, once for each in a session, that a property is for other engines
+#' @noRd
+note_others_properties <- function(keys) {
+  new <- setdiff(grep(others_table_properties, keys, value = TRUE), the$properties_noted)
+  if (length(new)) {
+    the$properties_noted <- c(the$properties_noted, new)
+    rlang::inform(paste0(
+      "The propert", if (length(new) > 1L) "ies " else "y ",
+      paste(encodeString(new, quote = "`"), collapse = ", "),
+      if (length(new) > 1L) " are" else " is",
+      " stored for other engines: icebergr does not act on ", if (length(new) > 1L) "them." else "it."
+    ))
+  }
 }
 
 #' A column name from a parsed transform argument

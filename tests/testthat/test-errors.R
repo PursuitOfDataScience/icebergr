@@ -271,7 +271,7 @@ test_that("a namespace with no levels is named as such", {
   # integer", which names neither the argument nor the mistake.
   expect_error(icebergr_create_namespace(catalog, character()), "`namespace` is required")
   expect_error(icebergr_list_tables(catalog, character()), "`namespace` is required")
-  expect_error(icebergr_create_namespace(catalog, "."), "no namespace levels")
+  expect_error(icebergr_create_namespace(catalog, "."), "has an empty level")
   # A NULL parent still means "all of them" for a listing.
   expect_equal(icebergr_list_namespaces(catalog, character()), character())
 })
@@ -299,4 +299,34 @@ test_that("a batch size of zero is refused rather than read as the default", {
   tbl <- seed_table(catalog, "db.events", data.frame(id = 1:3L))
   expect_error(icebergr_scan(tbl, batch_size = 0), "at least 1")
   expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, batch_size = 1))), 3L)
+})
+
+test_that("an argument that collecting does not have is an error, and data.frame() still works", {
+  tbl <- local_fixture_table(rows = 5)
+  expect_error(icebergr_collect(tbl, limit = 3), "must be empty")
+  expect_error(icebergr_collect(icebergr_scan(tbl), n = 3), "must be empty")
+  # base::data.frame() passes arguments of its own to as.data.frame().
+  got <- data.frame(tbl)
+  expect_s3_class(got, "data.frame", exact = TRUE)
+  expect_equal(dim(got), c(10L, 5L))
+  expect_equal(nrow(data.frame(icebergr_scan(tbl, filter = id < 4))), 3L)
+  expect_type(as.data.frame(tbl, decimal = "character")$amount, "double")
+})
+
+test_that("a handle that cannot be opened again gives the reason", {
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+  path <- withr::local_tempfile(fileext = ".rds")
+  saveRDS(list(catalog = catalog, tbl = tbl), path)
+  restored <- readRDS(path)
+
+  icebergr_drop_table(catalog, "db.t", purge = TRUE)
+  err <- expect_error(icebergr_collect(restored$tbl), class = "icebergr_dead_handle")
+  expect_match(conditionMessage(err$parent), "no table db.t", fixed = TRUE)
+  expect_s3_class(err$parent, "icebergr_not_found")
+
+  unlink(warehouse, recursive = TRUE)
+  err <- expect_error(icebergr_list_namespaces(restored$catalog), class = "icebergr_dead_handle")
+  expect_match(conditionMessage(err$parent), "does not exist")
 })

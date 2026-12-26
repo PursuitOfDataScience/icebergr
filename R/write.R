@@ -159,10 +159,13 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
 #' @param types A named character vector of Iceberg types for columns whose type
 #'   R cannot express, overriding what is inferred from `data`:
 #'   `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]",
-#'   at = "timestamp_ns")`.
-#' @param required Names of columns that may never be `NA`. An append with an
-#'   `NA` there is refused before anything is written.
-#' @param doc A named character vector of column documentation.
+#'   at = "timestamp_ns")`. A field inside a column is named with the column:
+#'   `"place.lat"` in a struct, `"tags.element"` in a list, `"scores.key"` and
+#'   `"scores.value"` in a map.
+#' @param required Names of columns, or of fields inside them, that may never be
+#'   `NA`. An append with an `NA` there is refused before anything is written.
+#' @param doc A named character vector of documentation for columns, or for fields
+#'   inside them.
 #' @param format_version The Iceberg table format version, `2` (the default) or
 #'   `1` for older readers.
 #'
@@ -229,7 +232,7 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
     # A caller-supplied location may be a local path or a URI. Only a path has
     # anything to normalise: made absolute and expanded, see absolute_path(),
     # and with its separators forward, which is how Iceberg wants them.
-    if (is_local_dir(location)) {
+    if (is_local_dir(location) && !startsWith(location, "file:")) {
       location <- absolute_path(location)
     }
     location <- as_iceberg_location(location)
@@ -243,6 +246,7 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
   sort_json <- sort_order_json(sort_by, columns = columns)
   props <- check_named_chr(properties, "properties")
   check_table_properties(names(props), "properties")
+  note_others_properties(names(props))
   if (identical(catalog$type, "rest")) {
     # A request to create a table has no field for the version, so REST servers take it
     # from this property, which iceberg-rust leaves out: a table asked for in version 1
@@ -275,7 +279,7 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
 #'   one metadata file in it. Given a directory, the metadata file with the
 #'   highest version is used, which is the table's current state. A location in
 #'   object storage, such as `"s3://bucket/db/events/metadata/..."`, has to name
-#'   the file. A local path has to exist.
+#'   the file. A local path has to exist, and may start with `file:`, as Java writes it.
 #' @param confine Whether to require `metadata_location` to sit inside the
 #'   catalog's own `warehouse`. `TRUE` (the default) refuses anything outside
 #'   it; `FALSE` allows any path. Ignored when the catalog has no local warehouse
@@ -337,32 +341,33 @@ icebergr_register_table <- function(catalog, table, metadata_location,
   # file" because file.exists() cannot see into a bucket.
   location <- metadata_location
   if (is_local_dir(metadata_location)) {
-    if (!file.exists(metadata_location)) {
+    path <- local_path(metadata_location)
+    if (!file.exists(path)) {
       abort(paste0(
         "No metadata file at ", encodeString(metadata_location, quote = "\""), "."
       ))
     }
-    if (dir.exists(metadata_location)) {
-      metadata_location <- newest_metadata_file(metadata_location)
+    if (dir.exists(path)) {
+      path <- newest_metadata_file(path)
     } else {
-      warn_if_not_newest(metadata_location)
+      warn_if_not_newest(path)
     }
     # Resolved before the comparison: ".." and a symlink both make a path that
     # looks confined and is not.
-    location <- as_iceberg_location(normalizePath(metadata_location, mustWork = TRUE))
+    location <- as_iceberg_location(normalizePath(path, mustWork = TRUE))
   }
 
+  # Compared only with a warehouse that is a directory here. A server's can be in object
+  # storage, or be a name, which has no scheme either: "analytics" is not the directory of
+  # that name that the working directory may have.
   warehouse <- catalog$warehouse
-  if (confine && !is.null(warehouse) &&
-    !(is_local_dir(warehouse) && dir.exists(warehouse))) {
-    # Nothing to compare against: the warehouse is a remote location, or a
-    # name a REST server resolves. dir.exists() as well as is_local_dir(),
-    # because a name has no scheme either: `warehouse = "analytics"` was
-    # compared as the directory `analytics` under the working directory, so
-    # every registration on such a catalog was refused.
+  if (confine && !is.null(warehouse) && is_local_dir(warehouse)) {
+    warehouse <- local_path(warehouse)
+    confine <- is_absolute(warehouse) && dir.exists(warehouse)
+  } else {
     confine <- FALSE
   }
-  if (confine && !is.null(warehouse)) {
+  if (confine) {
     root <- as_iceberg_location(normalizePath(warehouse, mustWork = FALSE))
     if (!is_inside(location, root)) {
       abort(c(
@@ -380,6 +385,11 @@ icebergr_register_table <- function(catalog, table, metadata_location,
     }
   }
 
+  scheme <- sub("^(file:(//)?)?.*$", "\\1", metadata_location)
+  if (catalog$type %in% c("rest", "glue") && nzchar(scheme)) {
+    # Some servers have only locations with a scheme, so one that was given is kept.
+    location <- paste0(scheme, if (!startsWith(location, "/")) "/", location)
+  }
   ptr <- rs_register_table(catalog$ptr, ident$namespace, ident$name, location)
   new_icebergr_table(ptr, catalog)
 }
@@ -511,7 +521,9 @@ is_reserved_summary_key <- function(keys) {
 #' @param tbl An `icebergr_table` from [icebergr_table()].
 #' @param data A data frame, or anything [nanoarrow::as_nanoarrow_array_stream()]
 #'   accepts, such as an Arrow Table, a DuckDB result or another table's scan.
-#'   A stream is written batch by batch, so it need not fit in memory.
+#'   A stream is written batch by batch, so it need not fit in memory. The rows of a
+#'   data frame are put in the table's sort order, and those of a stream stay in
+#'   their own.
 #' @param compression Parquet compression: `NULL` (the default) uses the table's
 #'   `write.parquet.compression-codec` property, which is `"zstd"` unless the
 #'   table says otherwise; or one of `"zstd"`, `"snappy"`, `"gzip"`, `"lz4"` and
@@ -670,17 +682,17 @@ icebergr_append <- function(tbl,
   keys <- c(keys, names(provenance))
   values <- c(values, unname(provenance))
 
-  if (evolve && is.data.frame(data)) {
-    extra <- setdiff(names(data), read_schema(tbl)$name)
-    if (length(extra)) {
-      tbl <- icebergr_update_schema(tbl, add = data[extra])
-    }
-  }
-
   from_r <- is.data.frame(data)
   if (from_r) {
     note_row_names(data)
-    data <- sort_for_table(tbl, data)
+  } else {
+    data <- as_stream(data)
+  }
+  if (evolve) {
+    add <- new_columns(data, read_schema(tbl)$name)
+    if (!is.null(add)) {
+      tbl <- icebergr_update_schema(tbl, add = add)
+    }
   }
 
   before <- rs_table_current_snapshot(tbl$ptr)
@@ -705,9 +717,31 @@ icebergr_append <- function(tbl,
   # exists for a data frame: an Arrow stream carrying no batches used to be a
   # silent no-op.
   if (identical(rs_table_current_snapshot(out$ptr), before)) {
-    warn("`data` has no rows; the table is unchanged and no snapshot was committed.")
+    warn(
+      "`data` has no rows; the table is unchanged and no snapshot was committed.",
+      class = "icebergr_no_rows"
+    )
   }
   out
+}
+
+# The columns of `data`, a data frame or an Arrow stream, that are not among `known`, in
+# a form that a table can take them in: as optional ones, since its rows have no values
+# for them. `NULL` if there are none.
+#' @noRd
+new_columns <- function(data, known) {
+  if (is.data.frame(data)) {
+    new <- setdiff(names(data), known)
+    return(if (length(new)) data[new])
+  }
+  columns <- data$get_schema()$children
+  columns <- columns[!names(columns) %in% known]
+  if (length(columns)) {
+    nanoarrow::na_struct(lapply(columns, function(column) {
+      # Arrow's ARROW_FLAG_NULLABLE is 2.
+      nanoarrow::nanoarrow_schema_modify(column, list(flags = bitwOr(column$flags, 2L)))
+    }))
+  }
 }
 
 # Row names are not a column, and were dropped without a word: `mtcars` lost the names
@@ -721,63 +755,6 @@ note_row_names <- function(data) {
       i = "To keep them, make them one with tibble::rownames_to_column()."
     ))
   }
-}
-
-# Order a data frame by the table's sort order, so the files icebergr writes
-# keep the promise the order makes. Strings sort by their bytes, as Iceberg
-# compares them, not by the session's collation; a stream is written as it
-# arrives.
-#' @noRd
-sort_for_table <- function(tbl, data) {
-  if (nrow(data) < 2L) {
-    return(data)
-  }
-  order_spec <- rs_table_sort_order(tbl$ptr)
-  cols <- order_spec$source_name
-  if (!length(cols) || anyNA(cols) || !all(cols %in% names(data)) ||
-    !all(order_spec$transform == "identity")) {
-    return(data)
-  }
-  keys <- lapply(cols, function(col) {
-    v <- data[[col]]
-    if (inherits(v, "POSIXlt")) {
-      v <- as.POSIXct(v)
-    }
-    if (is.data.frame(v) || is.list(v)) {
-      return(NULL)
-    }
-    # order() sorts a classed vector through xtfrm(), which bit64 does not
-    # define, so an integer64 would be ordered by its raw bits: -3 after
-    # -9007199254740993 in a descending sort. A double keeps its order
-    # (distinct values past 2^53 may tie, which only loosens the sort). A
-    # factor would sort by level order; Iceberg stores, and sorts, its labels.
-    if (inherits(v, "integer64")) {
-      # bit64 warns that precision is lost past 2^53; only the order is
-      # wanted here, and that survives.
-      v <- suppressWarnings(as.double(v))
-    } else if (is.factor(v)) {
-      v <- as.character(v)
-    }
-    v
-  })
-  if (any(vapply(keys, is.null, logical(1)))) {
-    return(data)
-  }
-  descending <- order_spec$direction == "desc"
-  # na.last applies to the whole call, so NULLs-first on one key and last on
-  # another are honoured by ranking each key's NAs explicitly. NaN, which order()
-  # takes for NA as well, is Iceberg's largest number.
-  ranked <- Map(function(v, desc, nulls) {
-    nan <- if (is.double(v)) is.nan(v) else logical(length(v))
-    null <- is.na(v) & !nan
-    list(if (nulls == "first") !null else null, nan, v)
-  }, keys, descending, order_spec$null_order)
-  args <- unlist(ranked, recursive = FALSE)
-  decreasing <- as.vector(rbind(FALSE, descending, descending))
-  idx <- do.call(order, c(args, list(method = "radix", decreasing = decreasing, na.last = TRUE)))
-  out <- data[idx, , drop = FALSE]
-  rownames(out) <- NULL
-  out
 }
 
 #' The installed version of this package, as a string
@@ -873,11 +850,15 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
     tbl <- do.call(icebergr_create_table, c(list(catalog, table, prototype), create_args))
   }
 
-  icebergr_append(
-    tbl, data,
-    compression = compression,
-    properties = snapshot_properties,
-    evolve = evolve,
-    cast = cast
+  withCallingHandlers(
+    icebergr_append(
+      tbl, data,
+      compression = compression,
+      properties = snapshot_properties,
+      evolve = evolve,
+      cast = cast
+    ),
+    # Of a table that was made just now, it is not true that nothing has changed.
+    icebergr_no_rows = function(w) if (!exists) rlang::cnd_muffle(w)
   )
 }

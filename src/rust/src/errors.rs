@@ -501,6 +501,12 @@ const EXPIRED_TOKEN: &str = "A token is good for a limited time. If the one in \
 /// line that is indented is a command.
 const ADVICE: &[(&str, &str)] = &[
     (
+        "No CA certificates were loaded",
+        "HTTPS needs root certificates to tell who answers, and this machine has none. On Linux \
+         they come with the package `ca-certificates`. If they are in a file elsewhere, name it \
+         in the environment variable SSL_CERT_FILE.",
+    ),
+    (
         "io operation timeout reached",
         "One request to the storage took longer than its limit, which is 30 seconds unless the \
          catalog property `opendal.io-timeout-ms` says otherwise. Raise it for a connection that \
@@ -537,6 +543,16 @@ const ADVICE: &[(&str, &str)] = &[
         "index overflow decoding byte array",
         "A column holds more than 2 GB of text or bytes in one batch. Give icebergr_scan() a \
          smaller `batch_size`.",
+    ),
+    (
+        "encountered non UTF-8 data",
+        "Text in an Iceberg table is UTF-8, and a column of this file holds other bytes. The other \
+         columns can be read, with the `select` of icebergr_scan().",
+    ),
+    (
+        "multiple fields for name",
+        "Iceberg calls a field inside a column `column.field`, so no column can have that name as \
+         well. Rename one of the two.",
     ),
     (
         "Unsupported table format version",

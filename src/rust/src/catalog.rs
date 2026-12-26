@@ -322,20 +322,29 @@ fn label(ident: &TableIdent) -> String {
 }
 
 /// Drop a table; with `purge`, delete its data and metadata files too.
+///
+/// Returns the files that are still in the table's directory, if this catalog is one that
+/// has a directory for each.
 #[extendr]
 fn rs_drop_table(
     cat: ExternalPtr<RCatalog>,
     namespace: Vec<String>,
     name: &str,
     purge: bool,
-) -> RResult<()> {
+) -> RResult<Vec<String>> {
     let ident = ident_of(namespace, name)?;
-    let result = if purge {
+    let dropped = if purge {
         block_on(cat.inner.purge_table(&ident))
     } else {
         block_on(cat.inner.drop_table(&ident))
     };
-    result.map_err(|e| ctx(&format!("could not drop table {}", label(&ident)), e))
+    dropped.map_err(|e| ctx(&format!("could not drop table {}", label(&ident)), e))?;
+    let left = match &cat.directory {
+        Some(directory) => directory.files_of(&ident),
+        None => Ok(Vec::new()),
+    };
+    let left = left.map_err(|e| ctx("could not look for files that are left", e))?;
+    Ok(left.iter().map(|f| f.display().to_string()).collect())
 }
 
 #[extendr]

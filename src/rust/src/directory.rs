@@ -94,8 +94,21 @@ fn check_level(level: &str) -> Result<()> {
             ),
         ));
     }
+    if level.len() > MAX_NAME {
+        return Err(Error::new(
+            ErrorKind::DataInvalid,
+            format!(
+                "a name of {} bytes is too long for a namespace or table in a directory catalog: \
+                 each is a directory, whose name can have {MAX_NAME}",
+                level.len()
+            ),
+        ));
+    }
     Ok(())
 }
+
+/// The most bytes a file system lets a name have.
+const MAX_NAME: usize = 255;
 
 /// The version a metadata file name carries, if it is one.
 ///
@@ -408,6 +421,13 @@ impl DirectoryCatalog {
         &self.file_io
     }
 
+    /// The files that are in the directory of a table, or of what was one.
+    pub fn files_of(&self, ident: &TableIdent) -> Result<Vec<PathBuf>> {
+        let mut files = files_below(Path::new(&self.table_location(ident)?));
+        files.sort();
+        Ok(files)
+    }
+
     /// The metadata directory of a table that is there, whether or not it opens.
     pub fn existing_metadata_dir(&self, ident: &TableIdent) -> Result<PathBuf> {
         if !Self::is_table_dir(Path::new(&self.table_location(ident)?)) {
@@ -643,11 +663,8 @@ impl Catalog for DirectoryCatalog {
         let ident = TableIdent::new(namespace.clone(), creation.name.clone());
         let location = self.table_location(&ident)?;
         if let Some(asked) = &creation.location {
-            let asked = asked
-                .strip_prefix("file://")
-                .unwrap_or(asked)
-                .trim_end_matches('/');
-            if asked != location {
+            let asked = asked.trim_end_matches('/');
+            if crate::storage::local_path(asked) != Path::new(&location) {
                 return Err(Error::new(
                     ErrorKind::FeatureUnsupported,
                     format!(
@@ -658,8 +675,8 @@ impl Catalog for DirectoryCatalog {
                 ));
             }
         }
-        let table_dir = PathBuf::from(&location);
-        if Self::is_table_dir(&table_dir) {
+        let table_dir = Path::new(&location);
+        if Self::is_table_dir(table_dir) {
             return Err(Error::new(
                 ErrorKind::TableAlreadyExists,
                 format!(
@@ -669,16 +686,19 @@ impl Catalog for DirectoryCatalog {
                 ),
             ));
         }
-        if table_dir.exists()
-            && fs::read_dir(&table_dir)
-                .map(|mut d| d.next().is_some())
-                .unwrap_or(true)
-        {
+        let inside = match fs::read_dir(table_dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            entries => entries
+                .and_then(|mut entries| entries.next().transpose())
+                .map_err(|e| io_err("could not list", table_dir, e))?,
+        };
+        if let Some(entry) = inside {
             return Err(Error::new(
                 ErrorKind::PreconditionFailed,
                 format!(
-                    "{location:?} already exists and is not an empty directory, so it \
-                     cannot become a table"
+                    "its directory {location:?} is there already and holds {:?}. Move or delete \
+                     what is in it, or give the table another name",
+                    entry.file_name()
                 ),
             ));
         }
@@ -722,23 +742,18 @@ impl Catalog for DirectoryCatalog {
         ))
     }
 
+    /// Everything of Iceberg's in the table's directory goes, not only the files that the
+    /// current metadata names, which is what `drop_table_data()` deletes. An expired snapshot
+    /// or a commit that failed leaves files that nothing names, and a table cannot be created
+    /// where there are any.
     async fn purge_table(&self, table: &TableIdent) -> Result<()> {
         let loaded = self.load_table(table).await?;
         iceberg::drop_table_data(&loaded).await?;
-        // drop_table_data removes the current metadata file and the previous
-        // ones the log names; anything older that the log no longer lists, and
-        // the version hint, go too, then whatever directories are left empty.
-        let meta = self.metadata_dir(table)?;
-        if let Ok(entries) = fs::read_dir(&meta) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue };
-                if metadata_version(name).is_some() || name == VERSION_HINT {
-                    let _ = fs::remove_file(entry.path());
-                }
-            }
-        }
         let table_dir = PathBuf::from(self.table_location(table)?);
+        remove_files(&table_dir.join("metadata"), &METADATA_FILES);
+        if loaded.metadata().table_properties().gc_enabled()? {
+            remove_files(&table_dir.join("data"), &DATA_FILES);
+        }
         remove_empty_dirs(&table_dir);
         Ok(())
     }
@@ -801,6 +816,49 @@ impl Catalog for DirectoryCatalog {
             .metadata_location(new_location)
             .metadata(metadata)
             .build())
+    }
+}
+
+/// How the names end of the files that Iceberg writes: metadata, manifests and their lists,
+/// statistics, and what icebergr had not finished.
+const METADATA_FILES: [&str; 9] = [
+    ".metadata.json",
+    ".metadata.json.gz",
+    VERSION_HINT,
+    ".avro",
+    ".stats",
+    ".puffin",
+    ".parquet",
+    ".orc",
+    ".tmp",
+];
+/// Data, and the deletes and deletion vectors of it.
+const DATA_FILES: [&str; 4] = [".parquet", ".orc", ".avro", ".puffin"];
+
+/// Every file below `dir`, but not of another table that is in there. A link is a file: what it
+/// leads to is somewhere else.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            files.push(path);
+        } else if !DirectoryCatalog::is_table_dir(&path) {
+            files.extend(files_below(&path));
+        }
+    }
+    files
+}
+
+/// Remove the files below `dir` whose names end in one of `endings`, and the checksums that
+/// Hadoop keeps of them, as `.<name>.crc`.
+fn remove_files(dir: &Path, endings: &[&str]) {
+    for file in files_below(dir) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let of = name.strip_suffix(".crc").unwrap_or(&name);
+        if endings.iter().any(|ending| of.ends_with(ending)) {
+            let _ = fs::remove_file(&file);
+        }
     }
 }
 

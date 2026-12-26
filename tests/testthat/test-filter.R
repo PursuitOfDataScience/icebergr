@@ -312,3 +312,62 @@ test_that("!! injects a value or a whole expression", {
     list(op = "lt", col = "amount", value = 2)
   )
 })
+
+test_that("a quosure in a filter keeps the environment that it was written in", {
+  elsewhere <- local({
+    limit <- 7
+    rlang::quo(amount < limit)
+  })
+  limit <- 1
+  # The whole condition, one of several, and negated.
+  want <- list(op = "lt", col = "amount", value = 7)
+  expect_equal(translate_filter(elsewhere, columns, environment()), want)
+  mixed <- translate_filter(rlang::expr(id > limit & !!elsewhere), columns, environment())
+  expect_equal(mixed$args, list(list(op = "gt", col = "id", value = 1), want))
+  expect_equal(
+    translate_filter(rlang::expr(!(!!elsewhere)), columns, environment()),
+    list(op = "not", arg = want)
+  )
+  # As a column, on either side, and as a value.
+  column <- rlang::quo(id)
+  expect_equal(translate_filter(rlang::expr(!!column > limit), columns, environment())$col, "id")
+  expect_equal(
+    translate_filter(rlang::expr(limit < !!column), columns, environment()),
+    list(op = "gt", col = "id", value = 1)
+  )
+  expect_equal(translate_filter(rlang::expr(is.na(!!column)), columns, environment())$op, "is_null")
+  value <- local({
+    limit <- 9
+    rlang::quo(limit)
+  })
+  expect_equal(translate_filter(rlang::expr(id == !!value), columns, environment())$value, 9)
+  # A message shows what was written, without a tilde.
+  err <- expect_error(
+    translate_filter(rlang::expr(!!column > !!rlang::quo(amount + 1)), columns, environment()),
+    class = "icebergr_unsupported_filter"
+  )
+  expect_match(conditionMessage(err), "`amount` in `id > amount + 1` is a column", fixed = TRUE)
+  err <- expect_error(
+    translate_filter(rlang::expr(id > !!rlang::quo(nowhere_to_be_found)), columns, environment())
+  )
+  expect_match(conditionMessage(err), "Could not evaluate `nowhere_to_be_found`", fixed = TRUE)
+})
+
+test_that("a filter means the same whatever R prints as a decimal mark", {
+  want <- js(amount > 1.5)
+  withr::local_options(OutDec = ",")
+  expect_equal(js(amount > 1.5), want)
+  expect_match(js(ts > as.POSIXct(0.5, tz = "UTC")), '"instant":"500000"', fixed = TRUE)
+  expect_match(js(day > as.Date(1.5)), '"days":"1.5"', fixed = TRUE)
+})
+
+test_that("a value that is not UTF-8 is refused, and text in another encoding is converted", {
+  bad <- "caf\xe9"
+  marked <- bad
+  Encoding(marked) <- "bytes"
+  expect_error(js(label == bad), "is not UTF-8")
+  expect_error(js(label %in% c("a", marked)), "is not UTF-8")
+  latin1 <- bad
+  Encoding(latin1) <- "latin1"
+  expect_equal(js(label == latin1), js(label == "caf\u00e9"))
+})

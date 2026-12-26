@@ -251,6 +251,13 @@ as soon as upstream has it.
 | `d098143e` | Says which format version or type in a table's metadata it does not know | |
 | `be778550` | Gives a file bounds that cover all of its row groups, long text included | #3537 |
 | `fdd4c504` | Changes the properties of a namespace on a REST catalog | #3937 |
+| `ade4a82d` | Writes a date or time outside chrono's range as a number instead of panicking | #3871 |
+| `c6209496` | The same, in partition paths and in metadata | #3916 |
+| `99a60aa1` | Leaves out the counts of a field inside a list or map, which were of its own and not of its rows | #3771 |
+| `087b295f` | Records on a data file which sort order its rows are in | #3998 |
+| `d8340980` | Opens a `file:` address with a drive letter on Windows | |
+| `ebb246a6` | Gives the error of an equality delete file that cannot be read to every reader that waits for it, instead of panicking | |
+| `3eb62697` | Removes two functions that the commits above leave unused | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

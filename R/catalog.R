@@ -123,7 +123,7 @@ property_value <- function(value) {
     return(if (value) "true" else "false")
   }
   if (is.numeric(value) && !inherits(value, "integer64")) {
-    return(format(value, scientific = FALSE, trim = TRUE, digits = 15))
+    return(format(value, scientific = FALSE, trim = TRUE, digits = 15, decimal.mark = "."))
   }
   as.character(value)
 }
@@ -314,7 +314,7 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #'     \item{`"glue"`}{AWS Glue.}
 #'   }
 #' @param uri Catalog URI. Required for `type = "rest"`, ignored otherwise.
-#' @param warehouse Warehouse location. A directory for `type = "memory"` and
+#' @param warehouse Warehouse location. A local directory for `type = "memory"` and
 #'   `type = "directory"`; for REST catalogs, the warehouse name or location the
 #'   server expects.
 #' @param ... Further catalog properties, passed through to `iceberg-rust` as
@@ -446,12 +446,21 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
         i = "It is the directory the table data lives in."
       ))
     }
+    if (!is_local_dir(warehouse)) {
+      abort(c(
+        paste0(
+          "A ", type, " catalog keeps its tables in a local directory, which ",
+          encodeString(warehouse, quote = "\""), " is not."
+        ),
+        i = "Tables in object storage are reached through a \"rest\" or \"glue\" catalog."
+      ))
+    }
     # Slash-separated, because this becomes the root of every table location
     # Iceberg writes into the table's own metadata. On Windows normalizePath()
     # returns backslashes, which iceberg-rust then joins its own "/" onto, giving
     # a mixed "C:\warehouse/db/events" that happens to parse here and is a poor
     # thing to hand another engine reading the same warehouse.
-    warehouse <- as_iceberg_location(normalizePath(warehouse, mustWork = FALSE))
+    warehouse <- as_iceberg_location(normalizePath(local_path(warehouse), mustWork = FALSE))
     if (!dir.exists(warehouse)) {
       abort(paste0(
         "The warehouse directory does not exist: ",
@@ -535,26 +544,15 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
 # Credentials come from this session's environment, as they did when the
 # catalog was first made; nothing secret was ever stored in the recipe.
 #' @noRd
-revive_catalog <- function(x, call = rlang::caller_env()) {
+revive_catalog <- function(x) {
   recipe <- x$recipe
-  if (is.null(recipe)) {
-    return(NULL)
-  }
   args <- c(
     list(type = recipe$type, uri = recipe$uri, warehouse = recipe$warehouse),
     recipe$props,
     list(storage = recipe$storage, name = recipe$name)
   )
-  tryCatch(do.call(icebergr_catalog, args), error = function(e) NULL)
-}
-
-#' @noRd
-check_catalog <- function(x, call = rlang::caller_env()) {
-  if (!inherits(x, "icebergr_catalog")) {
-    abort("`catalog` must be an object created by `icebergr_catalog()`.", call = call)
-  }
-  check_live_ptr(x$ptr, "catalog", call = call)
-  invisible(NULL)
+  # By its name: an error shows the call, and would show the whole function.
+  do.call("icebergr_catalog", args)
 }
 
 # The catalog to use: `x` itself, or a reconnected copy when its pointer did
@@ -564,14 +562,15 @@ live_catalog <- function(x, call = rlang::caller_env()) {
   if (!inherits(x, "icebergr_catalog")) {
     abort("`catalog` must be an object created by `icebergr_catalog()`.", call = call)
   }
-  if (ptr_is_dead(x$ptr)) {
-    revived <- revive_catalog(x, call = call)
-    if (!is.null(revived)) {
-      return(revived)
-    }
+  if (!ptr_is_dead(x$ptr)) {
+    return(x)
   }
-  check_live_ptr(x$ptr, "catalog", call = call, revivable = !is.null(x$recipe))
-  x
+  if (is.null(x$recipe)) {
+    check_live_ptr(x$ptr, "catalog", call = call)
+  }
+  tryCatch(revive_catalog(x), error = function(e) {
+    check_live_ptr(x$ptr, "catalog", call = call, why = e)
+  })
 }
 
 #' @noRd
@@ -591,27 +590,20 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
   if (!is.character(x) || anyNA(x) || !all(nzchar(x))) {
     abort(paste0("`", arg, "` must be a character vector of namespace levels."), call = call)
   }
-  # "a.b" and c("a", "b") mean the same thing. unlist() of an empty list is
-  # NULL rather than character(), which Rust would refuse.
-  levels <- as.character(unlist(strsplit(x, ".", fixed = TRUE), use.names = FALSE))
-
-  # A doubled separator splits to an empty level, and an empty level is not
-  # something a catalog can address: "a..b" would otherwise create the three
-  # levels c("a", "", "b"), which lists back as "a." and can never be named
-  # again -- parse_identifier() reads "a..b.events" as c("a", "b"). Dropped
-  # rather than rejected, for exactly that consistency.
-  levels <- levels[nzchar(levels)]
-
-  if (!length(levels) && length(x)) {
+  # "a.b" and c("a", "b") mean the same thing.
+  levels <- lapply(x, name_levels)
+  # An empty level is nothing that a catalog can address.
+  empty <- vapply(levels, function(l) !all(nzchar(l)), NA)
+  if (any(empty)) {
     abort(
-      paste0(
-        "`", arg, "` has no namespace levels: ",
-        encodeString(paste(x, collapse = ", "), quote = "\""), "."
+      c(
+        paste0("`", arg, "` has an empty level: ", encodeString(x[empty][[1L]], quote = "\""), "."),
+        i = "A dot separates the levels of a namespace, as in \"a.b\"."
       ),
       call = call
     )
   }
-  levels
+  unlist(levels, use.names = FALSE)
 }
 
 #' List namespaces in a catalog

@@ -9,6 +9,7 @@
 //! only 53 bits exactly, and while user-space pointers happen to fit today,
 //! there is no reason to build that assumption in.
 
+use std::collections::BTreeSet;
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
 
@@ -113,16 +114,29 @@ impl BlockingBatchReader {
             Ok(batch) => batch,
             Err(e) => return Some(Err(e)),
         };
-        let Some(left) = &mut self.left else {
-            return Some(Ok(batch));
+        let batch = match &mut self.left {
+            None => batch,
+            Some(left) => {
+                let rows = batch.num_rows().min(*left);
+                *left -= rows;
+                if *left == 0 {
+                    // Whatever is still being read ahead is for nobody.
+                    self.stream = None;
+                }
+                batch.slice(0, rows)
+            }
         };
-        let rows = batch.num_rows().min(*left);
-        *left -= rows;
-        if *left == 0 {
-            // Whatever is still being read ahead is for nobody.
-            self.stream = None;
+        if let Some(conv) = &self.for_r {
+            match conv.check(&batch) {
+                Ok(found) => {
+                    if let Ok(mut columns) = READ_AS_NA.lock() {
+                        columns.extend(found);
+                    }
+                }
+                Err(e) => return Some(Err(e)),
+            }
         }
-        Some(Ok(batch.slice(0, rows)))
+        Some(Ok(batch))
     }
 
     fn read_batch(&mut self) -> Option<RResult<RecordBatch>> {
@@ -150,6 +164,9 @@ impl BlockingBatchReader {
 /// batches, raises that as its own. `read_batches()` in R/errors.R asks here for the
 /// real one.
 static LAST_READ_ERROR: Mutex<Option<RError>> = Mutex::new(None);
+
+/// The columns, with their types, in which R was handed a number that it reads as `NA`.
+static READ_AS_NA: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet::new());
 
 impl Iterator for BlockingBatchReader {
     type Item = std::result::Result<RecordBatch, ArrowError>;
@@ -192,6 +209,16 @@ fn rs_last_read_error() -> Robj {
         Some(e) => e.into(),
         None => ().into(),
     }
+}
+
+/// The columns of `READ_AS_NA` since this was last asked.
+#[extendr]
+fn rs_read_as_na() -> List {
+    let found = READ_AS_NA
+        .lock()
+        .map(|mut found| std::mem::take(&mut *found));
+    let (columns, types): (Vec<String>, Vec<&str>) = found.unwrap_or_default().into_iter().unzip();
+    list!(column = columns, type_ = types)
 }
 
 /// Recover whatever text a panic payload carries, for the error message.
@@ -252,4 +279,5 @@ pub fn import_reader(addr: &str) -> RResult<RecordBatchStreamReader> {
 extendr_module! {
     mod arrow_bridge;
     fn rs_last_read_error;
+    fn rs_read_as_na;
 }

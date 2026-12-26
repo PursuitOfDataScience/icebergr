@@ -20,6 +20,13 @@
 #' `current-snapshot-id`, are refused; use [icebergr_upgrade_format()] for the
 #' format version.
 #'
+#' A property that icebergr does not act on is stored all the same, for the engines that
+#' do, and a message says so once in a session.
+#'
+#' `write.metadata.compression-codec = "gzip"` makes the metadata files of a table with
+#' many snapshots or columns several times smaller. DuckDB has to be told of them:
+#' `iceberg_scan(path, metadata_compression_codec = 'gzip')`.
+#'
 #' @examples
 #' warehouse <- tempfile("warehouse")
 #' dir.create(warehouse)
@@ -35,7 +42,7 @@
 #' @export
 icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
   tbl <- live_table(tbl)
-  if (!is.null(set) && !is.character(set) && is.atomic(set) && !is.null(names(set))) {
+  if (is.atomic(set) && !is.character(set) && !is.null(names(set)) && !anyNA(set)) {
     set <- vapply(as.list(set), property_value, "")
   }
   set <- check_named_chr(set, "set")
@@ -50,6 +57,7 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
   if (!length(set) && !length(unset)) {
     return(tbl)
   }
+  note_others_properties(names(set))
   committed(tbl, rs_update_properties(tbl$ptr, names(set), unname(set), unset))
 }
 

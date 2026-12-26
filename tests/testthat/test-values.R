@@ -474,3 +474,94 @@ test_that("row names are not written, and that is said once", {
   expect_no_message(icebergr_append(tbl, datasets::mtcars))
   expect_equal(names(icebergr_collect(tbl)), names(datasets::mtcars))
 })
+
+# A column of text as another writer can fill it, from the bytes of each value.
+text_array <- function(...) {
+  values <- list(...)
+  nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_string()),
+    list(
+      length = length(values), null_count = 0,
+      buffers = list(NULL, c(0L, cumsum(lengths(values))), as.raw(unlist(values)))
+    )
+  )
+}
+
+test_that("text that R cannot hold is an error that names the column, and not other text", {
+  catalog <- local_directory_catalog()
+  columns <- list(id = 1:3, x = text_array(0x61, c(0x62, 0x00, 0x63), 0x64))
+  columns$id <- nanoarrow::as_nanoarrow_array(columns$id)
+  data <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_struct(list(id = nanoarrow::na_int32(), x = nanoarrow::na_string()))),
+    list(length = 3, null_count = 0, buffers = list(NULL), children = columns)
+  )
+  tbl <- icebergr_write(catalog, "db.t", nanoarrow::basic_array_stream(list(data)))
+  err <- expect_error(icebergr_collect(tbl), "Column \"x\" holds text with a NUL byte", class = "icebergr_error")
+  expect_match(conditionMessage(err), "`select`", fixed = TRUE)
+  expect_error(icebergr_scan_batches(tbl, nrow), "holds text with a NUL byte")
+  # The other columns, the rows before it, and the text as it is.
+  expect_equal(icebergr_collect(icebergr_scan(tbl, select = "id"))$id, 1:3)
+  expect_equal(icebergr_collect(icebergr_scan(tbl, limit = 1))$x, "a")
+  stream <- nanoarrow::as_nanoarrow_array_stream(icebergr_scan(tbl))
+  expect_equal(as.integer(as.raw(stream$get_next()$children$x$buffers[[3L]])), c(97L, 98L, 0L, 99L, 100L))
+  expect_equal(icebergr_files(tbl)$column_stats[[1L]]$upper_bound[[2L]], "d")
+})
+
+test_that("text that is not UTF-8 is refused where it is, and other encodings are converted", {
+  catalog <- local_directory_catalog()
+  bad <- "caf\xe9"
+  marked <- bad
+  Encoding(marked) <- "bytes"
+  latin1 <- bad
+  Encoding(latin1) <- "latin1"
+  refused <- function(data, message) {
+    expect_error(icebergr_write(catalog, paste0("db.", basename(tempfile("t"))), data), message, fixed = TRUE)
+  }
+  refused(data.frame(x = c("a", bad)), "\"x\" holds text that is not UTF-8 (row 2)")
+  refused(data.frame(x = c("a", "b", marked)), "`x` holds text that is not UTF-8 (row 3)")
+  refused(data.frame(x = factor(bad)), "\"x\" holds text that is not UTF-8 (row 1)")
+  refused(tibble::tibble(x = list("a", c("b", bad))), "x.element")
+  refused(stats::setNames(data.frame(1, 2), c("a", bad)), "The name of column 2 of the data is not UTF-8")
+  refused(stats::setNames(data.frame(1), marked), "The name of column 1 of the data is not UTF-8")
+  refused(tibble::tibble(s = stats::setNames(data.frame(1), bad)), "The name of column 1 of column `s` is not UTF-8")
+
+  data <- stats::setNames(data.frame(latin1), latin1)
+  tbl <- icebergr_write(catalog, "db.latin1", data)
+  got <- icebergr_collect(tbl)
+  expect_equal(got, stats::setNames(tibble::tibble("caf\u00e9"), "caf\u00e9"))
+})
+
+test_that("a number that R reads as NA is announced, by its column", {
+  catalog <- local_directory_catalog()
+  smallest <- -2147483648
+  d <- tibble::tibble(id = 1:3, x = c(smallest, 5, NA), s = tibble::tibble(y = c(1, 2, smallest)))
+  tbl <- icebergr_write(catalog, "db.t", d[0, ], types = c(x = "int", "s.y" = "int"))
+  tbl <- icebergr_append(tbl, d)
+  w <- expect_warning(got <- icebergr_collect(tbl), "-2147483648, which is `NA` in R")
+  expect_match(conditionMessage(w), "`x` holds", fixed = TRUE)
+  expect_match(conditionMessage(w), "`s.y` holds", fixed = TRUE)
+  expect_match(conditionMessage(w), "The filter is.na(`x`)", fixed = TRUE)
+  expect_same(got$x, c(NA, 5L, NA))
+  expect_same(got$s$y, c(1L, 2L, NA))
+  expect_warning(icebergr_scan_batches(tbl, function(b) NULL), "-2147483648")
+  # Not where it was not read, and not twice for one read.
+  expect_no_warning(icebergr_collect(icebergr_scan(tbl, select = "id")))
+  expect_no_warning(icebergr_collect(icebergr_scan(tbl, filter = id == 2L)))
+  # A filter still tells the number from no value.
+  expect_equal(icebergr_count(icebergr_scan(tbl, filter = is.na(x))), 1)
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = x < 0, select = "id"))$id, 1L)
+
+  skip_if_not_installed("bit64")
+  # bit64 cannot write it, since it is its NA.
+  long <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_int64()),
+    list(length = 2, null_count = 0, buffers = list(NULL, as.raw(c(rep(0, 7), 0x80, 1, rep(0, 7)))))
+  )
+  data <- nanoarrow::nanoarrow_array_modify(
+    nanoarrow::nanoarrow_array_init(nanoarrow::na_struct(list(n = nanoarrow::na_int64()))),
+    list(length = 2, null_count = 0, buffers = list(NULL), children = list(n = long))
+  )
+  tbl <- icebergr_write(catalog, "db.long", nanoarrow::basic_array_stream(list(data)))
+  expect_warning(got <- icebergr_collect(tbl), "-9223372036854775808, which is `NA` in R")
+  expect_equal(as.character(got$n), c(NA, "1"))
+})
