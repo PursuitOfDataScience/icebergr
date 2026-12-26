@@ -14,6 +14,10 @@
   `arrow::open_dataset(<table>/data, partitioning = NULL)` reads them back.
 * `partition_by` and `sort_by` take a column's name as it is, so one that is not
   valid R, such as `"event-type"`, no longer needs backticks.
+* On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45.
+  Loading it ended in "A dynamic link library (DLL) initialization routine
+  failed", because Rtools' linker has Windows move the offsets by which that
+  release of Rust finds its thread-local variables.
 
 # icebergr 0.3.0
 

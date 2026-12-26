@@ -9,13 +9,20 @@ STATLIB = $(LIBDIR)/libicebergr.a
 # --print=native-static-libs output in the build log lists the authoritative set.
 PKG_LIBS = -L$(LIBDIR) -licebergr \
 	-lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll -lcrypt32 -lsecur32 \
-	-lncrypt -lkernel32 -lole32 -loleaut32 -lpsapi
+	-lncrypt -lkernel32 -lole32 -loleaut32 -lpsapi -ldbghelp -lsynchronization
 
-all: $(SHLIB) rust_clean
+all: $(SHLIB) tls_relocs rust_clean
 
-.PHONY: $(STATLIB)
+.PHONY: all tls_relocs rust_clean clean $(STATLIB)
 
 $(SHLIB): $(STATLIB)
+
+# Since Rust 1.101 a thread-local variable is reached by its offset in the DLL,
+# and the linker in Rtools45 (binutils 2.43.1) has Windows shift that offset when
+# it loads the DLL, so that library(icebergr) fails. tools/tls-relocs.R explains
+# it and drops those entries. It leaves the file alone when there are none.
+tls_relocs: $(SHLIB)
+	"$(R_HOME)/bin$(R_ARCH_BIN)/Rscript.exe" --vanilla ../tools/tls-relocs.R $(SHLIB)
 
 CARGOTMP = $(CURDIR)/.cargo
 VENDOR_DIR = vendor
@@ -54,7 +61,7 @@ $(STATLIB):
 
 	rm -Rf $(CARGOTMP)
 
-rust_clean: $(SHLIB)
+rust_clean: $(SHLIB) tls_relocs
 	rm -Rf $(CARGOTMP) $(VENDOR_DIR) @CLEAN_TARGET@
 
 clean:
