@@ -36,7 +36,8 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul>
@@ -177,8 +178,8 @@ spec come from the table metadata:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 2384333451405338944 append              200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 2097800148192218538 append              200</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1859933932372561700 append              200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 5248632804006751118 append              200</span></span></code></pre></div>
 <p>And the manifests are what makes a scan plan possible without opening
 any data file, since <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> reads bounds out
 of the manifest rather than out of Parquet:</p>
@@ -267,7 +268,7 @@ upstream:</p>
 <span>  <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na</a></span><span class="op">(</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span><span class="op">)</span> <span class="op">&amp;</span> <span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span>,</span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span></span>
 <span><span class="op">]</span>, <span class="fl">8</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 8 × 2</span></span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 7 × 2</span></span></span>
 <span><span class="co">#&gt;   feature                   reason                                              </span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                               </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          Requires the optional 'glue' Cargo feature          </span></span>
@@ -276,8 +277,7 @@ upstream:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Compaction / maintenance  Not in this version of icebergr: small files stay a…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Table encryption          Not exposed by this version of icebergr</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption          Not exposed by this version of icebergr</span></span></code></pre></div>
 <p>Reading a table another engine wrote with features this package does
 not implement still works, as long as the scan does not need them. That
 is the property the format was designed to have.</p>

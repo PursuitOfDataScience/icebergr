@@ -250,28 +250,39 @@ reads any of them.
 - [`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
   : Go back to an earlier state of a table
 
-## Maintaining
+## Changing the table itself
 
-Metadata-only changes, each one commit: properties, columns,
-partitioning, snapshot expiry, format version and sort order. And a look
-at whether every file of a table is there and whole.
+Properties, columns, partitioning, sort order and format version. Each
+is one commit that changes only metadata, and no data file is written
+again.
 
-- [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
-  : Check that a table is intact
 - [`icebergr_update_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.md)
   : Set and remove table properties
 - [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
   : Change a table's columns
 - [`icebergr_update_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_partitions.md)
   : Change what a table is partitioned by
+- [`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
+  : Replace a table's sort order
+- [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
+  : Upgrade a table's format version
+
+## Upkeep
+
+Keep a table that is written to often quick and small: put small files
+together, let go of old snapshots, delete what nothing needs any more,
+and see whether every file is there and whole.
+[`vignette("upkeep")`](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md)
+puts them in order.
+
+- [`icebergr_compact()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.md)
+  : Put small files of an Iceberg table together
 - [`icebergr_expire_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_expire_snapshots.md)
   : Expire old snapshots
 - [`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
   : Delete files that no snapshot needs
-- [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
-  : Upgrade a table's format version
-- [`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
-  : Replace a table's sort order
+- [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
+  : Check that a table is intact
 
 ## Knowing the boundary
 
@@ -307,8 +318,10 @@ deeper on a single theme.
   Pushdown](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):
 - [Time Travel: Snapshots, Timestamps and
   Rollbacks](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
-- [Writing and Maintaining
+- [Writing and Changing
   Tables](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
+- [Looking After a
+  Table](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md):
 - [Types: The R, Arrow and Iceberg
   Correspondence](https://pursuitofdatascience.github.io/icebergr/articles/types.md):
 - [Catalog

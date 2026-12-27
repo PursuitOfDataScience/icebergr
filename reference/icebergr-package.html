@@ -28,7 +28,8 @@ each of them, its scan plan, and changes that commit new snapshots."><meta prope
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -71,10 +72,10 @@ each of them, its scan plan, and changes that commit new snapshots.</p>
 partition, sort order, reference and file inspection, reads with predicate
 and projection pushdown, snapshot and branch time travel, Arrow streams out,
 partitioned appends, deletes, overwrites and upserts that honour the table's
-write properties, and metadata-only maintenance: properties, columns,
-partitioning, tags, branches, rollback, snapshot expiry, format upgrades and
-sort orders. <code><a href="icebergr_spec_support.html">icebergr_spec_support()</a></code> reports the full matrix for your
-specific build.</p>
+write properties, changes to a table's properties, columns, partitioning, sort
+order and format version, tags, branches and rollbacks, and upkeep:
+compaction, snapshot expiry and the removal of files that nothing needs.
+<code><a href="icebergr_spec_support.html">icebergr_spec_support()</a></code> reports the full matrix for your specific build.</p>
     </div>
     <div class="section level2">
     <h2 id="credentials">Credentials<a class="anchor" aria-label="anchor" href="#credentials"></a></h2>

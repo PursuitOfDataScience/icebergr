@@ -22,7 +22,8 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -124,8 +125,8 @@ misled by either; any id listed here can still be read directly with
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 5</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot_id         operation added_records deleted_records total_records</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 4346536403410916655 append               10               0            10</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 2026621177498720073 append               10               0            20</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 7914134026349088175 append               10               0            10</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 803823614479683716  append               10               0            20</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Read the table as it was at its first snapshot.</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span></span>

@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2d333d5c7e91/db/events
+#>   location: <tempdir>/icebergr-warehouse2d601cffdac7/db/events
 #>   format:   v2
-#>   snapshot: 668557848248219120
+#>   snapshot: 6264844687896911692
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -239,8 +239,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 4604401691565798976 append              200           200
-#> 2 668557848248219120  append              200           400
+#> 1 3271118293089955877 append              200           200
+#> 2 6264844687896911692 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -353,8 +353,7 @@ icebergr_partitions(sensors)
 A `directory` catalog keeps everything in the warehouse directory, so
 the same call in a new session finds the table again.
 [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md)
-covers partitioning, deleting and updating rows, maintenance and the
-rest.
+covers partitioning, deleting and updating rows, and the rest.
 
 ### Type fidelity
 
@@ -401,7 +400,7 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 8 × 2
+#> # A tibble: 7 × 2
 #>   feature                   reason                                              
 #>   <chr>                     <chr>                                               
 #> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
@@ -410,8 +409,7 @@ features[unsupported, c("feature", "reason")]
 #> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
 #> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
 #> 6 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
-#> 7 Compaction / maintenance  Not in this version of icebergr: small files stay a…
-#> 8 Table encryption          Not exposed by this version of icebergr
+#> 7 Table encryption          Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this
@@ -419,7 +417,7 @@ package; the `reason` column says which.
 
 ### Where next
 
-Six vignettes go deeper on one theme each:
+Seven vignettes go deeper on one theme each:
 
 - [`vignette("table-format")`](https://pursuitofdatascience.github.io/icebergr/articles/table-format.md):
   what Iceberg is, and what it fixes
@@ -428,8 +426,10 @@ Six vignettes go deeper on one theme each:
 - [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
   snapshots, timestamps, branches and expiry
 - [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
-  partitioned appends, deletes, overwrites and upserts, and table
-  maintenance
+  partitioned appends, deletes, overwrites and upserts, and changes to a
+  table’s columns and partitions
+- [`vignette("upkeep")`](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md):
+  keeping a table that is written to often quick and small
 - [`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md):
   the R, Arrow and Iceberg type correspondence
 - [`vignette("catalog-configuration")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md):

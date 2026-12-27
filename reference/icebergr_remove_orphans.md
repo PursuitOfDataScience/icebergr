@@ -66,7 +66,9 @@ files. A table keeps the last 100 in its log, or as many as
 `write.metadata.previous-versions-max` says, and nothing reads the ones
 before. With the property
 `write.metadata.delete-after-commit.enabled = true` each commit deletes
-the one that leaves the log.
+those that have left the log. In a `directory` catalog they stay ten
+minutes longer, for whoever has just looked up which version is the
+newest.
 
 Do not use it for a table that is registered in two catalogs. Each of
 them has its own snapshots, and the files of one look left over to the
@@ -91,12 +93,12 @@ tbl <- icebergr_append(tbl, data.frame(id = 4:6))
 # The first snapshot goes, and its files stay.
 tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time())
 icebergr_remove_orphans(tbl, older_than = Sys.time())
-#> No snapshot needs 1 file (1.6 kB) from before 2026-12-27 15:29 UTC.
+#> No snapshot needs 1 file (1.6 kB) from before 2026-12-27 16:56 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 #> # A tibble: 1 × 4
 #>   file_path                       file_size_in_bytes last_modified       deleted
 #>   <chr>                                        <dbl> <dttm>              <lgl>  
-#> 1 /tmp/RtmpAKEe7l/warehouse28f04…               1613 2026-12-27 15:29:51 FALSE  
+#> 1 /tmp/RtmpY8yegL/warehouse28f85…               1612 2026-12-27 16:56:13 FALSE  
 
 # Nobody else writes to this table.
 icebergr_remove_orphans(tbl, older_than = Sys.time(), dry_run = FALSE, force = TRUE)
@@ -104,5 +106,5 @@ icebergr_remove_orphans(tbl, older_than = Sys.time(), dry_run = FALSE, force = T
 #> # A tibble: 1 × 4
 #>   file_path                       file_size_in_bytes last_modified       deleted
 #>   <chr>                                        <dbl> <dttm>              <lgl>  
-#> 1 /tmp/RtmpAKEe7l/warehouse28f04…               1613 2026-12-27 15:29:51 TRUE   
+#> 1 /tmp/RtmpY8yegL/warehouse28f85…               1612 2026-12-27 16:56:13 TRUE   
 ```

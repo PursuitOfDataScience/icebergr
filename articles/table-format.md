@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 2384333451405338944 append              200
-#> 2 2097800148192218538 append              200
+#> 1 1859933932372561700 append              200
+#> 2 5248632804006751118 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening
@@ -178,7 +178,7 @@ head(features[
   !is.na(features$supported) & !features$supported,
   c("feature", "reason")
 ], 8)
-#> # A tibble: 8 × 2
+#> # A tibble: 7 × 2
 #>   feature                   reason                                              
 #>   <chr>                     <chr>                                               
 #> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
@@ -187,8 +187,7 @@ head(features[
 #> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
 #> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
 #> 6 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
-#> 7 Compaction / maintenance  Not in this version of icebergr: small files stay a…
-#> 8 Table encryption          Not exposed by this version of icebergr
+#> 7 Table encryption          Not exposed by this version of icebergr
 ```
 
 Reading a table another engine wrote with features this package does not

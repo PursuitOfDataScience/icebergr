@@ -22,7 +22,8 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -380,9 +381,9 @@
         </dt>
         <dd>Go back to an earlier state of a table</dd>
       </dl></div><div class="section level2">
-      <h2 id="maintaining">Maintaining<a class="anchor" aria-label="anchor" href="#maintaining"></a></h2>
+      <h2 id="changing-the-table-itself">Changing the table itself<a class="anchor" aria-label="anchor" href="#changing-the-table-itself"></a></h2>
 
-      <div class="section-desc"><p>Metadata-only changes, each one commit: properties, columns, partitioning, snapshot expiry, format version and sort order. And a look at whether every file of a table is there and whole.</p></div>
+      <div class="section-desc"><p>Properties, columns, partitioning, sort order and format version. Each is one commit that changes only metadata, and no data file is written again.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -390,13 +391,6 @@
 
 
       <dl><dt>
-
-          <code><a href="icebergr_check.html">icebergr_check()</a></code>
-
-        </dt>
-        <dd>Check that a table is intact</dd>
-
-        <dt>
 
           <code><a href="icebergr_update_properties.html">icebergr_update_properties()</a></code>
 
@@ -419,6 +413,36 @@
 
         <dt>
 
+          <code><a href="icebergr_update_sort_order.html">icebergr_update_sort_order()</a></code>
+
+        </dt>
+        <dd>Replace a table's sort order</dd>
+
+        <dt>
+
+          <code><a href="icebergr_upgrade_format.html">icebergr_upgrade_format()</a></code>
+
+        </dt>
+        <dd>Upgrade a table's format version</dd>
+      </dl></div><div class="section level2">
+      <h2 id="upkeep">Upkeep<a class="anchor" aria-label="anchor" href="#upkeep"></a></h2>
+
+      <div class="section-desc"><p>Keep a table that is written to often quick and small: put small files together, let go of old snapshots, delete what nothing needs any more, and see whether every file is there and whole. <code><a href="../articles/upkeep.html">vignette("upkeep")</a></code> puts them in order.</p></div>
+
+      <dl></dl></div><div class="section level2">
+
+
+
+
+      <dl><dt>
+
+          <code><a href="icebergr_compact.html">icebergr_compact()</a></code>
+
+        </dt>
+        <dd>Put small files of an Iceberg table together</dd>
+
+        <dt>
+
           <code><a href="icebergr_expire_snapshots.html">icebergr_expire_snapshots()</a></code>
 
         </dt>
@@ -433,17 +457,10 @@
 
         <dt>
 
-          <code><a href="icebergr_upgrade_format.html">icebergr_upgrade_format()</a></code>
+          <code><a href="icebergr_check.html">icebergr_check()</a></code>
 
         </dt>
-        <dd>Upgrade a table's format version</dd>
-
-        <dt>
-
-          <code><a href="icebergr_update_sort_order.html">icebergr_update_sort_order()</a></code>
-
-        </dt>
-        <dd>Replace a table's sort order</dd>
+        <dd>Check that a table is intact</dd>
       </dl></div><div class="section level2">
       <h2 id="knowing-the-boundary">Knowing the boundary<a class="anchor" aria-label="anchor" href="#knowing-the-boundary"></a></h2>
 

@@ -26,7 +26,8 @@ and deletes them if you say so."><meta property="og:image" content="https://purs
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -100,7 +101,8 @@ like the ones here, or if the table has the property <code>gc.enabled = false</c
 </ul><p>Most of what it finds in a table with many commits are old metadata files. A table keeps the
 last 100 in its log, or as many as <code>write.metadata.previous-versions-max</code> says, and nothing
 reads the ones before. With the property <code>write.metadata.delete-after-commit.enabled = true</code>
-each commit deletes the one that leaves the log.</p>
+each commit deletes those that have left the log. In a <code>directory</code> catalog they stay ten
+minutes longer, for whoever has just looked up which version is the newest.</p>
 <p>Do not use it for a table that is registered in two catalogs. Each of them has its own
 snapshots, and the files of one look left over to the other.</p>
     </div>
@@ -121,12 +123,12 @@ this to find, and <code><a href="icebergr_check.html">icebergr_check()</a></code
 <span class="r-in"><span><span class="co"># The first snapshot goes, and its files stay.</span></span></span>
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">icebergr_remove_orphans</span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> No snapshot needs 1 file (1.6 kB) from before 2026-12-27 15:29 UTC.</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> No snapshot needs 1 file (1.6 kB) from before 2026-12-27 16:56 UTC.</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> Nothing was deleted. `dry_run = FALSE` deletes them.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   file_path                       file_size_in_bytes last_modified       deleted</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                        <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dttm&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpAKEe7l/warehouse28f04…               <span style="text-decoration: underline;">1</span>613 2026-12-27 <span style="color: #949494;">15:29:51</span> FALSE  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpY8yegL/warehouse28f85…               <span style="text-decoration: underline;">1</span>612 2026-12-27 <span style="color: #949494;">16:56:13</span> FALSE  </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Nobody else writes to this table.</span></span></span>
 <span class="r-in"><span><span class="fu">icebergr_remove_orphans</span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span>, dry_run <span class="op">=</span> <span class="cn">FALSE</span>, force <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
@@ -134,7 +136,7 @@ this to find, and <code><a href="icebergr_check.html">icebergr_check()</a></code
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   file_path                       file_size_in_bytes last_modified       deleted</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                        <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dttm&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpAKEe7l/warehouse28f04…               <span style="text-decoration: underline;">1</span>613 2026-12-27 <span style="color: #949494;">15:29:51</span> TRUE   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpY8yegL/warehouse28f85…               <span style="text-decoration: underline;">1</span>612 2026-12-27 <span style="color: #949494;">16:56:13</span> TRUE   </span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

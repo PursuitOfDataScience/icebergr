@@ -43,7 +43,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmpAKEe7l/warehouse28f06ef06c43/db/events
+#>   location: /tmp/RtmpY8yegL/warehouse28f858e2fce/db/events
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

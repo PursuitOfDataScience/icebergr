@@ -125,6 +125,21 @@ see “Bug fixes”.
   what failed writes and earlier expiries have left behind. It only
   lists them unless `dry_run = FALSE`. Until now nothing that icebergr
   did to a table gave space back.
+- **[`icebergr_compact()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.md)
+  puts small files together.** A table that a job appends to every hour
+  is slow to read after a year, because every read opens thousands of
+  files. It writes the rows of files that are far too small or too large
+  again, in the table’s sort order if it has one, and those of files
+  with rows that another engine has marked as deleted. No row changes,
+  others can go on appending meanwhile, and a program that follows the
+  table’s changes sees no new rows. It only says what it would do unless
+  `dry_run = FALSE`.
+- The table property `write.metadata.delete-after-commit.enabled` is
+  followed in a `directory` catalog too, and deletes old metadata files.
+  After many commits they are most of what a table takes on the disk.
+- The new
+  [`vignette("upkeep")`](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md)
+  says when to use these, with a function that does all of it.
 - `evolve = TRUE` adds the columns and the rows in one commit, so that
   nobody sees the columns without the rows, and a failed append leaves
   the columns as they were.

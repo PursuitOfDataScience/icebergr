@@ -10,6 +10,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/table-format.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/time-travel.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/types.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/articles/upkeep.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/writing.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/authors.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/index.html</loc></url>
@@ -22,6 +23,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_catalog.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_namespace.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.html</loc></url>

@@ -26,9 +26,10 @@ Catalog and namespace management (REST, AWS Glue, `memory`, and a
 partition, sort order, reference and file inspection, reads with
 predicate and projection pushdown, snapshot and branch time travel,
 Arrow streams out, partitioned appends, deletes, overwrites and upserts
-that honour the table's write properties, and metadata-only maintenance:
-properties, columns, partitioning, tags, branches, rollback, snapshot
-expiry, format upgrades and sort orders.
+that honour the table's write properties, changes to a table's
+properties, columns, partitioning, sort order and format version, tags,
+branches and rollbacks, and upkeep: compaction, snapshot expiry and the
+removal of files that nothing needs.
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
 reports the full matrix for your specific build.
 

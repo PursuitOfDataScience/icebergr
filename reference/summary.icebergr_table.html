@@ -24,7 +24,8 @@ summary, so it costs no scan, however large the table."><meta property="og:image
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -79,9 +80,9 @@ last commit of any kind.</p>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_example_table.html">icebergr_example_table</a></span><span class="op">(</span>rows <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table_summary&gt; db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location:       /tmp/RtmpAKEe7l/icebergr-warehouse28f029b2d3d/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location:       /tmp/RtmpY8yegL/icebergr-warehouse28f879f60c09/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:         v2</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot:       5617685429483387571 (2 in history)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot:       8319308026317125609 (2 in history)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   records:        20</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   data files:     2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   delete files:   0</span>
@@ -89,7 +90,7 @@ last commit of any kind.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   partitioned by: &lt;unpartitioned&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   sorted by:      &lt;unsorted&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   properties:     0</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   last commit:    2026-12-27 15:29:54 UTC</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   last commit:    2026-12-27 16:56:18 UTC</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

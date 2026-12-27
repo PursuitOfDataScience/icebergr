@@ -24,7 +24,8 @@ not what the table says it is. It changes nothing."><meta property="og:image" co
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul></li>
@@ -119,13 +120,15 @@ decide which of the files to keep, move the other away and repeat what it had ch
 <dd><p>The table has a smallest and a largest value for each column of a
 file, and these leave out some of the file's text. A filter on such a column then misses
 rows. icebergr 0.3.0 and earlier wrote this for appends of more than a million rows with
-text longer than 64 bytes in some of them. The rows are all there. Reading the table
-without a filter and writing it to a new one puts it right.</p></dd>
+text longer than 64 bytes in some of them. The rows are all there, and <code><a href="icebergr_compact.html">icebergr_compact()</a></code>
+puts it right if you name the files: <code>files = problems$file[problems$current]</code>.</p></dd>
 
 <dt><code>"invalid name"</code></dt>
 <dd><p>icebergr 0.3.0 wrote the name of a partition field into the
 manifest as it was, dots and spaces included. icebergr reads that again, as DuckDB,
-PyIceberg and Spark do. Engines that are built on iceberg-rust 0.11 do not.</p></dd>
+PyIceberg and Spark do. Engines that are built on iceberg-rust 0.11 do not, until
+<code><a href="icebergr_compact.html">icebergr_compact()</a></code> has written every file again, with
+<code>files = icebergr_files(tbl)$file_path</code>.</p></dd>
 
 <dt><code>"outdated"</code></dt>
 <dd><p>The file that tells some engines which version is the newest names
@@ -157,7 +160,7 @@ another. The next change that icebergr makes to the table corrects it.</p></dd>
 <span class="r-in"><span><span class="va">problems</span><span class="op">$</span><span class="va">detail</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] "It has 10 rows of the table."</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/sets.html" class="external-link">setdiff</a></span><span class="op">(</span><span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span>, <span class="fu"><a href="https://rdrr.io/r/base/unlist.html" class="external-link">unlist</a></span><span class="op">(</span><span class="va">problems</span><span class="op">$</span><span class="va">snapshots</span><span class="op">)</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "3308448953043276433"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "3158962452141866128"</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

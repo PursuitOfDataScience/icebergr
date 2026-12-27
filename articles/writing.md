@@ -1,12 +1,14 @@
-# Writing and Maintaining Tables
+# Writing and Changing Tables
 
 Writing is where a table format earns its keep: a commit is a
 table-format operation, not a query (The Apache Software Foundation
 2026). This package creates namespaces and tables, partitioned or not,
-adds rows to them, deletes, replaces and updates rows, and maintains
-them: properties, columns, partitioning, tags and branches, snapshot
-expiry, sort order and format version. Everything it will not do, it
-refuses before writing anything.
+adds rows to them, deletes, replaces and updates rows, and changes the
+tables themselves: properties, columns, partitioning, tags and branches,
+sort order and format version. Everything it will not do, it refuses
+before writing anything.
+[`vignette("upkeep")`](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md)
+is about keeping a table that is written to often quick and small.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -362,7 +364,7 @@ icebergr_count(orders)
 #> [1] 6
 ```
 
-### Maintaining a table
+### Changing the table itself
 
 Each of these is one metadata-only commit, and each returns a new
 handle.
@@ -374,14 +376,14 @@ table:
 
 orders <- icebergr_update_properties(orders, set = c(
   "write.parquet.compression-codec" = "zstd",
-  "history.expire.min-snapshots-to-keep" = "2"
+  "write.target-file-size-bytes" = "268435456"
 ))
 icebergr_properties(orders)
 #> # A tibble: 2 × 2
-#>   name                                 value
-#>   <chr>                                <chr>
-#> 1 history.expire.min-snapshots-to-keep 2    
-#> 2 write.parquet.compression-codec      zstd
+#>   name                            value    
+#>   <chr>                           <chr>    
+#> 1 write.parquet.compression-codec zstd     
+#> 2 write.target-file-size-bytes    268435456
 ```
 
 **Columns** are added, dropped, renamed, widened and moved without
@@ -442,22 +444,6 @@ names a state to keep.
 [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md)
 has both.
 
-**Snapshot expiry** keeps the metadata from growing with every commit,
-and with `delete_files = TRUE` gives back the space of rows that were
-deleted or replaced. Time travel to the expired snapshots stops working.
-
-``` r
-
-nrow(icebergr_snapshots(orders))
-#> [1] 9
-orders <- icebergr_expire_snapshots(orders,
-  retain_last = 1, older_than = Sys.time() + 60, delete_files = TRUE
-)
-#> Expired 8 snapshots and deleted 25 files (65.4 kB) that only they needed.
-nrow(icebergr_snapshots(orders))
-#> [1] 1
-```
-
 **Sort order** and **format version** round this out:
 [`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
 replaces the order files are written in, and
@@ -500,7 +486,7 @@ warehouse:
 
 features <- icebergr_spec_support()$features
 features[!features$supported %in% TRUE, c("feature", "supported", "reason")]
-#> # A tibble: 9 × 3
+#> # A tibble: 8 × 3
 #>   feature                   supported reason                                    
 #>   <chr>                     <lgl>     <chr>                                     
 #> 1 AWS Glue catalog          FALSE     Requires the optional 'glue' Cargo feature
@@ -509,9 +495,8 @@ features[!features$supported %in% TRUE, c("feature", "supported", "reason")]
 #> 4 Azure Data Lake Storage   FALSE     Requires the optional 'azure' Cargo featu…
 #> 5 Nested field pushdown     FALSE     iceberg-rust cannot plan a scan filtered …
 #> 6 Hadoop/filesystem catalog FALSE     Not implemented in iceberg-rust; the dire…
-#> 7 Compaction / maintenance  FALSE     Not in this version of icebergr: small fi…
-#> 8 Table encryption          FALSE     Not exposed by this version of icebergr   
-#> 9 Spec v3 tables            NA        Read, with deletion vectors applied by ic…
+#> 7 Table encryption          FALSE     Not exposed by this version of icebergr   
+#> 8 Spec v3 tables            NA        Read, with deletion vectors applied by ic…
 ```
 
 That split, refusing loudly here while reading whatever anyone else

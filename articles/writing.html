@@ -4,12 +4,12 @@
 <meta charset="UTF-8">
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-<title>Writing and Maintaining Tables • icebergr</title>
+<title>Writing and Changing Tables • icebergr</title>
 <script src="../deps/jquery-3.6.0/jquery-3.6.0.min.js"></script><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 <link href="../deps/bootstrap-5.3.8/bootstrap.min.css" rel="stylesheet">
 <script src="../deps/bootstrap-5.3.8/bootstrap.bundle.min.js"></script><link href="../deps/font-awesome-6.5.2/css/all.min.css" rel="stylesheet">
 <link href="../deps/font-awesome-6.5.2/css/v4-shims.min.css" rel="stylesheet">
-<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Writing and Maintaining Tables">
+<script src="../deps/headroom-0.11.0/headroom.min.js"></script><script src="../deps/headroom-0.11.0/jQuery.headroom.min.js"></script><script src="../deps/bootstrap-toc-1.0.1/bootstrap-toc.min.js"></script><script src="../deps/clipboard.js-2.0.11/clipboard.min.js"></script><script src="../deps/search-1.0.0/autocomplete.jquery.min.js"></script><script src="../deps/search-1.0.0/fuse.min.js"></script><script src="../deps/search-1.0.0/mark.min.js"></script><!-- pkgdown --><script src="../pkgdown.js"></script><meta property="og:title" content="Writing and Changing Tables">
 </head>
 <body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
@@ -36,7 +36,8 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
-    <li><a class="dropdown-item" href="../articles/writing.html">Writing and maintaining tables</a></li>
+    <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
+    <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
     <li><a class="dropdown-item" href="../articles/catalog-configuration.html">Catalog configuration</a></li>
   </ul>
@@ -57,7 +58,7 @@
 
 <div class="row">
   <main id="main" class="col-md-9"><div class="page-header">
-      <img src="../logo.svg" class="logo" alt=""><h1>Writing and Maintaining Tables</h1>
+      <img src="../logo.svg" class="logo" alt=""><h1>Writing and Changing Tables</h1>
                         <h4 data-toc-skip class="author">Youzhi
 Yu<br><span style="font-size:85%;">University of Chicago</span>
 </h4>
@@ -73,9 +74,11 @@ Yu<br><span style="font-size:85%;">University of Chicago</span>
 table-format operation, not a query <span class="citation">(The Apache
 Software Foundation 2026)</span>. This package creates namespaces and
 tables, partitioned or not, adds rows to them, deletes, replaces and
-updates rows, and maintains them: properties, columns, partitioning,
-tags and branches, snapshot expiry, sort order and format version.
-Everything it will not do, it refuses before writing anything.</p>
+updates rows, and changes the tables themselves: properties, columns,
+partitioning, tags and branches, sort order and format version.
+Everything it will not do, it refuses before writing anything.
+<code><a href="../articles/upkeep.html">vignette("upkeep")</a></code> is about keeping a table that is written
+to often quick and small.</p>
 <p>Every example here runs against a local warehouse on your own
 machine.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
@@ -379,7 +382,7 @@ and without writing the rows again:</p>
 <span><span class="co">#&gt; [1] 6</span></span></code></pre></div>
 </div>
 <div class="section level3">
-<h3 id="maintaining-a-table">Maintaining a table<a class="anchor" aria-label="anchor" href="#maintaining-a-table"></a>
+<h3 id="changing-the-table-itself">Changing the table itself<a class="anchor" aria-label="anchor" href="#changing-the-table-itself"></a>
 </h3>
 <p>Each of these is one metadata-only commit, and each returns a new
 handle.</p>
@@ -388,14 +391,14 @@ maintains the table:</p>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_update_properties.html">icebergr_update_properties</a></span><span class="op">(</span><span class="va">orders</span>, set <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>  <span class="st">"write.parquet.compression-codec"</span> <span class="op">=</span> <span class="st">"zstd"</span>,</span>
-<span>  <span class="st">"history.expire.min-snapshots-to-keep"</span> <span class="op">=</span> <span class="st">"2"</span></span>
+<span>  <span class="st">"write.target-file-size-bytes"</span> <span class="op">=</span> <span class="st">"268435456"</span></span>
 <span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_properties.html">icebergr_properties</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
-<span><span class="co">#&gt;   name                                 value</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> history.expire.min-snapshots-to-keep 2    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> write.parquet.compression-codec      zstd</span></span></code></pre></div>
+<span><span class="co">#&gt;   name                            value    </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                           <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> write.parquet.compression-codec zstd     </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> write.target-file-size-bytes    268435456</span></span></code></pre></div>
 <p><strong>Columns</strong> are added, dropped, renamed, widened and
 moved without rewriting any data file: Iceberg tracks columns by id, so
 a renamed column keeps its values, and rows written before a column
@@ -441,19 +444,6 @@ partitions; what is written from now on follows the new ones:</p>
 <code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code>, which goes back to an earlier
 snapshot, and <code><a href="../reference/icebergr_create_tag.html">icebergr_create_tag()</a></code> names a state to keep.
 <code><a href="../articles/time-travel.html">vignette("time-travel")</a></code> has both.</p>
-<p><strong>Snapshot expiry</strong> keeps the metadata from growing with
-every commit, and with <code>delete_files = TRUE</code> gives back the
-space of rows that were deleted or replaced. Time travel to the expired
-snapshots stops working.</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 9</span></span>
-<span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">orders</span>,</span>
-<span>  retain_last <span class="op">=</span> <span class="fl">1</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span> <span class="op">+</span> <span class="fl">60</span>, delete_files <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="op">)</span></span>
-<span><span class="co">#&gt; Expired 8 snapshots and deleted 25 files (65.4 kB) that only they needed.</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
 <p><strong>Sort order</strong> and <strong>format version</strong> round
 this out: <code><a href="../reference/icebergr_update_sort_order.html">icebergr_update_sort_order()</a></code> replaces the order
 files are written in, and <code><a href="../reference/icebergr_upgrade_format.html">icebergr_upgrade_format()</a></code> moves a
@@ -466,7 +456,7 @@ version 1 table to version 2.</p>
 <code>memory</code> catalog keeps no registry, so a table it did not
 create in this session is added with
 <code><a href="../reference/icebergr_register_table.html">icebergr_register_table()</a></code>, from the table’s directory:</p>
-<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">memory</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"memory"</span>, warehouse <span class="op">=</span> <span class="va">warehouse</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_create_namespace.html">icebergr_create_namespace</a></span><span class="op">(</span><span class="va">memory</span>, <span class="st">"shop"</span><span class="op">)</span></span>
 <span><span class="va">again</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_register_table.html">icebergr_register_table</a></span><span class="op">(</span><span class="va">memory</span>, <span class="st">"shop.orders"</span>, <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">warehouse</span>, <span class="st">"shop"</span>, <span class="st">"orders"</span><span class="op">)</span><span class="op">)</span></span>
@@ -488,10 +478,10 @@ file you trust.</p>
 </h3>
 <p>What icebergr cannot do to a table, it refuses before touching the
 warehouse:</p>
-<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">features</span></span>
 <span><span class="va">features</span><span class="op">[</span><span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="cn">TRUE</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"supported"</span>, <span class="st">"reason"</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 9 × 3</span></span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 8 × 3</span></span></span>
 <span><span class="co">#&gt;   feature                   supported reason                                    </span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                     </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          FALSE     Requires the optional 'glue' Cargo feature</span></span>
@@ -500,9 +490,8 @@ warehouse:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   FALSE     Requires the optional 'azure' Cargo featu…</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     FALSE     iceberg-rust cannot plan a scan filtered …</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog FALSE     Not implemented in iceberg-rust; the dire…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Compaction / maintenance  FALSE     Not in this version of icebergr: small fi…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Table encryption          FALSE     Not exposed by this version of icebergr   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">9</span> Spec v3 tables            <span style="color: #BB0000;">NA</span>        Read, with deletion vectors applied by ic…</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption          FALSE     Not exposed by this version of icebergr   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Spec v3 tables            <span style="color: #BB0000;">NA</span>        Read, with deletion vectors applied by ic…</span></span></code></pre></div>
 <p>That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more
 than a broad one that commits something subtly wrong, and the format is
@@ -513,7 +502,7 @@ Foundation 2026)</span>.</p>
 <div class="section level3">
 <h3 id="checking-before-you-write">Checking before you write<a class="anchor" aria-label="anchor" href="#checking-before-you-write"></a>
 </h3>
-<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_table_exists.html">icebergr_table_exists</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.orders"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span>
 <span><span class="fu"><a href="../reference/icebergr_table_exists.html">icebergr_table_exists</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.nothing_here"</span><span class="op">)</span></span>

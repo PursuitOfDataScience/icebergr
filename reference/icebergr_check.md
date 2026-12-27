@@ -91,15 +91,20 @@ first to include what others have changed since it was opened.
   file, and these leave out some of the file's text. A filter on such a
   column then misses rows. icebergr 0.3.0 and earlier wrote this for
   appends of more than a million rows with text longer than 64 bytes in
-  some of them. The rows are all there. Reading the table without a
-  filter and writing it to a new one puts it right.
+  some of them. The rows are all there, and
+  [`icebergr_compact()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.md)
+  puts it right if you name the files:
+  `files = problems$file[problems$current]`.
 
 - `"invalid name"`:
 
   icebergr 0.3.0 wrote the name of a partition field into the manifest
   as it was, dots and spaces included. icebergr reads that again, as
   DuckDB, PyIceberg and Spark do. Engines that are built on iceberg-rust
-  0.11 do not.
+  0.11 do not, until
+  [`icebergr_compact()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.md)
+  has written every file again, with
+  `files = icebergr_files(tbl)$file_path`.
 
 - `"outdated"`:
 
@@ -135,5 +140,5 @@ problems <- icebergr_check(tbl)
 problems$detail
 #> [1] "It has 10 rows of the table."
 setdiff(icebergr_snapshots(tbl)$snapshot_id, unlist(problems$snapshots))
-#> [1] "3308448953043276433"
+#> [1] "3158962452141866128"
 ```
