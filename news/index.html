@@ -83,6 +83,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <strong>Rows can be written to a branch</strong>, with <code>branch</code> in every function that writes, and looked at before anybody else sees them. <code><a href="../reference/icebergr_fast_forward.html">icebergr_fast_forward()</a></code> publishes them.</li>
 <li>
+<strong><code><a href="../reference/icebergr_add_files.html">icebergr_add_files()</a></code> makes existing Parquet files part of a table</strong> where they are, without copying a row: a folder that <code>arrow::write_dataset()</code> wrote, or the files of a Hive table. Only the end of each file is read, and one that not every engine could read as part of the table is refused, with the reason.</li>
+<li>
 <code><a href="../reference/icebergr_check.html">icebergr_check()</a></code> says whether a table is intact: it reports each file that is missing, damaged or not of the size that the table has for it, two versions made at the same time, and what an earlier release of icebergr left wrong. It works on a table that does not open as well.</li>
 <li>
 <strong>Columns can be renamed, widened, moved, documented and made optional</strong>, all in one commit and without rewriting a file: <code>rename</code>, <code>types</code>, <code>move</code>, <code>doc</code> and <code>optional</code> in <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code>. <code>identifier</code> names the columns that identify a row, and <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> shows them.</li>

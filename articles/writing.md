@@ -99,10 +99,10 @@ icebergr_collect(orders, decimal = "character")
 #> # A tibble: 4 × 4
 #>      id item    amount day       
 #>   <int> <chr>   <chr>  <date>    
-#> 1     4 grinder 60.00  2026-08-01
-#> 2     2 kettle  42.00  2026-07-01
-#> 3     3 mug     9.50   2026-07-02
-#> 4     1 mug     9.50   2026-06-30
+#> 1     2 kettle  42.00  2026-07-01
+#> 2     3 mug     9.50   2026-07-02
+#> 3     1 mug     9.50   2026-06-30
+#> 4     4 grinder 60.00  2026-08-01
 ```
 
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
@@ -156,6 +156,34 @@ incoming columns are checked against the table before the first batch is
 read; a failure after that, such as a value in a later batch that does
 not fit its column, removes every file the append had written. A failed
 append leaves the warehouse as it found it.
+
+#### Files that are there already
+
+[`icebergr_add_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_add_files.md)
+makes Parquet files part of a table where they are. Nothing is copied,
+so a folder that another program filled is a table in seconds:
+
+``` r
+
+files <- list.files(export, "[.]parquet$", full.names = TRUE)
+basename(files)
+#> [1] "2026-08-05.parquet" "2026-08-06.parquet"
+
+visits <- icebergr_create_table(
+  catalog, "shop.visits", data.frame(id = integer(), item = character(), day = as.Date(character())),
+  partition_by = "day(day)"
+)
+visits <- icebergr_add_files(visits, files)
+#> Added 2 files with 4 rows.
+icebergr_count(icebergr_scan(visits, filter = day == as.Date("2026-08-06")))
+#> [1] 2
+```
+
+The end of a Parquet file says which columns it has and between which
+values they lie, which is how each file got its partition. One that does
+not fit the table is refused with the reason, and
+[`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
+can take its rows.
 
 #### Values go in as they are
 
@@ -496,7 +524,7 @@ icebergr_table_exists(catalog, "shop.nothing_here")
 #> [1] FALSE
 
 icebergr_list_tables(catalog, "shop")
-#> [1] "orders"  "returns"
+#> [1] "orders"  "returns" "visits"
 ```
 
 ## References

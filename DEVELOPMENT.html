@@ -169,7 +169,8 @@
 <td>Lost answers, full disks, wrong clocks and the user’s Ctrl-C</td>
 <td>
 <code>ICEBERGR_TEST_FAULTS</code>, the path of <code>tests/faults</code>, on Linux with a C compiler and Python</td>
-</tr></tbody></table><p>The servers in <code>tests/faults</code> listen on the loopback interface, and each explains itself in its first lines. The three C files there are preloaded in front of the C library: one loses the answer of <code>link()</code> as NFS can, one fills the disk, and one moves the clock.</p>
+</tr></tbody></table><p><code>tests/testthat/parquet</code> has small Parquet files as programs without Iceberg write them, for <code>test-add-files.R</code>. <code>tests/engines/parquet_files.py</code> made them, and the <code>engines</code> job runs it again with the pyarrow and the DuckDB of the day.</p>
+<p>The servers in <code>tests/faults</code> listen on the loopback interface, and each explains itself in its first lines. The three C files there are preloaded in front of the C library: one loses the answer of <code>link()</code> as NFS can, one fills the disk, and one moves the clock.</p>
 </div>
 <div class="section level2">
 <h2 id="optional-features">Optional features<a class="anchor" aria-label="anchor" href="#optional-features"></a></h2>
@@ -211,8 +212,10 @@
 </tr><tr><td><code>5144e07b</code></td>
 <td>Uses the namespace separator a REST server asks for</td>
 <td>#3802</td>
-</tr><tr><td><code>224f0a51</code></td>
-<td>Makes <code>parquet_files_to_data_files()</code> public, for registering existing files</td>
+</tr><tr><td>
+<code>224f0a51</code>, <code>57bf1332</code>
+</td>
+<td>Describe a Parquet file that is there already as a data file, from its footer alone, for registering existing files</td>
 <td></td>
 </tr><tr><td><code>8ca04853</code></td>
 <td>Filters on a <code>time</code> column</td>

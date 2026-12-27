@@ -39,7 +39,7 @@ tbl <- icebergr_upgrade_format(tbl, 2)
 tbl
 #> <icebergr_table>
 #>   table:    db.old
-#>   location: /tmp/RtmpBFDss6/warehouse29cf6739801b/db/old
+#>   location: /tmp/Rtmp4YKKBo/warehouse296a7df3c49e/db/old
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

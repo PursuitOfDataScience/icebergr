@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+5eaf37f
+#>   iceberg-rust:   0.11.0+57bf133
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (52):
+#>   Supported (53):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -81,6 +81,7 @@ support
 #>     + Snapshot history
 #>     + Metadata tables
 #>     + Append writes
+#>     + Add existing Parquet files
 #>     + Streaming appends
 #>     + Row-level deletes (write)
 #>     + Overwrite writes

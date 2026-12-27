@@ -110,6 +110,8 @@ at all, and the state before it can still be read.
   : Delete rows from an Iceberg table
 - [`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
   : Create an Iceberg table
+- [`icebergr_add_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_add_files.md)
+  : Add existing Parquet files to an Iceberg table
 - [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
   : Register an existing table with a catalog
 

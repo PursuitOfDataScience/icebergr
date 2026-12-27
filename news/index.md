@@ -83,6 +83,12 @@ see “Bug fixes”.
   that writes, and looked at before anybody else sees them.
   [`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md)
   publishes them.
+- **[`icebergr_add_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_add_files.md)
+  makes existing Parquet files part of a table** where they are, without
+  copying a row: a folder that `arrow::write_dataset()` wrote, or the
+  files of a Hive table. Only the end of each file is read, and one that
+  not every engine could read as part of the table is refused, with the
+  reason.
 - [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
   says whether a table is intact: it reports each file that is missing,
   damaged or not of the size that the table has for it, two versions
