@@ -3,9 +3,10 @@
 Writing is where a table format earns its keep: a commit is a
 table-format operation, not a query (The Apache Software Foundation
 2026). This package creates namespaces and tables, partitioned or not,
-appends to them, and maintains them: properties, columns, partitioning,
-tags and branches, snapshot expiry, sort order and format version.
-Everything it will not do, it refuses before writing anything.
+adds rows to them, deletes, replaces and updates rows, and maintains
+them: properties, columns, partitioning, tags and branches, snapshot
+expiry, sort order and format version. Everything it will not do, it
+refuses before writing anything.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -117,7 +118,7 @@ prunes on:
 
 plan <- icebergr_scan_plan(icebergr_scan(orders, filter = day >= as.Date("2026-07-01")))
 plan$partition
-#> [1] "day_month=2026-07" "day_month=2026-08"
+#> [1] "day_month=2026-08" "day_month=2026-07"
 ```
 
 Two of the three monthly partitions were planned; the June file was
@@ -186,6 +187,83 @@ encoding does most of the work, and block compression on top of it buys
 less than it used to. `zstd`, Iceberg’s default, is a reasonable choice
 for cold data; `snappy` decodes faster.
 
+### Changing rows
+
+[`icebergr_delete()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_delete.md)
+deletes the rows for which a condition is `TRUE`. The condition can say
+what a scan’s `filter` can, and a row for which it is `NA` stays:
+
+``` r
+
+orders <- icebergr_delete(orders, item == "scale")
+#> Deleted 1 row.
+#> ℹ 1 file removed.
+```
+
+[`icebergr_overwrite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_overwrite.md)
+puts other rows in their place in the same commit, so nobody reads the
+table between the two. It replaces the rows that `where` names, every
+partition that the new rows are in, or, without either, the whole table:
+
+``` r
+
+july <- data.frame(
+  id = 2:3, item = c("kettle", "mug"), amount = c("40.00", "9.00"),
+  day = as.Date(c("2026-07-01", "2026-07-02"))
+)
+orders <- icebergr_overwrite(orders, july, partitions = "dynamic")
+#> Replaced 2 rows with 2.
+#> ℹ 1 file removed.
+```
+
+[`icebergr_upsert()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upsert.md)
+goes by a key. It updates the rows that the table has, adds the others,
+and leaves alone what is equal already, so a job that failed can simply
+run again:
+
+``` r
+
+orders <- icebergr_upsert(orders, by = "id", data.frame(
+  id = 4:5, item = c("grinder", "scale"), amount = c("55.00", "15.00"),
+  day = as.Date(c("2026-08-01", "2026-08-02"))
+))
+#> Added 1 row and updated 1.
+#> ℹ 1 file removed.
+```
+
+A column that the data does not have keeps its values. With
+`insert = FALSE` as well, that changes one column of the rows that are
+there:
+
+``` r
+
+orders <- icebergr_upsert(orders, data.frame(id = 1L, amount = "8.50"),
+  by = "id", insert = FALSE
+)
+#> Updated 1 row.
+#> ℹ 1 file removed.
+icebergr_collect(orders, decimal = "character")
+#> # A tibble: 5 × 4
+#>      id item    amount day       
+#>   <int> <chr>   <chr>  <date>    
+#> 1     2 kettle  40.00  2026-07-01
+#> 2     3 mug     9.00   2026-07-02
+#> 3     4 grinder 55.00  2026-08-01
+#> 4     5 scale   15.00  2026-08-02
+#> 5     1 mug     8.50   2026-06-30
+```
+
+A data file is never changed. One with rows that go is written again
+without them, and one in which every row goes, such as those of a whole
+partition, is taken out of the table unread. So it helps if a table is
+partitioned by what its rows are deleted or replaced by. The snapshots
+before still have the old rows, and
+[`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
+brings them back.
+
+A merge-on-read table, whose deleted rows another engine keeps in files
+of their own, can be changed as well.
+
 ### Commits are atomic, and optimistic
 
 An append writes its Parquet, writes new manifests, and then swaps the
@@ -217,6 +295,44 @@ For a reader, a scan never sees a partial append. That guarantee is the
 format’s, not this package’s, and it is the reason the Hive directory
 convention had to be replaced (Thusoo et al. 2009; Armbrust et al.
 2021).
+
+A delete, an overwrite or an upsert is worked out from the table as your
+handle has it. What others do elsewhere in the table in the meantime is
+kept. If they have changed the rows that yours is about, it was decided
+on rows that are no longer there, and is an error of class
+`icebergr_concurrent_commit`. With `conflict = "retry"` it is worked out
+again from the table as it is by then, which is what jobs that run side
+by side want.
+
+### Look at new rows before anybody else does
+
+Every function that writes rows can do so on a branch, which is the
+table with commits of its own. Nobody sees them who does not ask for the
+branch:
+
+``` r
+
+orders <- icebergr_create_branch(orders, "load")
+orders <- icebergr_append(orders, branch = "load", data.frame(
+  id = 8:9, item = "strainer", amount = c("3.50", "-3.50"), day = as.Date("2026-08-03")
+))
+icebergr_count(icebergr_scan(orders, ref = "load", filter = amount < 0))
+#> [1] 1
+orders <- icebergr_delete(orders, amount < 0, branch = "load")
+#> Deleted 1 row.
+#> ℹ 1 file written again.
+```
+
+[`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md)
+then publishes it, all at once and without writing the rows again:
+
+``` r
+
+orders <- icebergr_fast_forward(orders, "main", to = "load")
+orders <- icebergr_drop_ref(orders, "load")
+icebergr_count(orders)
+#> [1] 6
+```
 
 ### Maintaining a table
 
@@ -305,7 +421,7 @@ and time travel to them stops working.
 ``` r
 
 nrow(icebergr_snapshots(orders))
-#> [1] 3
+#> [1] 9
 orders <- icebergr_expire_snapshots(orders, retain_last = 1, older_than = Sys.time() + 60)
 nrow(icebergr_snapshots(orders))
 #> [1] 1
@@ -330,7 +446,7 @@ memory <- icebergr_catalog("memory", warehouse = warehouse)
 icebergr_create_namespace(memory, "shop")
 again <- icebergr_register_table(memory, "shop.orders", file.path(warehouse, "shop", "orders"))
 icebergr_count(again)
-#> [1] 7
+#> [1] 8
 ```
 
 Given a directory, icebergr picks the metadata file with the highest
@@ -346,35 +462,23 @@ author chose; pass `confine = FALSE` only for a file you trust.
 
 ### What is refused, and why that is the design
 
-Several write operations are unavailable, and each fails before touching
-the warehouse:
+What icebergr cannot do to a table, it refuses before touching the
+warehouse:
 
 ``` r
 
 features <- icebergr_spec_support()$features
-writes <- grepl("delete|merge|overwrite|compaction|orphan",
-  features$feature,
-  ignore.case = TRUE
-)
 features[
-  writes & !is.na(features$supported) & !features$supported,
-  c("feature", "reason")
+  grepl("compaction|orphan|v3", features$feature, ignore.case = TRUE),
+  c("feature", "supported", "reason")
 ]
-#> # A tibble: 5 × 2
-#>   feature                   reason                                              
-#>   <chr>                     <chr>                                               
-#> 1 Orphan file removal       Not in this version of icebergr: deleting files no …
-#> 2 Row-level deletes (write) iceberg-rust 0.11 can write an equality delete file…
-#> 3 MERGE / upsert            Needs row-level deletes plus an overwrite, neither …
-#> 4 Overwrite writes          iceberg-rust 0.11 has no overwrite or rewrite trans…
-#> 5 Compaction / maintenance  Compaction needs a rewrite action iceberg-rust 0.11…
+#> # A tibble: 3 × 3
+#>   feature                  supported reason                                     
+#>   <chr>                    <lgl>     <chr>                                      
+#> 1 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
+#> 2 Compaction / maintenance FALSE     Not in this version of icebergr: small fil…
+#> 3 Spec v3 tables           NA        Read, with deletion vectors applied by ice…
 ```
-
-**Overwrites, row-level deletes and `MERGE`.** `fast_append` is the only
-way `iceberg-rust` 0.11 can add files to a table, and although it can
-write an equality delete file, it has no transaction action that commits
-one. Reading merge-on-read tables another engine wrote works: positional
-and equality deletes, and version 3 deletion vectors, are applied.
 
 That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more

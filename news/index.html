@@ -71,6 +71,18 @@
 <div class="section level3">
 <h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
 <ul><li>
+<strong>Rows can be deleted, replaced and updated</strong>, each time in one commit that every engine reads:
+<ul><li>
+<code>icebergr_delete(tbl, amount &lt; 0)</code> deletes the rows for which a condition is <code>TRUE</code>.</li>
+<li>
+<code>icebergr_overwrite(tbl, data)</code> replaces every row, those that <code>where</code> names, or with <code>partitions = "dynamic"</code> each partition that <code>data</code> has rows for. <code>icebergr_write(mode = "overwrite")</code> does it to a table that may not be there yet.</li>
+<li>
+<code>icebergr_upsert(tbl, data, by = "id")</code> updates the rows that have the same key, adds the others, and leaves alone what is equal already.</li>
+</ul>
+The snapshots before still have the old rows. If another writer has changed the same rows since the table was opened, nothing happens and the error says so, or the change is made again to the table as it is by then, with <code>conflict = "retry"</code>.</li>
+<li>
+<strong>Rows can be written to a branch</strong>, with <code>branch</code> in every function that writes, and looked at before anybody else sees them. <code><a href="../reference/icebergr_fast_forward.html">icebergr_fast_forward()</a></code> publishes them.</li>
+<li>
 <code><a href="../reference/icebergr_check.html">icebergr_check()</a></code> says whether a table is intact: it reports each file that is missing, damaged or not of the size that the table has for it, two versions made at the same time, and what an earlier release of icebergr left wrong. It works on a table that does not open as well.</li>
 <li>
 <strong>Columns can be renamed, widened, moved, documented and made optional</strong>, all in one commit and without rewriting a file: <code>rename</code>, <code>types</code>, <code>move</code>, <code>doc</code> and <code>optional</code> in <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code>. <code>identifier</code> names the columns that identify a row, and <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> shows them.</li>
@@ -82,6 +94,8 @@
 <strong><code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> goes back to an earlier snapshot.</strong> It deletes nothing, so that can be undone as well.</li>
 <li>
 <code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
+<li>
+<code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="faster-development-version">Faster<a class="anchor" aria-label="anchor" href="#faster-development-version"></a></h3>
@@ -215,6 +229,7 @@
 <li>
 <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> and <code><a href="../reference/icebergr_count.html">icebergr_count()</a></code> keep only a few batches in memory. R does not know how large a batch is, and could keep hundreds that it no longer used.</li>
 <li>A handle that cannot be opened again gives the reason.</li>
+<li>An error in creating the table for <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> no longer prints the function and all of the data.</li>
 <li>HTTPS on a machine without root certificates, such as a small container, is an error that says how to get them. It was a Rust panic with S3.</li>
 <li>
 <strong>Ctrl-C ends an append while it writes</strong>, and removes what it wrote. It used to be ignored, and the append was committed. An append that runs out of time (<code>ICEBERGR_TIMEOUT_SECONDS</code>) no longer leaves its files behind.</li>

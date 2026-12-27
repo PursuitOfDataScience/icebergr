@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2e71799fdd57/db/events
+#>   location: <tempdir>/icebergr-warehouse2dfb2b4dbac1/db/events
 #>   format:   v2
-#>   snapshot: 7266981701472841118
+#>   snapshot: 8094607823812890194
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -241,8 +241,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 9214444155615449828 append              200           200
-#> 2 7266981701472841118 append              200           400
+#> 1 8357581303123366026 append              200           200
+#> 2 8094607823812890194 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -319,7 +319,7 @@ icebergr_append(tbl, transform(new_rows, unexpected = 1))
 #> Error in `icebergr_append()`:
 #> ! The data has 1 column(s) that the table does not: unexpected.
 #> ℹ Table columns are: amount, day, event, id, recorded_at.
-#> ℹ To add them to the table first, use icebergr_update_schema(), or icebergr_append(evolve = TRUE).
+#> ℹ `evolve = TRUE` adds them to the table, and so does icebergr_update_schema().
 ```
 
 #### Creating a table
@@ -355,7 +355,8 @@ icebergr_partitions(sensors)
 A `directory` catalog keeps everything in the warehouse directory, so
 the same call in a new session finds the table again.
 [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md)
-covers partitioning, maintenance and the rest.
+covers partitioning, deleting and updating rows, maintenance and the
+rest.
 
 ### Type fidelity
 
@@ -402,7 +403,7 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 13 × 2
+#> # A tibble: 10 × 2
 #>    feature                   reason                                             
 #>    <chr>                     <chr>                                              
 #>  1 AWS Glue catalog          Requires the optional 'glue' Cargo feature         
@@ -413,11 +414,8 @@ features[unsupported, c("feature", "reason")]
 #>  6 Orphan file removal       Not in this version of icebergr: deleting files no…
 #>  7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cat…
 #>  8 Row limit pushdown        iceberg-rust has no row limit in its scan API; lim…
-#>  9 Row-level deletes (write) iceberg-rust 0.11 can write an equality delete fil…
-#> 10 MERGE / upsert            Needs row-level deletes plus an overwrite, neither…
-#> 11 Overwrite writes          iceberg-rust 0.11 has no overwrite or rewrite tran…
-#> 12 Compaction / maintenance  Compaction needs a rewrite action iceberg-rust 0.1…
-#> 13 Table encryption          Not exposed by this version of icebergr
+#>  9 Compaction / maintenance  Not in this version of icebergr: small files stay …
+#> 10 Table encryption          Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this
@@ -434,7 +432,8 @@ Six vignettes go deeper on one theme each:
 - [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
   snapshots, timestamps, branches and expiry
 - [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
-  partitioned appends, table maintenance, and what is refused
+  partitioned appends, deletes, overwrites and upserts, and table
+  maintenance
 - [`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md):
   the R, Arrow and Iceberg type correspondence
 - [`vignette("catalog-configuration")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md):

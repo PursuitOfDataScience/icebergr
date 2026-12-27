@@ -1,4 +1,4 @@
-# Create a table, append to one, or both
+# Write rows to a table, creating it if there is none
 
 One call for the common case of "put this data frame in that table": the
 table is created from `data` when it does not exist, and `data` is
@@ -11,10 +11,11 @@ icebergr_write(
   catalog,
   table,
   data,
-  mode = c("auto", "create", "append"),
+  mode = c("auto", "create", "append", "overwrite"),
   ...,
   compression = NULL,
   snapshot_properties = NULL,
+  max_partitions = 1000L,
   evolve = FALSE,
   cast = c("exact", "lossy")
 )
@@ -42,7 +43,10 @@ icebergr_write(
 
   `"auto"` (the default) creates the table when it does not exist and
   appends either way; `"create"` requires that it does not exist yet;
-  `"append"` requires that it does.
+  `"append"` requires that it does; `"overwrite"` creates it as well,
+  and replaces every row of a table that exists, as
+  [`icebergr_overwrite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_overwrite.md)
+  does.
 
 - ...:
 
@@ -52,11 +56,13 @@ icebergr_write(
   `types`, `required`, `doc`, `format_version` and `location`. Ignored,
   with a warning, when it already exists.
 
-- compression, snapshot_properties, evolve, cast:
+- compression, snapshot_properties, max_partitions, evolve, cast:
 
   Passed to
   [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
-  as `compression`, `properties`, `evolve` and `cast`.
+  or
+  [`icebergr_overwrite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_overwrite.md)
+  as `compression`, `properties`, `max_partitions`, `evolve` and `cast`.
 
 ## Value
 
@@ -69,6 +75,10 @@ cannot be added, the table is dropped again, so that a failed call
 leaves no empty table. It stays only if nobody can say whether they were
 added; see
 [icebergr_errors](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
+
+`mode = "overwrite"` leaves the table with the rows of `data` and no
+others, also if another writer adds some while it runs. The snapshots
+before still have the old ones.
 
 ## Examples
 
@@ -83,4 +93,12 @@ tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:3, day = Sys.Date(
 tbl <- icebergr_write(catalog, "db.events", data.frame(id = 4:5, day = Sys.Date()))
 icebergr_count(tbl)
 #> [1] 5
+
+tbl <- icebergr_write(catalog, "db.events", data.frame(id = 6L, day = Sys.Date()),
+  mode = "overwrite"
+)
+#> Replaced 5 rows with 1.
+#> ℹ 2 files removed.
+icebergr_count(tbl)
+#> [1] 1
 ```

@@ -280,7 +280,7 @@
       </dl></div><div class="section level2">
       <h2 id="writing">Writing<a class="anchor" aria-label="anchor" href="#writing"></a></h2>
 
-      <div class="section-desc"><p>Table and namespace creation, partitioned appends that honour the table’s own write properties, and registering a table another engine wrote. What this version will not write, it refuses before anything reaches the warehouse.</p></div>
+      <div class="section-desc"><p>Create a table, add rows to it, and delete, replace or update the ones that are there. Each of these is one commit, which happens whole or not at all, and the state before it can still be read.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -292,7 +292,7 @@
           <code><a href="icebergr_write.html">icebergr_write()</a></code>
 
         </dt>
-        <dd>Create a table, append to one, or both</dd>
+        <dd>Write rows to a table, creating it if there is none</dd>
 
         <dt>
 
@@ -300,6 +300,27 @@
 
         </dt>
         <dd>Append rows to an Iceberg table</dd>
+
+        <dt>
+
+          <code><a href="icebergr_overwrite.html">icebergr_overwrite()</a></code>
+
+        </dt>
+        <dd>Replace rows of an Iceberg table</dd>
+
+        <dt>
+
+          <code><a href="icebergr_upsert.html">icebergr_upsert()</a></code>
+
+        </dt>
+        <dd>Update rows by their key, and add new ones</dd>
+
+        <dt>
+
+          <code><a href="icebergr_delete.html">icebergr_delete()</a></code>
+
+        </dt>
+        <dd>Delete rows from an Iceberg table</dd>
 
         <dt>
 
@@ -317,7 +338,7 @@
       </dl></div><div class="section level2">
       <h2 id="versions">Versions<a class="anchor" aria-label="anchor" href="#versions"></a></h2>
 
-      <div class="section-desc"><p>Name a snapshot, so that an analysis can say which data it used, and go back to an earlier state. <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> reads any of them.</p></div>
+      <div class="section-desc"><p>Name a snapshot, so that an analysis can say which data it used, go back to an earlier state, and look at new rows on a branch before publishing them. <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> reads any of them.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -330,6 +351,13 @@
 
         </dt>
         <dd>Name a snapshot with a tag or a branch</dd>
+
+        <dt>
+
+          <code><a href="icebergr_fast_forward.html">icebergr_fast_forward()</a></code>
+
+        </dt>
+        <dd>Bring a branch up to date with another</dd>
 
         <dt>
 

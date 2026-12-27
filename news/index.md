@@ -63,6 +63,26 @@ see “Bug fixes”.
 
 ### New features
 
+- **Rows can be deleted, replaced and updated**, each time in one commit
+  that every engine reads:
+  - `icebergr_delete(tbl, amount < 0)` deletes the rows for which a
+    condition is `TRUE`.
+  - `icebergr_overwrite(tbl, data)` replaces every row, those that
+    `where` names, or with `partitions = "dynamic"` each partition that
+    `data` has rows for. `icebergr_write(mode = "overwrite")` does it to
+    a table that may not be there yet.
+  - `icebergr_upsert(tbl, data, by = "id")` updates the rows that have
+    the same key, adds the others, and leaves alone what is equal
+    already.
+
+  The snapshots before still have the old rows. If another writer has
+  changed the same rows since the table was opened, nothing happens and
+  the error says so, or the change is made again to the table as it is
+  by then, with `conflict = "retry"`.
+- **Rows can be written to a branch**, with `branch` in every function
+  that writes, and looked at before anybody else sees them.
+  [`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md)
+  publishes them.
 - [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
   says whether a table is intact: it reports each file that is missing,
   damaged or not of the size that the table has for it, two versions
@@ -93,6 +113,9 @@ see “Bug fixes”.
 - `evolve = TRUE` adds the columns and the rows in one commit, so that
   nobody sees the columns without the rows, and a failed append leaves
   the columns as they were.
+- [`icebergr_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_snapshots.md)
+  has a column `deleted_records`. A count that a writer left out because
+  it was zero is 0, and no longer `NA`.
 
 ### Faster
 
@@ -341,6 +364,9 @@ see “Bug fixes”.
   keep only a few batches in memory. R does not know how large a batch
   is, and could keep hundreds that it no longer used.
 - A handle that cannot be opened again gives the reason.
+- An error in creating the table for
+  [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
+  no longer prints the function and all of the data.
 - HTTPS on a machine without root certificates, such as a small
   container, is an error that says how to get them. It was a Rust panic
   with S3.

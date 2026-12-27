@@ -43,10 +43,12 @@ A tibble of snapshots, oldest first, with columns:
 
   Integer, the schema in force for that snapshot.
 
-- `added_records`, `total_records`:
+- `added_records`, `deleted_records`, `total_records`:
 
   Numeric, from the snapshot summary, `NA` when the writer did not
-  record them.
+  record them. Data files are never changed, only replaced: a delete
+  that takes some rows out of a file counts all the rows of that file as
+  deleted, and those that stay as added.
 
 - `summary`:
 
@@ -84,12 +86,12 @@ any id listed here can still be read directly with
 tbl <- icebergr_example_table(rows = 10)
 
 history <- icebergr_snapshots(tbl)
-history[, c("snapshot_id", "operation", "added_records", "total_records")]
-#> # A tibble: 2 × 4
-#>   snapshot_id         operation added_records total_records
-#>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 8374224911268217020 append               10            10
-#> 2 6610507619599128078 append               10            20
+history[, c("snapshot_id", "operation", "added_records", "deleted_records", "total_records")]
+#> # A tibble: 2 × 5
+#>   snapshot_id         operation added_records deleted_records total_records
+#>   <chr>               <chr>             <dbl>           <dbl>         <dbl>
+#> 1 1355573785622125702 append               10               0            10
+#> 2 129707844862438739  append               10               0            20
 
 # Read the table as it was at its first snapshot.
 icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]]))

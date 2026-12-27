@@ -77,9 +77,11 @@
 <dt><code>schema_id</code></dt>
 <dd><p>Integer, the schema in force for that snapshot.</p></dd>
 
-<dt><code>added_records</code>, <code>total_records</code></dt>
-<dd><p>Numeric, from the snapshot
-summary, <code>NA</code> when the writer did not record them.</p></dd>
+<dt><code>added_records</code>, <code>deleted_records</code>, <code>total_records</code></dt>
+<dd><p>Numeric, from the
+snapshot summary, <code>NA</code> when the writer did not record them. Data files are never
+changed, only replaced: a delete that takes some rows out of a file counts all the
+rows of that file as deleted, and those that stay as added.</p></dd>
 
 <dt><code>summary</code></dt>
 <dd><p>The full snapshot summary as a JSON string.</p></dd>
@@ -118,12 +120,12 @@ misled by either; any id listed here can still be read directly with
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_example_table.html">icebergr_example_table</a></span><span class="op">(</span>rows <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu">icebergr_snapshots</span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
-<span class="r-in"><span><span class="va">history</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"snapshot_id"</span>, <span class="st">"operation"</span>, <span class="st">"added_records"</span>, <span class="st">"total_records"</span><span class="op">)</span><span class="op">]</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 4</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot_id         operation added_records total_records</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 8374224911268217020 append               10            10</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 6610507619599128078 append               10            20</span>
+<span class="r-in"><span><span class="va">history</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"snapshot_id"</span>, <span class="st">"operation"</span>, <span class="st">"added_records"</span>, <span class="st">"deleted_records"</span>, <span class="st">"total_records"</span><span class="op">)</span><span class="op">]</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 5</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot_id         operation added_records deleted_records total_records</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 1355573785622125702 append               10               0            10</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 129707844862438739  append               10               0            20</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Read the table as it was at its first snapshot.</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span></span></span>

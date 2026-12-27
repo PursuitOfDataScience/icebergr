@@ -211,15 +211,20 @@ opening a data file.
 
 ## Writing
 
-Table and namespace creation, partitioned appends that honour the
-table’s own write properties, and registering a table another engine
-wrote. What this version will not write, it refuses before anything
-reaches the warehouse.
+Create a table, add rows to it, and delete, replace or update the ones
+that are there. Each of these is one commit, which happens whole or not
+at all, and the state before it can still be read.
 
 - [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
-  : Create a table, append to one, or both
+  : Write rows to a table, creating it if there is none
 - [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
   : Append rows to an Iceberg table
+- [`icebergr_overwrite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_overwrite.md)
+  : Replace rows of an Iceberg table
+- [`icebergr_upsert()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upsert.md)
+  : Update rows by their key, and add new ones
+- [`icebergr_delete()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_delete.md)
+  : Delete rows from an Iceberg table
 - [`icebergr_create_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.md)
   : Create an Iceberg table
 - [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
@@ -227,14 +232,17 @@ reaches the warehouse.
 
 ## Versions
 
-Name a snapshot, so that an analysis can say which data it used, and go
-back to an earlier state.
+Name a snapshot, so that an analysis can say which data it used, go back
+to an earlier state, and look at new rows on a branch before publishing
+them.
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 reads any of them.
 
 - [`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
   [`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
   : Name a snapshot with a tag or a branch
+- [`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md)
+  : Bring a branch up to date with another
 - [`icebergr_drop_ref()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.md)
   : Drop a tag or a branch
 - [`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)

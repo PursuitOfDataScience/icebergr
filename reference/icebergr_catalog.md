@@ -184,7 +184,7 @@ catalog
 #> <icebergr_catalog>
 #>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/Rtmp2ecNa3/warehouse2a755be50b3a
+#>   warehouse: /tmp/RtmpBFDss6/warehouse29cf45e69ff6
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.

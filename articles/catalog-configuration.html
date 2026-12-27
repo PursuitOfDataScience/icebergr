@@ -357,7 +357,7 @@ directory <em>is</em> the catalog.</p>
 <code>iceberg_scan('/data/warehouse/db/events')</code> and Spark read
 the same tables. It also opens tables the <code>memory</code> catalog
 wrote. And because each commit is an exclusive create of the next
-metadata file, several processes can append to one table at once, on a
+metadata file, several processes can write to one table at once, on a
 local disk, NFS or GPFS: one wins each version and the others retry on
 top of it. That is what makes it the right catalog for a Slurm array or
 a PSOCK cluster writing to one table.</p>
@@ -509,10 +509,12 @@ deleted will correctly be absent. If the count still looks wrong, check
 whether you are reading an older snapshot (<code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> on a
 table shows which one) and whether a filter is pruning more than you
 meant, with <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code>.</p>
-<p><strong>Writes to a table another engine performs deletes
-on.</strong> <code>icebergr</code> only appends, which is always safe.
-It cannot delete or update rows, so a workflow needing that must do it
-elsewhere; see <code><a href="../reference/icebergr_spec_support.html">icebergr_spec_support()</a></code>.</p>
+<p><strong><code>The rows that this is about ... have changed since the table was opened</code>.</strong>
+Another writer was faster, or an earlier change of your own was not
+assigned: every function that changes a table returns a new handle, as
+in <code>tbl &lt;- icebergr_delete(tbl, ...)</code>.
+<code><a href="../reference/icebergr_reload.html">icebergr_reload()</a></code> has the table as it is now, and
+<code>conflict = "retry"</code> makes the change to that by itself.</p>
 <p><strong><code>Another writer has committed version N of this table</code>.</strong>
 Two processes changed it through their own <code>memory</code> catalogs,
 which cannot see each other. Re-register the table’s directory and make

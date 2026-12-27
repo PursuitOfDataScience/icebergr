@@ -17,18 +17,19 @@ tbl <- icebergr_example_table(rows = 200)
 history <- icebergr_snapshots(tbl)
 history[, c(
   "snapshot_id", "parent_snapshot_id", "operation", "added_records",
-  "total_records"
+  "deleted_records", "total_records"
 )]
-#> # A tibble: 2 × 5
-#>   snapshot_id         parent_snapshot_id  operation added_records total_records
-#>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 4289704186361468873 NA                  append              200           200
-#> 2 4793625198444849486 4289704186361468873 append              200           400
+#> # A tibble: 2 × 6
+#>   snapshot_id         parent_snapshot_id operation added_records deleted_records
+#>   <chr>               <chr>              <chr>             <dbl>           <dbl>
+#> 1 4346257520448202205 NA                 append              200               0
+#> 2 530571114496961140  43462575204482022… append              200               0
+#> # ℹ 1 more variable: total_records <dbl>
 ```
 
 The example table was built with two appends, so there are two snapshots
 and the second’s parent is the first. `total_records` is cumulative;
-`added_records` is what that commit contributed.
+`added_records` and `deleted_records` are what that commit did.
 
 **Snapshot ids are `character`, not numeric.** Iceberg assigns them as
 random 64-bit integers and an R double carries only 53 bits of mantissa,
@@ -167,10 +168,10 @@ data it used, and it keeps them from being expired:
 tbl <- icebergr_create_tag(tbl, "paper-v1", keep_for = as.difftime(3650, units = "days"))
 icebergr_refs(tbl)
 #> # A tibble: 2 × 6
-#>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr>    <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main     branch 4793625198444849486                    NA                  NA
-#> 2 paper-v1 tag    4793625198444849486                    NA                  NA
+#>   name     type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr>    <chr>  <chr>                              <dbl>               <dbl>
+#> 1 main     branch 530571114496961140                    NA                  NA
+#> 2 paper-v1 tag    530571114496961140                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -184,8 +185,13 @@ icebergr_count(icebergr_scan(tbl, ref = "paper-v1"))
 ```
 
 [`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
-makes a branch. With `replace = TRUE` either function moves a name that
-is there to another snapshot.
+makes a branch. Every function that writes rows can do so on one, with
+`branch`, and
+[`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md)
+makes what is there the table’s current state;
+[`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md)
+has an example. With `replace = TRUE` a tag or a branch that is there
+moves to another snapshot.
 [`icebergr_drop_ref()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.md)
 drops the name and leaves the snapshots.
 
@@ -230,7 +236,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "4793625198444849486"
+#> [1] "530571114496961140"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -240,8 +246,8 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 4289704186361468873 is not in this table's history.
-#> ℹ Available: 4793625198444849486.
+#> ! Snapshot 4346257520448202205 is not in this table's history.
+#> ℹ Available: 530571114496961140.
 ```
 
 The current snapshot and every branch and tag head are never expired.
@@ -258,7 +264,7 @@ features[
   grepl("snapshot|orphan|branch|rollback", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
-#> # A tibble: 7 × 3
+#> # A tibble: 8 × 3
 #>   feature                  supported reason                                     
 #>   <chr>                    <lgl>     <chr>                                      
 #> 1 Snapshot time travel     TRUE      NA                                         
@@ -266,8 +272,9 @@ features[
 #> 3 Manage branches and tags TRUE      icebergr_create_tag(), icebergr_create_bra…
 #> 4 Rollback                 TRUE      icebergr_rollback() makes an earlier snaps…
 #> 5 Snapshot history         TRUE      NA                                         
-#> 6 Snapshot expiry          TRUE      Rewrites metadata only; the expired snapsh…
-#> 7 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
+#> 6 Writes to a branch       TRUE      branch = in every function that changes ro…
+#> 7 Snapshot expiry          TRUE      Rewrites metadata only; the expired snapsh…
+#> 8 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
 ```
 
 ## References

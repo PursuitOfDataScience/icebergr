@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+6419aa7
+#>   iceberg-rust:   0.11.0+5eaf37f
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (48):
+#>   Supported (52):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -82,6 +82,10 @@ support
 #>     + Metadata tables
 #>     + Append writes
 #>     + Streaming appends
+#>     + Row-level deletes (write)
+#>     + Overwrite writes
+#>     + MERGE / upsert
+#>     + Writes to a branch
 #>     + Create table
 #>     + Partitioned table creation
 #>     + Append to a partitioned table
@@ -120,7 +124,7 @@ support
 #>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
 #>         0.11; writing to one is not supported
 #> 
-#>   Not supported (13):
+#>   Not supported (10):
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
 #>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
 #>         r-universe binaries include
@@ -137,22 +141,15 @@ support
 #>         directory catalog reads and writes Spark's Hadoop layout
 #>     - Row limit pushdown - iceberg-rust has no row limit in its scan API; limit
 #>         is applied after the scan
-#>     - Row-level deletes (write) - iceberg-rust 0.11 can write an equality
-#>         delete file but its transaction API has no action that commits one, so
-#>         there is no path to a snapshot
-#>     - MERGE / upsert - Needs row-level deletes plus an overwrite, neither of
-#>         which iceberg-rust 0.11 can commit
-#>     - Overwrite writes - iceberg-rust 0.11 has no overwrite or rewrite
-#>         transaction action; fast_append is the only way to add files
-#>     - Compaction / maintenance - Compaction needs a rewrite action iceberg-rust
-#>         0.11 does not have
+#>     - Compaction / maintenance - Not in this version of icebergr: small files
+#>         stay as they are until another engine compacts them
 #>     - Table encryption - Not exposed by this version of icebergr
 
 # Check a capability before relying on it.
 features <- support$features
-features[features$feature == "MERGE / upsert", ]
+features[features$feature == "Spec v3 tables", ]
 #> # A tibble: 1 × 3
 #>   feature        supported reason                                               
 #>   <chr>          <lgl>     <chr>                                                
-#> 1 MERGE / upsert FALSE     Needs row-level deletes plus an overwrite, neither o…
+#> 1 Spec v3 tables NA        Read, with deletion vectors applied by iceberg-rust …
 ```

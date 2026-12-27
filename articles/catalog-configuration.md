@@ -277,7 +277,7 @@ It writes the layout Spark’s `HadoopCatalog` writes,
 `duckdb`’s `iceberg_scan('/data/warehouse/db/events')` and Spark read
 the same tables. It also opens tables the `memory` catalog wrote. And
 because each commit is an exclusive create of the next metadata file,
-several processes can append to one table at once, on a local disk, NFS
+several processes can write to one table at once, on a local disk, NFS
 or GPFS: one wins each version and the others retry on top of it. That
 is what makes it the right catalog for a Slurm array or a PSOCK cluster
 writing to one table.
@@ -444,10 +444,13 @@ table shows which one) and whether a filter is pruning more than you
 meant, with
 [`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md).
 
-**Writes to a table another engine performs deletes on.** `icebergr`
-only appends, which is always safe. It cannot delete or update rows, so
-a workflow needing that must do it elsewhere; see
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
+**`The rows that this is about ... have changed since the table was opened`.**
+Another writer was faster, or an earlier change of your own was not
+assigned: every function that changes a table returns a new handle, as
+in `tbl <- icebergr_delete(tbl, ...)`.
+[`icebergr_reload()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_reload.md)
+has the table as it is now, and `conflict = "retry"` makes the change to
+that by itself.
 
 **`Another writer has committed version N of this table`.** Two
 processes changed it through their own `memory` catalogs, which cannot

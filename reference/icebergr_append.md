@@ -13,7 +13,8 @@ icebergr_append(
   properties = NULL,
   max_partitions = 1000L,
   evolve = FALSE,
-  cast = c("exact", "lossy")
+  cast = c("exact", "lossy"),
+  branch = NULL
 )
 ```
 
@@ -68,6 +69,13 @@ icebergr_append(
   What becomes of a value that the table's type cannot hold as it is:
   `"exact"` (the default) refuses the append, `"lossy"` cuts off what
   does not fit. See *Details*.
+
+- branch:
+
+  The branch to write to, by name, instead of the table's current state,
+  which is the branch `main`. Rows there can be checked before anybody
+  else sees them; see
+  [`icebergr_fast_forward()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_fast_forward.md).
 
 ## Value
 
@@ -133,9 +141,14 @@ directory, because those catalogs write the next one beside it and
 derive its name from that one. A renamed, moved or hand-made one reads
 fine and is refused here, before anything is written.
 
-This is an append. Overwrites, row-level deletes and MERGE need
-transaction actions `iceberg-rust` does not have yet; see
-[`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md).
+## See also
+
+[`icebergr_upsert()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upsert.md)
+to update rows by their key,
+[`icebergr_overwrite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_overwrite.md)
+to replace rows and
+[`icebergr_delete()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_delete.md)
+to delete them.
 
 ## Examples
 

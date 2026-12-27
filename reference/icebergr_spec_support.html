@@ -99,14 +99,14 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu">icebergr_spec_support</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">support</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_spec_support&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+6419aa7</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+5eaf37f</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   arrow (Rust):   60.3.0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   spec versions:  v1, v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   catalogs:       rest, memory, directory</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   storage:        local</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   cargo features: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (48):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (52):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Read table (Arrow)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Arrow stream out</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Predicate pushdown</span>
@@ -122,6 +122,10 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Metadata tables</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Append writes</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Streaming appends</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Row-level deletes (write)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Overwrite writes</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + MERGE / upsert</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Writes to a branch</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Create table</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Partitioned table creation</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Append to a partitioned table</span>
@@ -160,7 +164,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         0.11; writing to one is not supported</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (13):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (10):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         r-universe binaries include</span>
@@ -177,24 +181,17 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>         directory catalog reads and writes Spark's Hadoop layout</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Row limit pushdown - iceberg-rust has no row limit in its scan API; limit</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         is applied after the scan</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Row-level deletes (write) - iceberg-rust 0.11 can write an equality</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         delete file but its transaction API has no action that commits one, so</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         there is no path to a snapshot</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - MERGE / upsert - Needs row-level deletes plus an overwrite, neither of</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         which iceberg-rust 0.11 can commit</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Overwrite writes - iceberg-rust 0.11 has no overwrite or rewrite</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         transaction action; fast_append is the only way to add files</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Compaction / maintenance - Compaction needs a rewrite action iceberg-rust</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         0.11 does not have</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     - Compaction / maintenance - Not in this version of icebergr: small files</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         stay as they are until another engine compacts them</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Table encryption - Not exposed by this version of icebergr</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Check a capability before relying on it.</span></span></span>
 <span class="r-in"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="va">support</span><span class="op">$</span><span class="va">features</span></span></span>
-<span class="r-in"><span><span class="va">features</span><span class="op">[</span><span class="va">features</span><span class="op">$</span><span class="va">feature</span> <span class="op">==</span> <span class="st">"MERGE / upsert"</span>, <span class="op">]</span></span></span>
+<span class="r-in"><span><span class="va">features</span><span class="op">[</span><span class="va">features</span><span class="op">$</span><span class="va">feature</span> <span class="op">==</span> <span class="st">"Spec v3 tables"</span>, <span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 3</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   feature        supported reason                                               </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> MERGE / upsert FALSE     Needs row-level deletes plus an overwrite, neither o…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> Spec v3 tables <span style="color: #BB0000;">NA</span>        Read, with deletion vectors applied by iceberg-rust …</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
