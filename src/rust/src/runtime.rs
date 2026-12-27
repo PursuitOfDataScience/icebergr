@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::future::{Either, select};
+use futures::{StreamExt, TryStreamExt};
 use tokio::runtime::{Builder, Handle, Runtime as TokioRuntime};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -35,7 +36,7 @@ static TOKIO: OnceLock<(u32, TokioRuntime)> = OnceLock::new();
 
 /// The largest number of worker threads `ICEBERGR_WORKER_THREADS` may ask for.
 ///
-/// Each thread costs a stack, and the work here is IO bound, so a large value
+/// Each thread costs a stack, and beyond the number of cores a larger value
 /// buys nothing. Unbounded, a typo (or an env var holding a byte count) spawns
 /// threads until the allocator gives up, which takes R down with it. Clamped
 /// rather than rejected: the intent of a big number is "as parallel as you can",
@@ -299,6 +300,25 @@ pub fn wait_for<F: Future>(fut: F, limit: Option<Duration>) -> Result<F::Output,
 /// `wait()` for one of iceberg-rust's operations.
 pub fn block_on<T>(fut: impl Future<Output = iceberg::Result<T>>) -> Result<T, Failed> {
     Ok(wait(fut)??)
+}
+
+/// How many small requests are under way at the same time, and how many of them have the time
+/// limit together.
+const REQUESTS: usize = 32;
+const PER_STEP: usize = 1000;
+
+/// What `f` answers for each of the items, in their order. It is for small requests, such as
+/// one for the size of a file.
+pub fn each<'a, T, R, F>(items: &'a [T], f: impl Fn(&'a T) -> F) -> Result<Vec<R>, Failed>
+where
+    F: Future<Output = iceberg::Result<R>>,
+{
+    let mut out = Vec::with_capacity(items.len());
+    for step in items.chunks(PER_STEP) {
+        let step = futures::stream::iter(step).map(&f).buffered(REQUESTS);
+        out.extend(block_on(step.try_collect::<Vec<R>>())?);
+    }
+    Ok(out)
 }
 
 /// How a job of `run_all()` says that it is getting on.

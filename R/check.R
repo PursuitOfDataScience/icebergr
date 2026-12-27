@@ -52,7 +52,7 @@
 #'   \item{`"outdated"`}{The file that tells some engines which version is the newest names
 #'     another. The next change that icebergr makes to the table corrects it.}
 #'   \item{`"left behind"`}{A temporary file of a write that was cut off. Nothing needs it, and
-#'     it can be deleted.}
+#'     [icebergr_remove_orphans()] deletes it.}
 #' }
 #'
 #' @seealso [icebergr_files()] and [icebergr_manifests()] for what the table says it has.

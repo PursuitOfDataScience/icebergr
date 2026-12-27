@@ -61,7 +61,7 @@ PyIceberg and Spark do. Engines that are built on iceberg-rust 0.11 do not.}
 \item{\code{"outdated"}}{The file that tells some engines which version is the newest names
 another. The next change that icebergr makes to the table corrects it.}
 \item{\code{"left behind"}}{A temporary file of a write that was cut off. Nothing needs it, and
-it can be deleted.}
+\code{\link[=icebergr_remove_orphans]{icebergr_remove_orphans()}} deletes it.}
 }
 }
 

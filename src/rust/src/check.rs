@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use apache_avro::schema::Schema as AvroSchema;
 use extendr_api::prelude::*;
-use futures::{StreamExt, TryStreamExt};
 use iceberg::io::FileIO;
 use iceberg::spec::{
     DataContentType, DataFile, ManifestEntryRef, ManifestFile, ManifestStatus, PrimitiveType,
@@ -30,16 +29,9 @@ use parquet::file::metadata::{ParquetMetaData, ParquetMetaDataReader};
 use crate::catalog::RCatalog;
 use crate::directory::{metadata_version, with_slashes};
 use crate::errors::{RError, RResult, ctx, describe, scrub};
-use crate::runtime::block_on;
+use crate::runtime::{self, block_on};
 use crate::storage::{Backend, backend_for, is_gone};
 use crate::table::RTable;
-
-/// How many files are looked at together.
-const AT_ONCE: usize = 32;
-
-/// How many files are looked at in one call of `block_on()`, whose time limit is then for
-/// these and not for a whole table.
-const PER_STEP: usize = 1000;
 
 /// The age at which a temporary file is one that nobody is still writing.
 const ABANDONED: Duration = Duration::from_secs(3600);
@@ -110,14 +102,7 @@ fn each<'a, T, R, F>(items: &'a [T], f: impl Fn(&'a T) -> F) -> RResult<Vec<R>>
 where
     F: Future<Output = iceberg::Result<R>>,
 {
-    let mut out = Vec::with_capacity(items.len());
-    for step in items.chunks(PER_STEP) {
-        let done = futures::stream::iter(step).map(&f).buffered(AT_ONCE);
-        let done: Vec<R> = block_on(done.try_collect())
-            .map_err(|e| ctx("could not look at the table's files", e))?;
-        out.extend(done);
-    }
-    Ok(out)
+    runtime::each(items, f).map_err(|e| ctx("could not look at the table's files", e))
 }
 
 /// A file that the manifests list.

@@ -30,17 +30,20 @@ glue_server <- function(env = parent.frame()) {
     },
     envir = env
   )
+  keys <- function() {
+    listing <- paste(ask(endpoint, "icebergr?list-type=2&prefix=", database), collapse = "")
+    sub("</Key>.*$", "", strsplit(listing, "<Key>")[[1L]][-1L])
+  }
   list(
     open = open, database = database, table = paste0(database, ".t"),
     port = sub("^.*:", "", endpoint),
-    # The keys of its Parquet files.
-    data_files = function() {
-      listing <- paste(ask(endpoint, "icebergr?list-type=2&prefix=", database), collapse = "")
-      keys <- strsplit(listing, "<Key>")[[1L]][-1L]
-      grep("[.]parquet$", sub("</Key>.*$", "", keys), value = TRUE)
-    }
+    data_files = function() grep("[.]parquet$", keys(), value = TRUE),
+    # All files of the table, as `needed_by()` has them.
+    files = function() below_table(keys())
   )
 }
+
+below_table <- function(paths) sort(sub("^.*?/t/", "", paths, perl = TRUE))
 
 test_that("a table in S3 is written, filtered, maintained and removed", {
   on <- glue_server()
@@ -63,8 +66,9 @@ test_that("a table in S3 is written, filtered, maintained and removed", {
   expect_equal(as.data.frame(got[order(got$id), ]), want[order(want$id), ], ignore_attr = "row.names")
 
   tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
-  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
+  suppressMessages(tbl <- expire_all(tbl))
   expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
+  expect_equal(on$files(), needed_by(tbl))
   expect_equal(nrow(icebergr_check(tbl)), 0L)
   icebergr_drop_table(on$open(), on$table, purge = TRUE)
   expect_false(icebergr_table_exists(on$open(), on$table))
@@ -125,6 +129,37 @@ test_that("files in S3 become part of a table there, and one on this computer do
   expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
   icebergr_drop_table(on$open(), on$table, purge = TRUE)
   expect_equal(on$data_files(), character())
+})
+
+test_that("what a Glue table no longer needs is found in S3 and deleted", {
+  on <- glue_server()
+  data <- data.frame(id = 1:4, g = c("a b", "c/d=\u00e9", "%2F", NA))
+  tbl <- icebergr_write(on$open(), on$table, data, partition_by = "g")
+  tbl <- suppressMessages(icebergr_delete(tbl, g == "a b"))
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
+  left <- setdiff(on$files(), needed_by(tbl))
+  expect_match(left, "^(data/g=a|metadata/)")
+  suppressMessages(found <- icebergr_remove_orphans(tbl, older_than = Sys.time() + 60))
+  expect_equal(below_table(found$file_path), left)
+  suppressMessages(gone <- sweep_all(tbl))
+  expect_true(all(gone$deleted))
+  expect_equal(on$files(), needed_by(tbl))
+
+  # A commit that the catalog refused leaves the metadata of a next version behind, and what
+  # that names is gone.
+  proxy <- local_fault_server("glue_proxy.py", on$port)
+  ask(proxy, "fault/busy")
+  there <- icebergr_table(on$open(proxy), on$table)
+  expect_error(icebergr_append(there, data), class = "icebergr_concurrent_commit")
+  left <- setdiff(on$files(), needed_by(tbl))
+  expect_match(left, "^metadata/[0-9]+-.*[.]metadata[.]json$")
+  suppressMessages(gone <- sweep_all(tbl))
+  expect_equal(nrow(gone), 0)
+  tbl <- icebergr_append(tbl, data)
+  suppressMessages(gone <- sweep_all(tbl))
+  expect_equal(below_table(gone$file_path), left)
+  expect_equal(on$files(), needed_by(tbl))
+  expect_equal(sort(icebergr_collect(icebergr_table(on$open(), on$table))$id), c(1:4, 2:4)[order(c(1:4, 2:4))])
 })
 
 test_that("a Glue table and a data frame that the same is done to stay the same", {

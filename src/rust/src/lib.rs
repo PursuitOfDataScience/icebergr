@@ -17,6 +17,7 @@ mod convert;
 mod directory;
 mod errors;
 mod evolve;
+mod files;
 mod http;
 mod maintain;
 mod meta;
@@ -119,6 +120,7 @@ extendr_module! {
     use table;
     use meta;
     use maintain;
+    use files;
     use refs;
     use check;
     use scan;

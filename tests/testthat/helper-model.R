@@ -342,15 +342,28 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       }
     },
     expire = function() {
-      tbl <<- icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1, retain_last = 2)
+      files <- chance(0.5)
+      did <<- paste(did, if (files) "(and their files)")
+      tbl <<- withCallingHandlers(
+        icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1, retain_last = 2, delete_files = files),
+        icebergr_files_deleted = function(m) rlang::cnd_muffle(m)
+      )
       states <<- states[icebergr_snapshots(tbl)$snapshot_id]
+    },
+    sweep = function() {
+      # Nobody else is writing to this table.
+      withCallingHandlers(
+        found <- icebergr_remove_orphans(tbl, older_than = Sys.time() + 60, dry_run = FALSE, force = TRUE),
+        icebergr_files_deleted = function(m) rlang::cnd_muffle(m)
+      )
+      testthat::expect_true(all(found$deleted), info = did)
     },
     upgrade = function() {
       if (version == 1) tbl <<- icebergr_upgrade_format(tbl, 2)
       version <<- 2
     }
   )
-  often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.3, upgrade = 0.3)
+  often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.6, sweep = 0.4, upgrade = 0.3)
 
   agrees <- function(scan, rows, names, what) {
     got <- icebergr_collect(scan)

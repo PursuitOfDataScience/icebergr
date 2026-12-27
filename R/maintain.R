@@ -298,16 +298,26 @@ icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
 #'   `history.expire.min-snapshots-to-keep` (one unless set).
 #' @param snapshot_ids Character ids of particular snapshots to expire, from
 #'   [icebergr_snapshots()].
+#' @param delete_files Whether to delete the files that only the expired snapshots needed. This
+#'   is what frees space, and it cannot be undone. With `FALSE`, the default, only metadata
+#'   changes, and [icebergr_remove_orphans()] can delete the files later.
 #'
 #' @return An updated `icebergr_table` handle. The handle passed in is
 #'   unchanged, so reassign it.
 #'
-#' @details
-#' Four things to know:
+#'   With `delete_files`, a message of class `icebergr_files_deleted` says what was deleted, and
+#'   its condition has the numbers as `snapshots`, `files` and `bytes`. A file that could not be
+#'   deleted is a warning of class `icebergr_files_left`, since the snapshots are expired by
+#'   then.
 #'
-#' * Only metadata changes. The data and manifest files of expired snapshots
-#'   stay on disk; deleting the ones no remaining snapshot needs is orphan-file
-#'   cleanup, a separate step.
+#' @details
+#' Some things to know:
+#'
+#' * With `delete_files`, a file goes only if no remaining snapshot, branch or tag needs it.
+#'   A read of an expired snapshot that is still under way, here or on another computer, fails
+#'   then. Files that [icebergr_add_files()] made part of the table are deleted like all others.
+#'   Do not use it for a table that is registered in two catalogs, of which each has its own
+#'   snapshots.
 #' * The current snapshot and the head of every branch and tag are never
 #'   expired; naming one in `snapshot_ids` is an error.
 #' * Naming `snapshot_ids` alone expires exactly those. Age-based expiry runs
@@ -318,6 +328,8 @@ icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
 #'
 #' A table with `gc.enabled = false` refuses, as it does in every engine.
 #'
+#' @seealso [icebergr_remove_orphans()] for files that are left over from anything else.
+#'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
 #' history <- icebergr_snapshots(tbl)
@@ -326,10 +338,15 @@ icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
 #' # Expire the first snapshot by id; the current one is kept.
 #' tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = history$snapshot_id[[1]])
 #' nrow(icebergr_snapshots(tbl))
+#'
+#' # Keep the last month, and free the space that everything before it took.
+#' month_ago <- Sys.time() - as.difftime(30, units = "days")
+#' tbl <- icebergr_expire_snapshots(tbl, older_than = month_ago, delete_files = TRUE)
 #' @export
 icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL,
-                                      snapshot_ids = NULL) {
+                                      snapshot_ids = NULL, delete_files = FALSE) {
   tbl <- live_table(tbl)
+  check_bool(delete_files, "delete_files")
   check_count(retain_last, "retain_last", max = .Machine$integer.max)
   if (!is.null(retain_last) && retain_last < 1) {
     abort("`retain_last` must be at least 1: the current snapshot is always kept.")
@@ -347,20 +364,20 @@ icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL
   } else if (identical(older_than, "table")) {
     table_default <- TRUE
   } else {
-    if (!inherits(older_than, c("POSIXt", "Date")) || length(older_than) != 1L || is.na(older_than)) {
-      abort("`older_than` must be a single POSIXct or Date, \"table\", or NULL.")
-    }
-    when <- if (inherits(older_than, "Date")) as.POSIXct(older_than, tz = "UTC") else as.POSIXct(older_than)
-    older_ms <- round(as.numeric(when) * 1000)
+    older_ms <- round(as.numeric(instant(older_than, "older_than", "\"table\", or NULL")) * 1000)
   }
 
-  committed(tbl, rs_expire_snapshots(
+  done <- NULL
+  out <- committed(tbl, (done <- rs_expire_snapshots(
     tbl$ptr,
     older_than_ms = older_ms,
     table_default = table_default,
     retain_last = if (is.null(retain_last)) NULL else as.integer(retain_last),
-    snapshot_ids = ids
-  ))
+    snapshot_ids = ids,
+    delete_files = delete_files
+  ))$ptr)
+  if (delete_files) tell_expired(done)
+  out
 }
 
 #' Upgrade a table's format version

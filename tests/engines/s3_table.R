@@ -30,3 +30,19 @@ got <- icebergr_collect(icebergr_table(open(), "db.t"))
 # Of the three rows with id 3 there is one now.
 stopifnot(identical(sort(got$id), sort(c(1:10, rep(setdiff(data$id[is.na(data$g)], 3L), 2L)))))
 cat("written, read, filtered and changed in S3\n")
+
+# What only earlier states of the table needed.
+files <- icebergr_files(tbl)$file_path
+tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = icebergr_snapshots(tbl)$snapshot_id[1:2], delete_files = TRUE)
+tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time() + 60)
+gone <- icebergr_remove_orphans(tbl, older_than = Sys.time() + 60, dry_run = FALSE, force = TRUE)
+again <- icebergr_collect(icebergr_table(open(), "db.t"))
+stopifnot(
+  nrow(icebergr_snapshots(tbl)) == 1L,
+  nrow(gone) > 0L, all(gone$deleted), !gone$file_path %in% files,
+  setequal(icebergr_files(tbl)$file_path, files),
+  nrow(icebergr_check(tbl)) == 0L,
+  identical(again, got),
+  nrow(icebergr_remove_orphans(tbl, older_than = Sys.time() + 60)) == 0L
+)
+cat("cleaned up in S3\n")

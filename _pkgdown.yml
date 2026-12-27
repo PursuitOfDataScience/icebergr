@@ -144,6 +144,7 @@ reference:
   - icebergr_update_schema
   - icebergr_update_partitions
   - icebergr_expire_snapshots
+  - icebergr_remove_orphans
   - icebergr_upgrade_format
   - icebergr_update_sort_order
 - title: Knowing the boundary

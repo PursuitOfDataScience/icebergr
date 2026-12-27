@@ -8,7 +8,8 @@ icebergr_expire_snapshots(
   tbl,
   older_than = NULL,
   retain_last = NULL,
-  snapshot_ids = NULL
+  snapshot_ids = NULL,
+  delete_files = FALSE
 )
 }
 \arguments{
@@ -25,10 +26,19 @@ snapshots of each branch, however old. \code{NULL} uses the table's
 
 \item{snapshot_ids}{Character ids of particular snapshots to expire, from
 \code{\link[=icebergr_snapshots]{icebergr_snapshots()}}.}
+
+\item{delete_files}{Whether to delete the files that only the expired snapshots needed. This
+is what frees space, and it cannot be undone. With \code{FALSE}, the default, only metadata
+changes, and \code{\link[=icebergr_remove_orphans]{icebergr_remove_orphans()}} can delete the files later.}
 }
 \value{
 An updated \code{icebergr_table} handle. The handle passed in is
 unchanged, so reassign it.
+
+With \code{delete_files}, a message of class \code{icebergr_files_deleted} says what was deleted, and
+its condition has the numbers as \code{snapshots}, \code{files} and \code{bytes}. A file that could not be
+deleted is a warning of class \code{icebergr_files_left}, since the snapshots are expired by
+then.
 }
 \description{
 Removes snapshots from the table's metadata, so time travel to them stops
@@ -37,11 +47,13 @@ routine maintenance every Iceberg table needs once it is written to
 regularly.
 }
 \details{
-Four things to know:
+Some things to know:
 \itemize{
-\item Only metadata changes. The data and manifest files of expired snapshots
-stay on disk; deleting the ones no remaining snapshot needs is orphan-file
-cleanup, a separate step.
+\item With \code{delete_files}, a file goes only if no remaining snapshot, branch or tag needs it.
+A read of an expired snapshot that is still under way, here or on another computer, fails
+then. Files that \code{\link[=icebergr_add_files]{icebergr_add_files()}} made part of the table are deleted like all others.
+Do not use it for a table that is registered in two catalogs, of which each has its own
+snapshots.
 \item The current snapshot and the head of every branch and tag are never
 expired; naming one in \code{snapshot_ids} is an error.
 \item Naming \code{snapshot_ids} alone expires exactly those. Age-based expiry runs
@@ -61,4 +73,11 @@ nrow(history)
 # Expire the first snapshot by id; the current one is kept.
 tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = history$snapshot_id[[1]])
 nrow(icebergr_snapshots(tbl))
+
+# Keep the last month, and free the space that everything before it took.
+month_ago <- Sys.time() - as.difftime(30, units = "days")
+tbl <- icebergr_expire_snapshots(tbl, older_than = month_ago, delete_files = TRUE)
+}
+\seealso{
+\code{\link[=icebergr_remove_orphans]{icebergr_remove_orphans()}} for files that are left over from anything else.
 }

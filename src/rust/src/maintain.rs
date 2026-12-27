@@ -12,9 +12,10 @@ use iceberg::spec::{FormatVersion, NestedFieldRef, TableMetadata};
 use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
 
 use crate::arrow_bridge::import_schema;
-use crate::commit::commit;
-use crate::errors::{RResult, ctx};
+use crate::commit::{commit, same_table};
+use crate::errors::{Kind, RResult, ctx};
 use crate::evolve::{ColumnChanges, PartitionChanges, evolve_partitions, evolve_schema};
+use crate::files::delete_expired;
 use crate::table::{
     ColumnOverride, RTable, SortFieldSpec, format_version, iceberg_schema, parse_json, sort_order,
 };
@@ -122,6 +123,9 @@ fn rs_update_partitions(
 /// snapshot older than five days. A missing cutoff is therefore pinned to the
 /// earliest representable instant unless `table_default` asks for the table's
 /// own setting.
+///
+/// With `delete_files`, the files that only those snapshots needed go too. The snapshots are
+/// expired by then, so a failure of that is told and is no error, but for an interrupt.
 #[extendr]
 fn rs_expire_snapshots(
     tbl: ExternalPtr<RTable>,
@@ -129,12 +133,19 @@ fn rs_expire_snapshots(
     table_default: bool,
     retain_last: Nullable<i32>,
     snapshot_ids: Vec<String>,
-) -> RResult<ExternalPtr<RTable>> {
+    delete_files: bool,
+) -> RResult<List> {
+    let what = "could not expire snapshots";
     let ids: Vec<i64> = snapshot_ids
         .iter()
         .map(|id| tbl.resolve_snapshot(id))
         .collect::<RResult<_>>()?;
-    commit(&tbl, "could not expire snapshots", None, |tx| {
+    // As it is now, for the snapshots that others have added since `tbl` was opened.
+    let before = match delete_files {
+        true => Some(same_table(&tbl, what)?),
+        false => None,
+    };
+    let after = commit(&tbl, what, None, |tx| {
         let mut action = tx.expire_snapshots();
         if !ids.is_empty() {
             action = action.expire_snapshot_ids(ids);
@@ -148,7 +159,13 @@ fn rs_expire_snapshots(
             action = action.retain_last(n.max(0) as usize);
         }
         action.apply(tx)
-    })
+    })?;
+    match before.map(|before| delete_expired(&before, &after)) {
+        None => Ok(list!(ptr = after)),
+        Some(Ok(deleted)) => Ok(list!(ptr = after, deleted = deleted.report())),
+        Some(Err(e)) if e.kind() == Kind::Interrupted => Err(e),
+        Some(Err(e)) => Ok(list!(ptr = after, failed = e.to_string())),
+    }
 }
 
 /// Upgrade the table's format version.

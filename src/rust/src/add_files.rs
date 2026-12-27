@@ -37,7 +37,7 @@ use crate::errors::{Kind, RError, RResult, ctx, scrub};
 use crate::evolve::{NAME_MAPPING, name_mapping_of, widens};
 use crate::rewrite::{Scope, head};
 use crate::runtime::block_on;
-use crate::storage::{Backend, backend_for, is_gone, local_path};
+use crate::storage::{Backend, backend_for, is_gone, one_spelling};
 use crate::table::{RTable, parse_json, type_label};
 use crate::write::{Settings, check_writable};
 
@@ -867,18 +867,6 @@ fn from_text(text: &str, ty: &Type) -> Option<Datum> {
     })
 }
 
-/// One spelling for all that a path to the same file can have.
-fn one_spelling(path: &str) -> String {
-    match backend_for(path) {
-        Ok(Backend::Local) => local_path(path).to_string_lossy().replace('\\', "/"),
-        _ => match path.split_once("://") {
-            Some(("s3a" | "s3n", rest)) => format!("s3://{rest}"),
-            Some(("gcs", rest)) => format!("gs://{rest}"),
-            _ => path.to_string(),
-        },
-    }
-}
-
 /// Those of the `files`, in one spelling each, that a table or its branch has already.
 async fn there_already(
     table: &Table,
@@ -1143,23 +1131,6 @@ mod tests {
         );
         assert_eq!(read("1", PrimitiveType::Boolean), None);
         assert_eq!(read("x", PrimitiveType::Uuid), None);
-    }
-
-    #[test]
-    fn a_file_has_one_spelling_however_it_is_written() {
-        for (path, other) in [
-            ("/wh/a b.parquet", "file:///wh/a b.parquet"),
-            ("/wh/a.parquet", "file:/wh/a.parquet"),
-            ("s3://b/a.parquet", "s3a://b/a.parquet"),
-            ("gs://b/a.parquet", "gcs://b/a.parquet"),
-        ] {
-            assert_eq!(one_spelling(path), one_spelling(other));
-        }
-        assert_ne!(
-            one_spelling("s3://b/a.parquet"),
-            one_spelling("gs://b/a.parquet")
-        );
-        assert_ne!(one_spelling("/wh/a.parquet"), one_spelling("/wh/A.parquet"));
     }
 
     #[test]

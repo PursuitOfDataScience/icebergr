@@ -27,12 +27,18 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::BoxStream;
+use futures::{StreamExt, TryStreamExt};
 use iceberg::io::{
-    FileIO, FileMetadata, FileRead, FileWrite, InputFile, LocalFsStorage, OutputFile, Storage,
-    StorageConfig, StorageFactory,
+    FileIO, FileMetadata, FileRead, FileWrite, InputFile, ListEntry, LocalFsStorage, OutputFile,
+    Storage, StorageConfig, StorageFactory,
 };
 use iceberg::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::directory::with_slashes;
+
+/// How many files are deleted at the same time.
+const DELETES: usize = 32;
 
 /// The storage backends a location can need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +119,29 @@ pub fn local_path(location: &str) -> PathBuf {
             PathBuf::from(&path[1..])
         }
         _ => PathBuf::from(path),
+    }
+}
+
+/// The one spelling that stands for every way to write a location. It is for comparing, and
+/// not for opening the file.
+///
+/// Hadoop's programs write `s3a://` where others have `s3://`, and Azure answers at two names
+/// for each account. A repeated `/` is dropped, as opendal does when it asks for the file.
+pub fn one_spelling(path: &str) -> String {
+    let Some((_, rest)) = path.split_once("://") else {
+        return with_slashes(&local_path(path));
+    };
+    let parts = rest.split('/').filter(|part| !part.is_empty());
+    let rest = parts.collect::<Vec<_>>().join("/");
+    match backend_for(path) {
+        Ok(Backend::Local) => with_slashes(&local_path(path)),
+        Ok(Backend::S3) => format!("s3://{rest}"),
+        Ok(Backend::Gcs) => format!("gs://{rest}"),
+        Ok(Backend::Azure) => {
+            let (host, key) = rest.split_once('/').unwrap_or((&rest, ""));
+            format!("abfss://{}/{key}", host.replacen(".blob.", ".dfs.", 1))
+        }
+        Err(_) => path.to_string(),
     }
 }
 
@@ -376,15 +405,26 @@ impl Storage for FollowLocationStorage {
     }
 
     async fn delete_stream(&self, paths: BoxStream<'static, String>) -> Result<()> {
-        // Deleted one at a time through whichever backend each path needs: a
-        // purge hands over every file a table ever referenced, and those can in
-        // principle span schemes.
-        use futures::StreamExt;
-        let mut paths = paths;
-        while let Some(path) = paths.next().await {
-            self.delete(&path).await?;
+        // Each through the backend that it needs: a purge hands over every file that a table
+        // has, and those can be in different places.
+        paths
+            .map(Ok)
+            .try_for_each_concurrent(DELETES, |path| async move { self.delete(&path).await })
+            .await
+    }
+
+    async fn list_prefix(&self, path: &str) -> Result<Vec<ListEntry>> {
+        let (storage, routed) = self.route(path)?;
+        let mut files = storage.list_prefix(&routed).await?;
+        if let Cow::Owned(routed) = &routed {
+            // Each starts as the caller has it.
+            for file in &mut files {
+                if let Some(rest) = file.path.strip_prefix(routed.as_str()) {
+                    file.path = format!("{path}{rest}");
+                }
+            }
         }
-        Ok(())
+        Ok(files)
     }
 
     // The files a backend makes write and read past the methods above. So these are
@@ -608,6 +648,31 @@ mod tests {
         let drive = if cfg!(windows) { "C:/w" } else { "/C:/w" };
         for location in ["file:/C:/w", "file:///C:/w"] {
             assert_eq!(local_path(location), PathBuf::from(drive), "{location}");
+        }
+    }
+
+    #[test]
+    fn a_file_has_one_spelling_however_it_is_written() {
+        for (path, other) in [
+            ("/wh/a b.parquet", "file:///wh/a b.parquet"),
+            ("/wh/a.parquet", "file:/wh/a.parquet"),
+            ("s3://b/a.parquet", "s3a://b/a.parquet"),
+            ("s3://b/t/a.parquet", "S3://b/t//a.parquet"),
+            ("gs://b/a.parquet", "gcs://b/a.parquet"),
+            (
+                "abfss://c@a.dfs.core.windows.net/t/x.blob.parquet",
+                "wasb://c@a.blob.core.windows.net/t/x.blob.parquet",
+            ),
+        ] {
+            assert_eq!(one_spelling(path), one_spelling(other));
+        }
+        assert_ne!(
+            one_spelling("s3://b/a.parquet"),
+            one_spelling("gs://b/a.parquet")
+        );
+        assert_ne!(one_spelling("/wh/a.parquet"), one_spelling("/wh/A.parquet"));
+        if !cfg!(windows) {
+            assert_ne!(one_spelling(r"/wh/a\b"), one_spelling("/wh/a/b"));
         }
     }
 

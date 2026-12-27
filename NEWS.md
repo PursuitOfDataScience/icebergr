@@ -83,6 +83,11 @@ tables that another engine had changed; see "Bug fixes".
   `icebergr_drop_ref()` drops either.
 * **`icebergr_rollback()` goes back to an earlier snapshot.** It deletes nothing, so that
   can be undone as well.
+* **Files that nothing needs any more can be deleted.**
+  `icebergr_expire_snapshots(delete_files = TRUE)` deletes those that only the expired
+  snapshots needed, and `icebergr_remove_orphans()` what failed writes and earlier expiries
+  have left behind. It only lists them unless `dry_run = FALSE`. Until now nothing that
+  icebergr did to a table gave space back.
 * `evolve = TRUE` adds the columns and the rows in one commit, so that nobody sees the
   columns without the rows, and a failed append leaves the columns as they were.
 * `icebergr_snapshots()` has a column `deleted_records`. A count that a writer left out

@@ -32,7 +32,7 @@ test_that("the things this version deliberately omits are marked unsupported", {
   unsupported <- features$feature[isFALSE_vec(features$supported)]
 
   expect_true("Compaction / maintenance" %in% unsupported)
-  expect_true("Orphan file removal" %in% unsupported)
+  expect_true("Table encryption" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
   expect_true("Hadoop/filesystem catalog" %in% unsupported)
   expect_true("Nested field pushdown" %in% unsupported)
@@ -45,7 +45,7 @@ test_that("an upstream gap is not reported as our scope choice", {
   # These are the matrix's whole purpose: a user deciding whether to wait for the
   # next icebergr or to reach for another engine needs to know which gap is whose.
   expect_match(reason_for("Nested field pushdown"), "iceberg-rust")
-  expect_match(reason_for("Orphan file removal"), "this version of icebergr")
+  expect_match(reason_for("Table encryption"), "this version of icebergr")
   gaps <- features$reason[isFALSE_vec(features$supported)]
   gaps <- gaps[!grepl("Cargo feature", gaps)]
   expect_match(gaps, "iceberg-rust|this version of icebergr")

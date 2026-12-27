@@ -149,6 +149,29 @@ test_that("a file is added together with the names of its columns, and keeps the
   expect_error(icebergr_add_files(again, icebergr_files(again)$file_path), class = "icebergr_already_exists")
 })
 
+test_that("files that a table no longer needs are deleted", {
+  on <- rest_server()
+  data <- data.frame(id = 1:6, g = rep(c("a", "b/c", NA), 2))
+  tbl <- icebergr_write(on$catalog, on$table("t"), data, partition_by = "g")
+  tbl <- icebergr_append(tbl, data)
+  tbl <- icebergr_create_tag(tbl, "all")
+  tbl <- suppressMessages(icebergr_delete(tbl, g == "a"))
+  tbl <- suppressMessages(icebergr_delete(tbl, g == "b/c"))
+  expect_message(tbl <- expire_all(tbl), "^Expired 2 snapshots and deleted", class = "icebergr_files_deleted")
+  expect_equal(files_in(tbl), needed_by(tbl))
+  expect_equal(icebergr_count(icebergr_scan(tbl, ref = "all")), 12)
+
+  tbl <- icebergr_drop_ref(tbl, "all")
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1)
+  left <- setdiff(files_in(tbl), needed_by(tbl))
+  suppressMessages(gone <- sweep_all(tbl))
+  expect_setequal(basename(gone$file_path), basename(left))
+  expect_true(any(grepl("^data/", left)))
+  expect_equal(files_in(tbl), needed_by(tbl))
+  expect_equal(icebergr_collect(icebergr_table(on$catalog, on$table("t")))$id, c(3L, 6L, 3L, 6L))
+  expect_equal(nrow(icebergr_check(tbl)), 0L)
+})
+
 test_that("a table has the format version that was asked for", {
   on <- rest_server()
   for (version in 1:2) {

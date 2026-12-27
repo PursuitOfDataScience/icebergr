@@ -141,11 +141,15 @@ rs_update_partitions <- function(tbl, changes_json) {
 }
 
 rs_expire_snapshots <- function(tbl, older_than_ms, table_default, retain_last,
-                                snapshot_ids) {
+                                snapshot_ids, delete_files) {
   rust(.Call(
     wrap__rs_expire_snapshots, tbl, older_than_ms, table_default, retain_last,
-    snapshot_ids
+    snapshot_ids, delete_files
   ))
+}
+
+rs_remove_orphans <- function(tbl, older_than_ms, delete_them) {
+  rust(.Call(wrap__rs_remove_orphans, tbl, older_than_ms, delete_them))
 }
 
 rs_upgrade_format <- function(tbl, version) {

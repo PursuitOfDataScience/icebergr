@@ -433,3 +433,33 @@ in_processes <- function(n, code, args = character(), timeout = 120, env = chara
   while (length(list.files(dir, "^done")) < n && Sys.time() < deadline) Sys.sleep(0.05)
   vapply(logs, function(log) paste(readLines(log, warn = FALSE), collapse = "\n"), "", USE.NAMES = FALSE)
 }
+
+# Every file below the table's location, as a path from there. The hint is no file of the
+# table, and the checksum that Hadoop keeps beside a file goes with that.
+files_in <- function(tbl) {
+  at <- sub("^file:(//)?", "", summary(tbl)$location)
+  files <- setdiff(sort(list.files(at, recursive = TRUE, all.files = TRUE)), "metadata/version-hint.text")
+  setdiff(files, file.path(dirname(files), paste0(".", basename(files), ".crc")))
+}
+
+# The files that the table says it needs, in the same way.
+needed_by <- function(tbl) {
+  at <- paste0(sub("^file:(//)?", "", summary(tbl)$location), "/")
+  snapshots <- icebergr_snapshots(tbl)
+  each <- function(f) unlist(lapply(snapshots$snapshot_id, f))
+  paths <- c(
+    tbl$metadata_location, icebergr_metadata_log(tbl)$metadata_file, snapshots$manifest_list,
+    each(function(id) icebergr_manifests(tbl, id)$manifest_path),
+    each(function(id) icebergr_files(tbl, id)$file_path)
+  )
+  sort(unique(sub(at, "", sub("^file:(//)?", "", paths), fixed = TRUE)))
+}
+
+expire_all <- function(tbl, ...) {
+  icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1, delete_files = TRUE, ...)
+}
+
+# Delete everything that is left over, whoever may be writing.
+sweep_all <- function(tbl, ...) {
+  icebergr_remove_orphans(tbl, older_than = Sys.time() + 1, dry_run = FALSE, force = TRUE, ...)
+}

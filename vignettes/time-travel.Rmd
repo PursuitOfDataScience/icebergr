@@ -197,8 +197,7 @@ trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
 ```
 
-It rewrites metadata only: the files only expired snapshots referenced stay on
-disk, and time travel to an expired snapshot stops working.
+Time travel to an expired snapshot stops working:
 
 ```{r, error = TRUE}
 icebergr_scan(trimmed, snapshot_id = first)
@@ -206,16 +205,13 @@ icebergr_scan(trimmed, snapshot_id = first)
 
 The current snapshot and every branch and tag head are never expired.
 
-## What is not here
-
-Removing the files that expired snapshots leave behind is not in this version:
+By itself this changes metadata only. `delete_files = TRUE` also deletes the files that
+only the expired snapshots needed, which is what gives space back, and cannot be undone.
+What an expiry without it has left, `icebergr_remove_orphans()` finds later:
 
 ```{r}
-features <- icebergr_spec_support()$features
-features[
-  grepl("snapshot|orphan|branch|rollback", features$feature, ignore.case = TRUE),
-  c("feature", "supported", "reason")
-]
+found <- icebergr_remove_orphans(trimmed, older_than = Sys.time() + 1)
+basename(found$file_path)
 ```
 
 # References
