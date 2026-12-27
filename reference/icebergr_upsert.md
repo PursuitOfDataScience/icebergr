@@ -174,7 +174,7 @@ icebergr_collect(tbl)
 #> # A tibble: 3 × 3
 #>   item      n shelf
 #>   <chr> <int> <chr>
-#> 1 pen       5 A1   
-#> 2 ink       9 B7   
-#> 3 nib      40 NA   
+#> 1 nib      40 NA   
+#> 2 pen       5 A1   
+#> 3 ink       9 B7   
 ```
