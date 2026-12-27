@@ -190,9 +190,10 @@ test_that("a local path is found in every way that it is written", {
     expect_equal(local_path(address, windows = FALSE), "/w/t.json", info = address)
     expect_true(is_local_dir(address), info = address)
   }
-  for (address in c("C:/w/t.json", "file:/C:/w/t.json", "file:///C:/w/t.json", "file://localhost/C:/w/t.json")) {
+  for (address in c("C:/w/t.json", "file:/C:/w/t.json", "file:///C:/w/t.json", "file://localhost/C:/w/t.json", "file://C:/w/t.json")) {
     expect_equal(local_path(address, windows = TRUE), "C:/w/t.json", info = address)
   }
+  expect_equal(local_path("file://C:\\w\\t.json", windows = TRUE), "C:\\w\\t.json")
   # Another computer's file is not this one's.
   expect_equal(local_path("file://host/w", windows = FALSE), "//host/w")
   expect_equal(local_path("s3://bucket/file:/w", windows = FALSE), "s3://bucket/file:/w")

@@ -221,9 +221,11 @@ is_absolute <- function(path, windows = .Platform$OS.type == "windows") {
 #' The path of a local file, from however it is written
 #'
 #' Java puts a scheme before one, `file:/dir/file`, and others `file:///dir/file`. On
-#' Windows a drive letter follows the slash.
+#' Windows a drive letter follows the slash, or `file://` at once if somebody has pasted
+#' the two together.
 #' @noRd
 local_path <- function(x, windows = .Platform$OS.type == "windows") {
+  if (windows) x <- sub("^file://([A-Za-z]:)", "\\1", x, ignore.case = TRUE)
   path <- sub("^file:(//(localhost)?(?=/))?", "", x, perl = TRUE, ignore.case = TRUE)
   if (windows) sub("^/([A-Za-z]:)", "\\1", path) else path
 }
