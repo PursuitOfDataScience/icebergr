@@ -83,7 +83,9 @@ files is added then.
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
 takes the rows of such a file, and converts and sorts them as the table
 needs it. An error of class `icebergr_already_exists` is for a file that
-the table has.
+the table has. To add what is new in a directory that grows, take those
+out before:
+`setdiff(normalizePath(files, "/"), icebergr_files(tbl)$file_path)`.
 
 Most Parquet files have only names for their columns, where Iceberg goes
 by numbers. The table property `schema.name-mapping.default` says which

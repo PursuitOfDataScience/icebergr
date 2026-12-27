@@ -155,8 +155,8 @@ icebergr_collect(tbl)
 #> # A tibble: 2 × 2
 #>   day        amount
 #>   <date>      <dbl>
-#> 1 2026-12-01     31
-#> 2 2026-12-02     30
+#> 1 2026-12-02     30
+#> 2 2026-12-01     31
 
 # The rows that a condition is TRUE for.
 tbl <- icebergr_overwrite(tbl, data.frame(day = as.Date("2026-12-02"), amount = 29),

@@ -110,7 +110,9 @@ as in <code>export/region=north/part-0.parquet</code>, is read from there if the
 by it.</p></li>
 </ul><p>A file that does not fit is an error that says why, and none of the files is added then.
 <code><a href="icebergr_append.html">icebergr_append()</a></code> takes the rows of such a file, and converts and sorts them as the table
-needs it. An error of class <code>icebergr_already_exists</code> is for a file that the table has.</p>
+needs it. An error of class <code>icebergr_already_exists</code> is for a file that the table has. To
+add what is new in a directory that grows, take those out before:
+<code>setdiff(normalizePath(files, "/"), icebergr_files(tbl)$file_path)</code>.</p>
 <p>Most Parquet files have only names for their columns, where Iceberg goes by numbers. The table
 property <code>schema.name-mapping.default</code> says which is which, and is set when such files are
 added. <code><a href="icebergr_update_schema.html">icebergr_update_schema()</a></code> keeps it right when a column gets another name.</p>
