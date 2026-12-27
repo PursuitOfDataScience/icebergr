@@ -2,7 +2,7 @@
 % Please edit documentation in R/maintain.R
 \name{icebergr_update_schema}
 \alias{icebergr_update_schema}
-\title{Add and drop columns}
+\title{Change a table's columns}
 \usage{
 icebergr_update_schema(
   tbl,
@@ -10,7 +10,11 @@ icebergr_update_schema(
   drop = NULL,
   types = NULL,
   doc = NULL,
-  parent = NULL
+  parent = NULL,
+  rename = NULL,
+  move = NULL,
+  optional = NULL,
+  identifier = NULL
 )
 }
 \arguments{
@@ -23,30 +27,56 @@ A zero-row data frame is the usual way to say it:
 
 \item{drop}{A character vector of column names to drop.}
 
-\item{types, doc}{Iceberg types and documentation for the added columns, as in
-\code{\link[=icebergr_create_table]{icebergr_create_table()}}.}
+\item{types}{A named character vector of Iceberg types. For a new column, any type, as in
+\code{\link[=icebergr_create_table]{icebergr_create_table()}}. For a column that the table has, a wider one: an \code{int} can
+become a \code{long}, a \code{float} a \code{double}, and a \code{decimal} one with more digits and as many
+decimal places.}
+
+\item{doc}{A named character vector of documentation. \code{NA} removes it.}
 
 \item{parent}{The name of a struct column to add the new columns inside,
-rather than at the top level.}
+rather than at the top level. A list or a map that holds structs works too.}
+
+\item{rename}{A named character vector of columns to rename, as \code{c(new = "old")}, the
+way \code{dplyr::rename()} takes them.}
+
+\item{move}{A named character vector that says where to put columns: \code{"first"},
+\code{"last"}, \code{"before:x"} or \code{"after:x"}, as in \code{c(id = "first", note = "after:id")}.
+They are moved in this order.}
+
+\item{optional}{Names of \code{required} columns that may have \code{NA} from now on.}
+
+\item{identifier}{Names of the columns that together identify a row, instead of the ones
+that do now, or \code{character()} for none. They have to be \code{required}, and floating-point
+numbers cannot be among them. Iceberg records them and leaves it to writers to keep
+them unique.}
 }
 \value{
 An updated \code{icebergr_table} handle. The handle passed in is
 unchanged, so reassign it.
 }
 \description{
-Evolves the table's schema in one commit. Iceberg tracks columns by id, not
-by name or position, so existing data files need no rewriting: rows written
-before a column was added read it as \code{NA}, and a dropped column simply stops
-being read.
+Adds, drops, renames, widens, moves and documents columns, in one commit. Iceberg
+tells columns apart by an id and not by name or position, so no data file is written
+again: rows from before a column was added have \code{NA} in it, and a renamed column keeps
+its values.
 }
 \details{
+Dropping and renaming come first and go by the names that the columns have now, so two
+columns can swap their names. New columns come next. Everything else goes by the names
+that the columns have after that.
+
+A field inside a column has the name of the column in front of its own: \code{"place.lat"} in a
+struct, \code{"tags.element"} in a list, \code{"scores.value"} in a map. In \code{rename}, the new name
+can be given with it or without: \code{c("place.latitude" = "place.lat")}.
+
 Added columns are optional. A required column would need a value for every
 row already in the table, which Iceberg allows only through initial defaults
 in format version 3.
 
-Renaming a column, widening its type and reordering columns are also schema
-changes Iceberg supports, but \code{iceberg-rust}'s schema action adds and drops
-only; tables another engine changed that way read normally.
+A column that the table is partitioned or sorted by, or that identifies its rows, can be
+dropped once it is not: see \code{\link[=icebergr_update_partitions]{icebergr_update_partitions()}}, \code{\link[=icebergr_update_sort_order]{icebergr_update_sort_order()}}
+and \code{identifier}.
 
 A read of the table as it is now uses its current columns, so an added
 column is there at once, \code{NA} in every row written before it. A read of an
@@ -57,10 +87,17 @@ warehouse <- tempfile("warehouse")
 dir.create(warehouse)
 catalog <- icebergr_catalog("directory", warehouse = warehouse)
 icebergr_create_namespace(catalog, "db")
-tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:2, legacy = c("a", "b")))
+tbl <- icebergr_write(catalog, "db.events", data.frame(cust = 1:2, legacy = c("a", "b")))
 
-tbl <- icebergr_update_schema(tbl, add = data.frame(score = double()), drop = "legacy")
+tbl <- icebergr_update_schema(
+  tbl,
+  add = data.frame(score = double()),
+  drop = "legacy",
+  rename = c(customer = "cust"),
+  types = c(customer = "long"),
+  doc = c(customer = "Number in the shop's register")
+)
 icebergr_schema(tbl)
-tbl <- icebergr_append(tbl, data.frame(id = 3L, score = 9.5))
+tbl <- icebergr_append(tbl, data.frame(customer = 3, score = 9.5))
 icebergr_collect(tbl)
 }

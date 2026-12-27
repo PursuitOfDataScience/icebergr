@@ -61,12 +61,12 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
   committed(tbl, rs_update_properties(tbl$ptr, names(set), unname(set), unset))
 }
 
-#' Add and drop columns
+#' Change a table's columns
 #'
-#' Evolves the table's schema in one commit. Iceberg tracks columns by id, not
-#' by name or position, so existing data files need no rewriting: rows written
-#' before a column was added read it as `NA`, and a dropped column simply stops
-#' being read.
+#' Adds, drops, renames, widens, moves and documents columns, in one commit. Iceberg
+#' tells columns apart by an id and not by name or position, so no data file is written
+#' again: rows from before a column was added have `NA` in it, and a renamed column keeps
+#' its values.
 #'
 #' @param tbl An `icebergr_table` from [icebergr_table()].
 #' @param add A data frame whose columns are the columns to add; only their
@@ -74,22 +74,43 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #'   A zero-row data frame is the usual way to say it:
 #'   `data.frame(score = double())`.
 #' @param drop A character vector of column names to drop.
-#' @param types,doc Iceberg types and documentation for the added columns, as in
-#'   [icebergr_create_table()].
+#' @param types A named character vector of Iceberg types. For a new column, any type, as in
+#'   [icebergr_create_table()]. For a column that the table has, a wider one: an `int` can
+#'   become a `long`, a `float` a `double`, and a `decimal` one with more digits and as many
+#'   decimal places.
+#' @param doc A named character vector of documentation. `NA` removes it.
 #' @param parent The name of a struct column to add the new columns inside,
-#'   rather than at the top level.
+#'   rather than at the top level. A list or a map that holds structs works too.
+#' @param rename A named character vector of columns to rename, as `c(new = "old")`, the
+#'   way `dplyr::rename()` takes them.
+#' @param move A named character vector that says where to put columns: `"first"`,
+#'   `"last"`, `"before:x"` or `"after:x"`, as in `c(id = "first", note = "after:id")`.
+#'   They are moved in this order.
+#' @param optional Names of `required` columns that may have `NA` from now on.
+#' @param identifier Names of the columns that together identify a row, instead of the ones
+#'   that do now, or `character()` for none. They have to be `required`, and floating-point
+#'   numbers cannot be among them. Iceberg records them and leaves it to writers to keep
+#'   them unique.
 #'
 #' @return An updated `icebergr_table` handle. The handle passed in is
 #'   unchanged, so reassign it.
 #'
 #' @details
+#' Dropping and renaming come first and go by the names that the columns have now, so two
+#' columns can swap their names. New columns come next. Everything else goes by the names
+#' that the columns have after that.
+#'
+#' A field inside a column has the name of the column in front of its own: `"place.lat"` in a
+#' struct, `"tags.element"` in a list, `"scores.value"` in a map. In `rename`, the new name
+#' can be given with it or without: `c("place.latitude" = "place.lat")`.
+#'
 #' Added columns are optional. A required column would need a value for every
 #' row already in the table, which Iceberg allows only through initial defaults
 #' in format version 3.
 #'
-#' Renaming a column, widening its type and reordering columns are also schema
-#' changes Iceberg supports, but `iceberg-rust`'s schema action adds and drops
-#' only; tables another engine changed that way read normally.
+#' A column that the table is partitioned or sorted by, or that identifies its rows, can be
+#' dropped once it is not: see [icebergr_update_partitions()], [icebergr_update_sort_order()]
+#' and `identifier`.
 #'
 #' A read of the table as it is now uses its current columns, so an added
 #' column is there at once, `NA` in every row written before it. A read of an
@@ -100,40 +121,164 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #' dir.create(warehouse)
 #' catalog <- icebergr_catalog("directory", warehouse = warehouse)
 #' icebergr_create_namespace(catalog, "db")
-#' tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:2, legacy = c("a", "b")))
+#' tbl <- icebergr_write(catalog, "db.events", data.frame(cust = 1:2, legacy = c("a", "b")))
 #'
-#' tbl <- icebergr_update_schema(tbl, add = data.frame(score = double()), drop = "legacy")
+#' tbl <- icebergr_update_schema(
+#'   tbl,
+#'   add = data.frame(score = double()),
+#'   drop = "legacy",
+#'   rename = c(customer = "cust"),
+#'   types = c(customer = "long"),
+#'   doc = c(customer = "Number in the shop's register")
+#' )
 #' icebergr_schema(tbl)
-#' tbl <- icebergr_append(tbl, data.frame(id = 3L, score = 9.5))
+#' tbl <- icebergr_append(tbl, data.frame(customer = 3, score = 9.5))
 #' icebergr_collect(tbl)
 #' @export
 icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
-                                   doc = NULL, parent = NULL) {
+                                   doc = NULL, parent = NULL, rename = NULL,
+                                   move = NULL, optional = NULL, identifier = NULL) {
   tbl <- live_table(tbl)
   check_string(parent, "parent")
   drop <- check_names_chr(drop, "drop")
+  rename <- check_named_chr(rename, "rename")
+  types <- check_named_chr(types, "types")
+  doc <- check_named_chr(doc, "doc", na = TRUE)
+  move <- parse_moves(move)
+  optional <- check_names_chr(optional, "optional")
+  if (!is.null(identifier)) identifier <- check_names_chr(identifier, "identifier")
   if (!is.null(add) && !is.data.frame(add) && !inherits(add, "nanoarrow_schema")) {
     abort("`add` must be a data frame, or an Arrow schema, of the columns to add.")
   }
   if (is.data.frame(add) && !ncol(add)) {
     add <- NULL
   }
-  if (is.null(add) && !length(drop)) {
+  if (is.null(add) && !is.null(parent)) {
+    abort("`parent` is where to put the columns of `add`, which has none.")
+  }
+
+  # `types` and `doc` are for the new columns, by their own names or with that of the parent
+  # in front, and for those that the table has.
+  new <- if (is.data.frame(add)) names(add) else names(add$children)
+  own <- function(nm) {
+    if (is.null(parent)) {
+      return(nm)
+    }
+    before <- paste0(parent, ".")
+    ifelse(startsWith(nm, before), substring(nm, nchar(before) + 1L), nm)
+  }
+  is_new <- function(nm) {
+    nm <- own(nm)
+    nm %in% new | vapply(nm, function(x) any(startsWith(x, paste0(new, "."))), NA, USE.NAMES = FALSE)
+  }
+  of_new <- function(x) {
+    x <- x[is_new(names(x)) & !is.na(x)]
+    stats::setNames(x, own(names(x)))
+  }
+  overrides <- column_overrides_json(types = of_new(types), doc = of_new(doc))
+  types <- types[!is_new(names(types))]
+  doc <- doc[!is_new(names(doc))]
+
+  if (is.null(add) && is.null(identifier) &&
+    !sum(lengths(list(drop, rename, types, doc, move$column, optional)))) {
     return(tbl)
   }
-  if (is.data.frame(add)) {
-    existing <- if (is.null(parent)) rs_table_schema(tbl$ptr, NULL)$name else character()
-    clash <- intersect(names(add), setdiff(existing, drop))
-    if (length(clash)) {
-      abort(c(
-        paste0("The table already has ", paste(encodeString(clash, quote = "`"), collapse = ", "), "."),
-        i = "Drop it in the same call, or give the new column another name."
-      ))
-    }
-  }
-  overrides <- column_overrides_json(types = types, doc = doc)
+  changes <- paste0("{", paste(c(
+    if (!is.null(parent)) paste0('"parent":', json_string(parent)),
+    paste0('"drop":', json_array(json_strings(drop))),
+    paste0('"rename":', json_tuples(rename, names(rename))),
+    paste0('"types":', json_tuples(names(types), types)),
+    paste0('"doc":', json_tuples(names(doc), doc)),
+    paste0('"optional":', json_array(json_strings(optional))),
+    if (!is.null(identifier)) paste0('"identifier":', json_array(json_strings(identifier))),
+    paste0('"move":', json_tuples(move$column, move$place, move$other))
+  ), collapse = ","), "}")
   holder <- if (!is.null(add)) export_schema(add)
-  committed(tbl, rs_update_schema(tbl$ptr, holder$addr, overrides, parent, drop))
+  committed(tbl, rs_update_schema(tbl$ptr, holder$addr, overrides, changes))
+}
+
+#' `move`, taken apart: each column, where it goes, and what it is to be beside
+#' @noRd
+parse_moves <- function(x, call = rlang::caller_env()) {
+  x <- check_named_chr(x, "move", call = call)
+  place <- sub(":.*$", "", x)
+  other <- ifelse(grepl(":", x, fixed = TRUE), sub("^[^:]*:", "", x), NA_character_)
+  ok <- ifelse(is.na(other), place %in% c("first", "last"), place %in% c("before", "after") & nzchar(other))
+  if (!all(ok)) {
+    abort(
+      c(
+        paste0("Cannot read ", encodeString(x[!ok][[1L]], quote = "\""), " in `move`."),
+        i = "A place is \"first\", \"last\", \"before:x\" or \"after:x\", where x is a column."
+      ),
+      call = call
+    )
+  }
+  list(column = names(x), place = unname(place), other = unname(other))
+}
+
+#' Change what a table is partitioned by
+#'
+#' Adds and drops partition fields. Files that are there stay as they are, under the
+#' partitioning they were written with, and files written from now on have the new one. A
+#' filter skips what it can in both.
+#'
+#' @param tbl An `icebergr_table` from [icebergr_table()].
+#' @param add Partition fields to add, as in `partition_by` of [icebergr_create_table()]:
+#'   `"month(day)"`, or `c(by_month = "month(day)")` to give the field a name.
+#' @param drop Partition fields to drop, by their names in [icebergr_partitions()] or as they
+#'   are written in `add`.
+#'
+#' @return An updated `icebergr_table` handle. The handle passed in is
+#'   unchanged, so reassign it.
+#'
+#' @details
+#' Repartitioning is one commit that changes metadata only, whatever the size of the table.
+#' [icebergr_partitions()] with `all = TRUE` shows how many data files each partitioning
+#' still has.
+#'
+#' A field is named as Java names it: `day_month` for `"month(day)"`, `id_bucket_16` for
+#' `"bucket(16, id)"`, with the number in it, since the same column can be put in other
+#' buckets later. A field that an earlier partitioning of the table had is that field again.
+#'
+#' In a table of format version 1, a field that is dropped stays in the partitioning with the
+#' transform `void`, which is `NA` for every file: that version tells fields apart by their
+#' position.
+#'
+#' @examples
+#' warehouse <- tempfile("warehouse")
+#' dir.create(warehouse)
+#' catalog <- icebergr_catalog("directory", warehouse = warehouse)
+#' days <- as.Date("2026-12-01") + 0:59
+#' tbl <- icebergr_write(
+#'   catalog, "db.visits", data.frame(day = days, n = 1:60),
+#'   partition_by = "day(day)"
+#' )
+#'
+#' # A file per day is too many. A file per month will do from now on.
+#' tbl <- icebergr_update_partitions(tbl, add = "month(day)", drop = "day(day)")
+#' tbl <- icebergr_append(tbl, data.frame(day = days + 60, n = 1:60))
+#' icebergr_partitions(tbl, all = TRUE)
+#' @export
+icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
+  tbl <- live_table(tbl)
+  columns <- rs_table_schema(tbl$ptr, NULL)$name
+  add <- partition_spec_json(add, arg = "add", columns = columns, later = TRUE)
+  drop <- check_names_chr(drop, "drop")
+  if (identical(add, "[]") && !length(drop)) {
+    return(tbl)
+  }
+  current <- rs_table_partitions(tbl$ptr, FALSE)
+  frame <- environment()
+  drop <- vapply(drop, function(text) {
+    if (text %in% current$name) {
+      return(text)
+    }
+    field <- parse_partition_field(text, "", "drop", columns, call = frame)
+    at <- which(current$source_name == field$source & current$transform == field$transform)
+    if (length(at)) current$name[[at[[1L]]]] else text
+  }, "", USE.NAMES = FALSE)
+  changes <- paste0('{"add":', add, ',"drop":', json_array(json_strings(drop)), "}")
+  committed(tbl, rs_update_partitions(tbl$ptr, changes))
 }
 
 #' Expire old snapshots

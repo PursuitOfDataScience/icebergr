@@ -1,8 +1,8 @@
 # Committing a change to a table, from any of the functions that make one.
 
 # The table after `commit`, a call into Rust that changes `tbl`'s table and returns a
-# pointer to the result. It is evaluated here, between two looks at the table's
-# metadata directory.
+# pointer to the result, or `NULL` if there was nothing to change. It is evaluated here,
+# between two looks at the table's metadata directory.
 #
 # A `memory` catalog lives inside one R process. Two of them on one warehouse would
 # each commit the next version of a table, and what one of them did would be missing
@@ -17,7 +17,11 @@ committed <- function(tbl, commit, call = rlang::caller_env()) {
     # other handles: only a newer file on disk than that is another process's.
     check_no_newer_metadata(new_icebergr_table(rs_table_reload(tbl$ptr), tbl$catalog), call = call)
   }
-  out <- new_icebergr_table(commit, tbl$catalog)
+  ptr <- commit
+  if (is.null(ptr)) {
+    return(NULL)
+  }
+  out <- new_icebergr_table(ptr, tbl$catalog)
   if (guarded) check_no_fork(out, call = call)
   out
 }

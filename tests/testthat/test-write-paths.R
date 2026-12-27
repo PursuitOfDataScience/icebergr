@@ -89,14 +89,79 @@ test_that("a commit that fails removes the data files it wrote", {
   expect_equal(parquet_files(catalog), before)
 })
 
-test_that("evolve adds new columns first, as optional", {
+test_that("evolve adds new columns as optional, in the commit that adds the rows", {
   catalog <- local_directory_catalog()
   tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))
   expect_error(icebergr_append(tbl, data.frame(id = 2L, note = "x")), "evolve = TRUE")
+  before <- nrow(icebergr_metadata_log(tbl))
   tbl <- icebergr_append(tbl, data.frame(id = 2L, note = "x"), evolve = TRUE)
+  expect_equal(nrow(icebergr_metadata_log(tbl)), before + 1L)
   expect_equal(icebergr_schema(tbl)$name, c("id", "note"))
   got <- icebergr_collect(tbl)
   expect_equal(got$note[order(got$id)], c(NA, "x"))
+  # The new snapshot has the new columns, and the one before does not.
+  history <- icebergr_snapshots(tbl)$snapshot_id
+  expect_equal(icebergr_schema(tbl, history[[2]])$name, c("id", "note"))
+  expect_equal(icebergr_schema(tbl, history[[1]])$name, "id")
+})
+
+test_that("an append that fails or has no rows leaves the columns as they were", {
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))
+  files <- list.files(catalog$warehouse, recursive = TRUE)
+  expect_error(icebergr_append(tbl, data.frame(id = 3e9, note = "x"), evolve = TRUE), "cannot hold 3000000000")
+  expect_error(icebergr_append(tbl, data.frame(note = "x"), evolve = TRUE), "missing column \"id\"")
+  expect_error(icebergr_append(tbl, data.frame(id = 2L, `_pos` = 1, check.names = FALSE), evolve = TRUE), "_pos")
+  expect_warning(
+    same <- icebergr_append(tbl, data.frame(id = integer(), note = character()), evolve = TRUE),
+    "no rows",
+    class = "icebergr_no_rows"
+  )
+  expect_identical(same, tbl)
+  expect_equal(list.files(catalog$warehouse, recursive = TRUE), files)
+  expect_equal(icebergr_schema(icebergr_reload(tbl))$name, "id")
+})
+
+test_that("evolve takes the table as it is by then, and the other columns as they were opened", {
+  catalog <- local_directory_catalog()
+  opened <- icebergr_write(catalog, "db.t", data.frame(id = 1L, a = "x"))
+  now <- icebergr_update_schema(opened, add = data.frame(b = double(), c = integer()), rename = c(z = "a"))
+  # `b` is there by now, `c` is not in the data, and `a` is called z.
+  tbl <- icebergr_append(opened, data.frame(id = 2L, a = "y", b = 1L, d = TRUE), evolve = TRUE)
+  expect_equal(icebergr_schema(tbl)$name, c("id", "z", "b", "c", "d"))
+  got <- icebergr_collect(icebergr_scan(tbl, filter = id == 2L))
+  expect_equal(as.data.frame(got), data.frame(id = 2L, z = "y", b = 1, c = NA_integer_, d = TRUE))
+  # A new column whose name one of the table's has by now cannot be told from that.
+  icebergr_update_schema(tbl, rename = c(new = "z"))
+  expect_error(
+    icebergr_append(tbl, data.frame(id = 3L, z = "y", b = 1, c = 1L, d = TRUE, new = 1), evolve = TRUE),
+    "changed the table's columns",
+    class = "icebergr_concurrent_commit"
+  )
+})
+
+test_that("a table that icebergr_write() makes is gone again when its rows cannot be added", {
+  for (catalog in list(local_directory_catalog(), local_catalog())) {
+    expect_error(icebergr_write(catalog, "db.t", data.frame(day = as.Date(Inf))), "infinite date")
+    expect_error(
+      icebergr_write(catalog, "db.t", data.frame(id = c("1", "x")), types = c(id = "int")), "cannot hold"
+    )
+    expect_false(icebergr_table_exists(catalog, "db.t"))
+    expect_equal(list.files(catalog$warehouse, "[.]", recursive = TRUE), character())
+    # So the same call can be made again.
+    tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:2), mode = "create")
+    expect_error(icebergr_write(catalog, "db.t", data.frame(id = 3e9)), "cannot hold")
+    expect_equal(nrow(icebergr_collect(icebergr_table(catalog, "db.t"))), 2L)
+  }
+})
+
+test_that("a table that icebergr_write() makes stays when it may have the rows", {
+  catalog <- local_directory_catalog()
+  testthat::local_mocked_bindings(
+    rs_table_append = function(...) abort("No answer.", class = c("icebergr_commit_unknown", "icebergr_error"))
+  )
+  expect_error(icebergr_write(catalog, "db.t", data.frame(id = 1L)), "No answer", class = "icebergr_commit_unknown")
+  expect_true(icebergr_table_exists(catalog, "db.t"))
 })
 
 test_that("each snapshot records which engine wrote it, unless told otherwise", {
@@ -116,6 +181,7 @@ memory_table <- function(env = parent.frame()) {
   catalog <- local_namespace(env = env)
   data <- data.frame(id = 1:3)
   tbl <- icebergr_append(icebergr_create_table(catalog, "db.t", data, format_version = 1), data)
+  tbl <- icebergr_append(tbl, data)
   meta <- dirname(tbl$metadata_location)
   list(
     tbl = tbl,
@@ -144,8 +210,10 @@ test_that("a memory catalog refuses every change on top of another process's ver
 
 test_that("a memory catalog reports a version that two processes made, whatever the change", {
   bindings <- c(
-    append = "rs_table_append", properties = "rs_update_properties", schema = "rs_update_schema",
-    sort_order = "rs_replace_sort_order", expire = "rs_expire_snapshots", upgrade = "rs_upgrade_format"
+    append = "rs_table_append", evolve = "rs_table_append", properties = "rs_update_properties",
+    schema = "rs_update_schema", partitions = "rs_update_partitions",
+    sort_order = "rs_replace_sort_order", tag = "rs_set_ref", rollback = "rs_rollback",
+    expire = "rs_expire_snapshots", upgrade = "rs_upgrade_format"
   )
   changes <- table_changes(data.frame(id = 4L))
   expect_setequal(names(bindings), names(changes))

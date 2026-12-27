@@ -259,7 +259,7 @@ pub struct ColumnOverride {
     pub doc: Option<String>,
 }
 
-fn parse_json<'a, T: Deserialize<'a>>(json: &'a str, what: &str) -> RResult<T> {
+pub fn parse_json<'a, T: Deserialize<'a>>(json: &'a str, what: &str) -> RResult<T> {
     serde_json::from_str(json)
         .map_err(|e| ctx(&format!("internal error: could not read the {what}"), e))
 }
@@ -505,13 +505,8 @@ fn source_id(schema: &Schema, name: &str, what: &str) -> RResult<i32> {
     match schema.as_struct().field_by_name(name) {
         Some(f) => Ok(f.id),
         None => {
-            let mut have: Vec<&str> = schema
-                .as_struct()
-                .fields()
-                .iter()
-                .map(|f| f.name.as_str())
-                .collect();
-            have.sort_unstable();
+            let fields = schema.as_struct().fields().iter();
+            let have: Vec<&str> = fields.map(|f| f.name.as_str()).collect();
             Err(RError::new(format!(
                 "cannot {what} by {name:?}: the table has no such column.\nColumns are: {}",
                 have.join(", ")
@@ -520,7 +515,7 @@ fn source_id(schema: &Schema, name: &str, what: &str) -> RResult<i32> {
     }
 }
 
-pub fn parse_transform(spelling: &str) -> RResult<Transform> {
+fn parse_transform(spelling: &str) -> RResult<Transform> {
     let t = Transform::from_str(spelling)
         .map_err(|e| ctx(&format!("{spelling:?} is not a partition transform"), e))?;
     if matches!(t, Transform::Unknown) {
@@ -531,6 +526,36 @@ pub fn parse_transform(spelling: &str) -> RResult<Transform> {
     Ok(t)
 }
 
+/// A partition field as `partition_by` takes it.
+pub fn partition_label(transform: &Transform, source: &str) -> String {
+    match transform {
+        Transform::Identity => source.to_string(),
+        Transform::Bucket(n) => format!("bucket({n}, {source})"),
+        Transform::Truncate(width) => format!("truncate({width}, {source})"),
+        other => format!("{other}({source})"),
+    }
+}
+
+/// The id of the column `source` and the transform that `spelling` says, if it applies to it.
+pub fn partition_source(
+    schema: &Schema,
+    source: &str,
+    spelling: &str,
+) -> RResult<(i32, Transform)> {
+    let id = source_id(schema, source, "partition")?;
+    let transform = parse_transform(spelling)?;
+    if let Some(field) = schema.field_by_id(id)
+        && transform.result_type(&field.field_type).is_err()
+    {
+        return Err(RError::new(format!(
+            "cannot partition {source:?} by {spelling}: that transform does not apply to a {} \
+             column",
+            type_label(&field.field_type)
+        )));
+    }
+    Ok((id, transform))
+}
+
 /// Build the unbound partition spec R described, against `schema`.
 pub fn partition_spec(
     schema: &Schema,
@@ -538,19 +563,7 @@ pub fn partition_spec(
 ) -> RResult<UnboundPartitionSpec> {
     let mut builder = UnboundPartitionSpec::builder();
     for f in fields {
-        let id = source_id(schema, &f.source, "partition")?;
-        let transform = parse_transform(&f.transform)?;
-        let source_type = schema.field_by_id(id).map(|s| (*s.field_type).clone());
-        if let Some(ty) = &source_type
-            && transform.result_type(ty).is_err()
-        {
-            return Err(RError::new(format!(
-                "cannot partition {:?} by {}: that transform does not apply to a {} column",
-                f.source,
-                f.transform,
-                type_label(ty)
-            )));
-        }
+        let (id, transform) = partition_source(schema, &f.source, &f.transform)?;
         builder = UnboundPartitionField::builder()
             .source_ids(vec![id])
             .name(f.name.clone())
@@ -604,18 +617,13 @@ pub fn format_version(v: i32) -> RResult<FormatVersion> {
     }
 }
 
-/// Refuse a new column with a name that Iceberg has for a column of metadata, such as
+/// That a column cannot have this name, which Iceberg has for a column of metadata, such as
 /// `_file`. Spark does not read a table with one, and says so only when it is read.
-pub fn refuse_metadata_names(new: &Schema) -> RResult<()> {
-    let fields = new.as_struct().fields().iter();
-    let mut names = fields.map(|field| field.name.as_str());
-    match names.find(|name| is_metadata_column_name(name)) {
-        Some(name) => Err(RError::new(format!(
-            "a column cannot be called {name:?}: Iceberg keeps that name for metadata, and other \
-             engines refuse to read a table that uses it."
-        ))),
-        None => Ok(()),
-    }
+pub fn metadata_name(name: &str) -> RError {
+    RError::new(format!(
+        "a column cannot be called {name:?}: Iceberg keeps that name for metadata, and other \
+         engines refuse to read a table that uses it."
+    ))
 }
 
 /// Create a table whose schema is taken from an Arrow schema exported by R.
@@ -642,7 +650,10 @@ fn rs_create_table(
     let overrides: HashMap<String, ColumnOverride> = parse_json(overrides_json, "column types")?;
     let version = format_version(version)?;
     let schema = iceberg_schema(&arrow_schema, &overrides, version)?;
-    refuse_metadata_names(&schema)?;
+    let mut names = schema.as_struct().fields().iter().map(|f| f.name.as_str());
+    if let Some(name) = names.find(|name| is_metadata_column_name(name)) {
+        return Err(metadata_name(name));
+    }
 
     let partition_fields: Vec<PartitionFieldSpec> = parse_json(partition_json, "partition spec")?;
     let sort_fields: Vec<SortFieldSpec> = parse_json(sort_json, "sort order")?;
@@ -757,6 +768,8 @@ fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> R
     let names: Vec<String> = fields.iter().map(|f| f.name.clone()).collect();
     let types: Vec<String> = fields.iter().map(|f| type_label(&f.field_type)).collect();
     let required: Vec<bool> = fields.iter().map(|f| f.required).collect();
+    let identifiers: Vec<i32> = schema.identifier_field_ids().collect();
+    let identifier: Vec<bool> = fields.iter().map(|f| identifiers.contains(&f.id)).collect();
     let docs: Vec<Rstr> = fields
         .iter()
         .map(|f| match &f.doc {
@@ -773,6 +786,7 @@ fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> R
         name = names,
         field_type = types,
         required = required,
+        identifier = identifier,
         doc = docs
     ))
 }

@@ -15,11 +15,11 @@
 #' partition, sort order, reference and file inspection, reads with predicate
 #' and projection pushdown, snapshot and branch time travel, Arrow streams out,
 #' partitioned appends that honour the table's write properties, and
-#' metadata-only maintenance: properties, adding and dropping columns, snapshot
-#' expiry, format upgrades and sort orders. Overwrites, row-level deletes,
-#' MERGE and partition evolution need transaction actions `iceberg-rust` does
-#' not have yet. [icebergr_spec_support()] reports the full matrix for your
-#' specific build.
+#' metadata-only maintenance: properties, columns, partitioning, tags, branches,
+#' rollback, snapshot expiry, format upgrades and sort orders. Overwrites,
+#' row-level deletes and MERGE need transaction actions `iceberg-rust` does not
+#' have yet. [icebergr_spec_support()] reports the full matrix for your specific
+#' build.
 #'
 #' @section Credentials:
 #' Credentials are read from environment variables and are never accepted as

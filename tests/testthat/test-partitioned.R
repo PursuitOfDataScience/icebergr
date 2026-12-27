@@ -188,7 +188,7 @@ test_that("partition fields are named as Java names them, and say so when a name
   both <- data.frame(a.b = 1:2, a.b_bucket = 3:4)
   expect_error(
     icebergr_create_table(catalog, "db.t", both, partition_by = "bucket(2, a.b)"),
-    "the name of another column"
+    "the name of a column"
   )
   expect_error(
     icebergr_create_table(catalog, "db.t", both, partition_by = c("a.b", a.b = "a.b_bucket")),
@@ -257,4 +257,101 @@ test_that("filters on times before 1970 agree with R, whatever the partitioning"
       }
     }
   }
+})
+
+test_that("a table is partitioned in another way from now on, and filters find all rows", {
+  catalog <- local_directory_catalog()
+  data <- data.frame(
+    id = 1:40, day = as.Date("2025-12-20") + 0:39, code = rep(c("aa1", "ab2", "b3", NA), 10)
+  )
+  part <- split(data, rep(1:5, each = 8))
+  for (version in 1:2) {
+    tbl <- icebergr_write(catalog, paste0("db.v", version), part[[1]],
+      partition_by = c("day(day)", "code"), format_version = version
+    )
+    tbl <- icebergr_update_partitions(tbl, add = "month(day)", drop = "day(day)")
+    tbl <- icebergr_append(tbl, part[[2]])
+    tbl <- icebergr_update_partitions(tbl,
+      add = c("bucket(4, id)", "truncate(1, code)"), drop = c("code", "month(day)")
+    )
+    tbl <- icebergr_append(tbl, part[[3]])
+    tbl <- icebergr_update_partitions(tbl, drop = c("id_bucket_4", "code_trunc_1"))
+    expect_output(print(tbl), "partitioned by: <unpartitioned>", fixed = TRUE)
+    expect_equal(summary(tbl)$partitioned_by, character())
+    tbl <- icebergr_append(tbl, part[[4]])
+    tbl <- icebergr_update_partitions(tbl, add = "code")
+    tbl <- icebergr_append(tbl, part[[5]])
+
+    expect_equal(summary(tbl)$partitioned_by, "identity(code)")
+    live <- subset(icebergr_partitions(tbl), transform != "void")
+    expect_equal(live$name, "code")
+    # In format version 2 it is the field that the table had at first.
+    expect_equal(live$field_id, if (version == 1) 1005L else 1001L)
+    counts <- unique(icebergr_partitions(tbl, all = TRUE)[c("spec_id", "data_files")])
+    files <- icebergr_files(tbl)
+    expect_equal(counts$data_files, as.vector(table(files$spec_id)[as.character(counts$spec_id)]))
+    expect_equal(sum(files$record_count), 40)
+
+    expect_filters_agree(tbl, data, rlang::exprs(
+      day == as.Date("2025-12-22"), day < as.Date("2025-12-31"), day >= as.Date("2026-01-10"),
+      day != as.Date("2026-01-01"), day %in% as.Date(c("2025-12-20", "2026-01-05", "2026-01-28")),
+      code == "aa1", code != "aa1", startsWith(code, "a"), is.na(code), !is.na(code),
+      id == 20, id %in% c(1, 9, 17, 25, 33), code == "b3" & day > as.Date("2026-01-01"),
+      code == "b3" | id < 4
+    ))
+    # Whatever a file is partitioned by, a filter on that skips it.
+    planned <- function(...) nrow(icebergr_scan_plan(icebergr_scan(tbl, ...)))
+    expect_equal(planned(filter = day == as.Date("2025-12-22")), 1L)
+    expect_equal(planned(filter = day == as.Date("2025-12-29")), 1L)
+    expect_lt(planned(filter = code == "b3"), nrow(files) / 2)
+    expect_equal(nrow(icebergr_check(tbl)), 0L)
+  }
+  said <- paste(utils::capture.output(print(tbl)), collapse = "\n")
+  expect_match(said, "  partitioned by: identity(code)\n    8 files are by day(day), identity(code)\n", fixed = TRUE)
+  expect_match(said, "files are by bucket(4, id), truncate(1, code)\n    1 file is unpartitioned", fixed = TRUE)
+})
+
+test_that("a change of the partitioning is one that Iceberg can make, or says what is wrong", {
+  catalog <- local_directory_catalog()
+  data <- transform(iris[1:4, ], Species = as.character(Species), at = as.Date("2026-01-01"))
+  tbl <- icebergr_write(catalog, "db.iris", data, partition_by = "Petal.Width")
+  expect_error(icebergr_update_partitions(tbl, drop = "month(at)"), "Its partition fields are: Petal.Width")
+  expect_error(icebergr_update_partitions(tbl, drop = "nope("), "no such partition field|Cannot read")
+  expect_error(icebergr_update_partitions(tbl, add = "Petal.Width"), "already partitioned by Petal.Width")
+  expect_error(icebergr_update_partitions(tbl, add = "nope"), "no such column")
+  expect_error(icebergr_update_partitions(tbl, add = "day(Species)"), "does not apply to a string column")
+  expect_error(icebergr_update_partitions(tbl, add = c(Species = "day(at)")), "the name of a column")
+  expect_error(
+    icebergr_update_partitions(tbl, add = c(Petal.Width = "truncate(1, Petal.Width)"), drop = "Petal.Width"),
+    "the name of a column"
+  )
+  expect_error(icebergr_update_partitions(tbl, add = c("day(at)", "days(at)")), "more than one partition field")
+  # Nothing is asked for, or nothing changes.
+  expect_identical(icebergr_update_partitions(tbl), tbl)
+  same <- icebergr_update_partitions(tbl, add = "Petal.Width", drop = "Petal.Width")
+  expect_equal(same$metadata_location, tbl$metadata_location)
+
+  # As it is written, or by its name.
+  tbl <- icebergr_update_partitions(tbl, add = c("truncate(1, Species)", when = "day(at)"), drop = "identity(Petal.Width)")
+  expect_equal(icebergr_partitions(tbl)$name, c("Species_trunc_1", "when"))
+  tbl <- icebergr_update_partitions(tbl, drop = c("when", "truncate(1, Species)"))
+  expect_equal(nrow(icebergr_partitions(tbl)), 0L)
+  # The column is free to go now.
+  tbl <- icebergr_update_schema(tbl, drop = c("Petal.Width", "at"))
+  expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = Species == "setosa"))), 4L)
+})
+
+test_that("rows go where the table is partitioned when they were read, whoever changed it since", {
+  catalog <- local_directory_catalog()
+  opened <- icebergr_write(catalog, "db.t", data.frame(id = 1:2, x = c("a", "b")), partition_by = "x")
+  now <- icebergr_update_partitions(opened, add = "bucket(2, id)", drop = "x")
+  tbl <- icebergr_append(opened, data.frame(id = 3:4, x = c("a", "b")))
+  expect_equal(icebergr_partitions(tbl)$name, "id_bucket_2")
+  expect_equal(unique(icebergr_files(tbl)$spec_id), 0L)
+  expect_equal(sort(icebergr_collect(icebergr_scan(tbl, filter = x == "a"))$id), c(1L, 3L))
+  # The files have no place once their column is gone.
+  icebergr_update_schema(tbl, drop = "x")
+  files <- parquet_files(catalog)
+  expect_error(icebergr_append(opened, data.frame(id = 5:6, x = c("a", "b"))), "dropped a column that the rows were partitioned by")
+  expect_equal(parquet_files(catalog), files)
 })

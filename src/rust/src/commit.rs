@@ -301,9 +301,7 @@ fn shows(update: &TableUpdate, all: &[TableUpdate], table: &TableMetadata) -> Op
         TableUpdate::SetSnapshotRef {
             ref_name,
             reference,
-        } => table
-            .snapshot_for_ref(ref_name)
-            .is_some_and(|s| s.snapshot_id() == reference.snapshot_id),
+        } => table.refs().get(ref_name) == Some(reference),
         TableUpdate::RemoveSnapshotRef { ref_name } => table.snapshot_for_ref(ref_name).is_none(),
         TableUpdate::RemoveSnapshots { snapshot_ids } => snapshot_ids
             .iter()
@@ -441,12 +439,33 @@ impl Catalog for Careful<'_> {
     }
 }
 
-/// Refuse to work on a table that was dropped and created again since `tbl` was
-/// opened. A commit does this itself; ask first when there is work before it.
-pub fn check_same_table(tbl: &RTable, what: &str) -> RResult<()> {
+/// The table as it is now, or an error if it was dropped and created again since `tbl` was
+/// opened. A commit looks for that itself; ask first when there is work before it.
+pub fn same_table(tbl: &RTable, what: &str) -> RResult<Table> {
     let careful = Careful::new(tbl);
-    block_on(careful.load_table(careful.ident)).map_err(|e| ctx(what, e))?;
-    Ok(())
+    block_on(careful.load_table(careful.ident)).map_err(|e| ctx(what, e))
+}
+
+/// Drop the table that was made for rows which could then not be added, if it is still as it
+/// was made. Returns whether it is there without them.
+#[extendr]
+fn rs_undo_create(tbl: ExternalPtr<RTable>) -> bool {
+    let ident = tbl.table.identifier();
+    match same_table(&tbl, "could not look at the table") {
+        Ok(now) if now.metadata_location() == tbl.table.metadata_location() => {
+            // A server need not allow a purge.
+            block_on(tbl.catalog.purge_table(ident)).is_err()
+                && block_on(tbl.catalog.drop_table(ident)).is_err()
+        }
+        // It has the rows after all, or somebody else's.
+        Ok(_) => false,
+        Err(e) => !matches!(e.kind(), Kind::NotFound | Kind::Conflict),
+    }
+}
+
+extendr_module! {
+    mod commit;
+    fn rs_undo_create;
 }
 
 /// Files that exist only for a commit which has not been made yet.

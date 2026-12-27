@@ -61,7 +61,68 @@ test_that("a table that was changed after its first rows reads the same elsewher
   # A struct that is null is one null, not a struct of them.
   tables$db.grown$place <- ifelse(is.na(tables$db.grown$lat), NA, "{lat: 1.5}")
   tables$db.grown$lat <- NULL
-  expect_engines_agree(catalog$warehouse, tables)
+
+  # Columns that are renamed, widened and moved, in files from before and after.
+  for (version in 1:2) {
+    name <- paste0("db.reshaped_v", version)
+    first <- tibble::tibble(
+      cust = 1:3, x = c(0.5, NA, 2), amount = c("1.25", NA, "-3.50"), Petal.Width = c("a", "b", NA),
+      s = tibble::tibble(a = 1:3, b = c("p", "q", "r"))
+    )
+    tbl <- icebergr_write(catalog, name, first,
+      types = c(x = "float", amount = "decimal(6, 2)"), format_version = version, sort_by = "cust"
+    )
+    tbl <- icebergr_update_schema(tbl,
+      rename = c(customer = "cust", width = "Petal.Width", s.first = "s.a"),
+      types = c(customer = "long", x = "double", amount = "decimal(20, 2)", s.first = "long"),
+      move = c(width = "first", s.b = "first"), doc = c(customer = "a number"), add = data.frame(z = 1L)
+    )
+    tbl <- icebergr_append(tbl, tibble::tibble(
+      width = "c", customer = 2^40, x = 0.1, amount = "123456789012.25",
+      s = tibble::tibble(b = "t", first = 2^41), z = 7L
+    ))
+    tables[[name]] <- tibble::tibble(
+      width = c("a", "b", NA, "c"), customer = c("1", "2", "3", "1099511627776"), x = c(0.5, NA, 2, 0.1),
+      amount = c("1.25", NA, "-3.50", "123456789012.25"),
+      s = sprintf("{b: %s, first: %s}", c("p", "q", "r", "t"), c("1", "2", "3", "2199023255552")),
+      z = c(NA, NA, NA, 7L)
+    )
+
+    # Files with four ways to be partitioned, one of them not at all.
+    name <- paste0("db.repartitioned_v", version)
+    data <- data.frame(id = 1:16, day = as.Date("2026-01-20") + 0:15, g = rep(c("aa", "ab", "b", NA), 4))
+    part <- split(data, rep(1:4, each = 4))
+    tbl <- icebergr_write(catalog, name, part[[1]], partition_by = c("day(day)", "g"), format_version = version)
+    tbl <- icebergr_update_partitions(tbl, add = c("month(day)", "bucket(4, id)"), drop = "day(day)")
+    tbl <- icebergr_append(tbl, part[[2]])
+    tbl <- icebergr_update_partitions(tbl, drop = icebergr_partitions(tbl)$name[icebergr_partitions(tbl)$transform != "void"])
+    tbl <- icebergr_append(tbl, part[[3]])
+    tbl <- icebergr_update_partitions(tbl, add = c("truncate(1, g)", "day(day)"))
+    tbl <- icebergr_append(tbl, part[[4]])
+    tables[[name]] <- data
+    # And a column that partitioned it is gone.
+    if (version == 2) {
+      name <- "db.without_its_partition"
+      tbl <- icebergr_write(catalog, name, part[[1]], partition_by = "g")
+      tbl <- icebergr_update_schema(icebergr_update_partitions(tbl, drop = "g"), drop = "g")
+      icebergr_append(tbl, part[[2]][c("id", "day")])
+      tables[[name]] <- data[1:8, c("id", "day")]
+    }
+  }
+
+  # A state that was gone back to, and what was added to that.
+  tbl <- icebergr_write(catalog, "db.back", data.frame(id = 1:2))
+  first <- icebergr_snapshots(tbl)$snapshot_id
+  tbl <- icebergr_create_tag(tbl, "first", keep_for = as.difftime(100, units = "days"))
+  tbl <- icebergr_create_branch(tbl, "audit", keep_snapshots = 3)
+  tbl <- icebergr_append(tbl, data.frame(id = 3L))
+  tbl <- icebergr_append(icebergr_rollback(tbl, first), data.frame(id = 4L))
+  tables$db.back <- data.frame(id = c(1:2, 4L))
+
+  # In format version 1 a field that is dropped has the type of its column from then on, a
+  # date where the months before it were numbers. DuckDB takes a field's type from the last
+  # manifest, and reads such a table or not by the order of its manifests.
+  expect_engines_agree(catalog$warehouse, tables, skip = list(db.repartitioned_v1 = "DuckDB"))
 })
 
 test_that("the table's settings are those of its Parquet files", {

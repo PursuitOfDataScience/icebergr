@@ -33,8 +33,6 @@ test_that("the things this version deliberately omits are marked unsupported", {
 
   expect_true("MERGE / upsert" %in% unsupported)
   expect_true("Row-level deletes (write)" %in% unsupported)
-  expect_true("Rename, retype or reorder columns" %in% unsupported)
-  expect_true("Partition evolution" %in% unsupported)
   expect_true("Compaction / maintenance" %in% unsupported)
   expect_true("Orphan file removal" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
@@ -54,7 +52,6 @@ test_that("an upstream gap is not reported as our scope choice", {
   # have helped.
   expect_match(reason_for("Overwrite writes"), "iceberg-rust")
   expect_match(reason_for("Compaction / maintenance"), "rewrite action")
-  expect_match(reason_for("Partition evolution"), "iceberg-rust")
 
   # And the converse: orphan file removal is possible with what upstream has,
   # so that one really is our scope.
@@ -84,6 +81,10 @@ test_that("the core reads and writes are marked supported", {
   expect_true("Append to a partitioned table" %in% supported)
   expect_true("Directory catalog" %in% supported)
   expect_true("Snapshot expiry" %in% supported)
+  expect_true("Rename, retype or reorder columns" %in% supported)
+  expect_true("Partition evolution" %in% supported)
+  expect_true("Manage branches and tags" %in% supported)
+  expect_true("Rollback" %in% supported)
 })
 
 test_that("build-dependent features resolve to TRUE or FALSE, never NA", {

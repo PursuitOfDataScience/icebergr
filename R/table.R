@@ -209,15 +209,16 @@ icebergr_properties <- function(tbl) {
 #'   the current one. A character id from [icebergr_snapshots()].
 #'
 #' @return A tibble with one row per top-level field: `field_id`, `name`,
-#'   `type` (the Iceberg type), `required` and `doc`.
+#'   `type` (the Iceberg type), `required`, `identifier` (whether it is one of the
+#'   columns that identify a row) and `doc`.
 #'
 #' @details
-#' Iceberg records a schema per snapshot, so a table whose columns were changed
-#' by another engine has more than one. `snapshot_id` is how the earlier one is
-#' read, and it is also what [icebergr_scan()] resolves `filter` and `select`
-#' against when it is given a `snapshot_id` or an `as_of`: a column that has
-#' since been renamed or dropped is still nameable as of the snapshot that had
-#' it.
+#' Iceberg records a schema per snapshot, so a table whose columns were changed, by
+#' [icebergr_update_schema()] or another engine, has more than one. `snapshot_id` is
+#' how the earlier one is read, and it is also what [icebergr_scan()] resolves
+#' `filter` and `select` against when it is given a `snapshot_id` or an `as_of`: a
+#' column that has since been renamed or dropped is still nameable as of the snapshot
+#' that had it.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -237,6 +238,7 @@ icebergr_schema <- function(tbl, snapshot_id = NULL) {
     name = raw$name,
     type = raw$field_type,
     required = raw$required,
+    identifier = raw$identifier,
     doc = raw$doc
   )
 }
@@ -244,16 +246,17 @@ icebergr_schema <- function(tbl, snapshot_id = NULL) {
 #' The partition specification of an Iceberg table
 #'
 #' @param tbl An `icebergr_table` from [icebergr_table()].
-#' @param all Report every partition spec the table has had, not only the
-#'   current one. A table whose partitioning was changed by another engine keeps
-#'   its old specs, and the files written under them.
+#' @param all Report every partitioning the table has had, not only the current one,
+#'   with the number of data files that each still has. Files keep the partitioning they
+#'   were written with when it changes.
 #'
 #' @return A tibble with one row per partition field: `spec_id`, `field_id`,
-#'   `name`, `transform`, `source_id`, `source_name` and `is_default`. An
-#'   unpartitioned table returns zero rows.
+#'   `name`, `transform`, `source_id`, `source_name` and `is_default`. With `all = TRUE`
+#'   also `data_files`, which counts those of the whole spec. A partitioning without
+#'   fields has no row, so an unpartitioned table returns zero rows.
 #'
 #' @seealso [icebergr_create_table()]'s `partition_by` to create a partitioned
-#'   table.
+#'   table, and [icebergr_update_partitions()] to change what it is partitioned by.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -270,7 +273,49 @@ icebergr_schema <- function(tbl, snapshot_id = NULL) {
 icebergr_partitions <- function(tbl, all = FALSE) {
   tbl <- live_table(tbl)
   check_bool(all, "all")
-  as_result_tbl(rs_table_partitions(tbl$ptr, all))
+  out <- as_result_tbl(rs_table_partitions(tbl$ptr, all))
+  if (all) {
+    files <- rs_table_spec_files(tbl$ptr)
+    out$data_files <- files$data_files[match(out$spec_id, files$spec_id)]
+    out$data_files[is.na(out$data_files)] <- 0
+  }
+  out
+}
+
+#' The fields of each partitioning as `partition_by` takes them, by the id of its spec
+#'
+#' A `void` field is what a table of format version 1 keeps of one that was dropped.
+#' @noRd
+partitionings <- function(partitions) {
+  live <- partitions$transform != "void"
+  # Iceberg writes `bucket[16]` and `truncate[4]`.
+  number <- sub("^.*\\[(.*)\\]$", "\\1, ", partitions$transform)
+  number[!grepl("[", partitions$transform, fixed = TRUE)] <- ""
+  fields <- paste0(sub("\\[.*$", "", partitions$transform), "(", number, partitions$source_name, ")")
+  split(fields[live], partitions$spec_id[live])
+}
+
+#' The data files with another partitioning than the table has now, a line for each
+#'
+#' The manifest list is read only if the table has had more than one.
+#' @noRd
+older_partitionings <- function(tbl) {
+  partitions <- rs_table_partitions(tbl$ptr, TRUE)
+  if (all(partitions$is_default & partitions$spec_id == 0L)) {
+    return(character())
+  }
+  # The table prints whether its storage answers or not.
+  files <- tryCatch(rs_table_spec_files(tbl$ptr), error = function(e) NULL)
+  by <- partitionings(partitions)
+  vapply(which(!files$is_default), function(i) {
+    n <- files$data_files[[i]]
+    fields <- by[[as.character(files$spec_id[[i]])]]
+    paste(
+      format(n, big.mark = ",", decimal.mark = ".", scientific = FALSE),
+      if (n == 1) "file is" else "files are",
+      if (is.null(fields)) "unpartitioned" else paste("by", paste(fields, collapse = ", "))
+    )
+  }, "")
 }
 
 #' The sort order of an Iceberg table
@@ -317,9 +362,9 @@ icebergr_sort_order <- function(tbl) {
 #'   where the table's defaults apply).
 #'
 #' @details
-#' Read any reference with `icebergr_scan(tbl, ref = "name")`. Creating and
-#' moving references needs transaction actions `iceberg-rust` does not have yet;
-#' tables whose branches and tags another engine manages read normally.
+#' Read any reference with `icebergr_scan(tbl, ref = "name")`. [icebergr_create_tag()] and
+#' [icebergr_create_branch()] make them, [icebergr_drop_ref()] drops them, and
+#' [icebergr_rollback()] moves `main`.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -592,12 +637,11 @@ print.icebergr_table <- function(x, ...) {
     }
   }
 
-  if (length(partitions$name)) {
-    cat("  partitioned by: ",
-      paste0(partitions$transform, "(", partitions$source_name, ")", collapse = ", "),
-      "\n",
-      sep = ""
-    )
+  by <- unlist(partitionings(partitions))
+  older <- older_partitionings(x)
+  if (length(by) || length(older)) {
+    cat("  partitioned by: ", if (length(by)) paste(by, collapse = ", ") else "<unpartitioned>", "\n", sep = "")
+    cat(sprintf("    %s\n", older), sep = "")
   }
   if (length(sort$source_name)) {
     cat("  sorted by: ",
@@ -648,11 +692,7 @@ summary.icebergr_table <- function(object, ...) {
       data_files = summary_number(summary, "total-data-files"),
       delete_files = summary_number(summary, "total-delete-files"),
       total_size_bytes = summary_number(summary, "total-files-size"),
-      partitioned_by = if (length(partitions$name)) {
-        paste0(partitions$transform, "(", partitions$source_name, ")")
-      } else {
-        character()
-      },
+      partitioned_by = as.character(unlist(partitionings(partitions))),
       sorted_by = if (length(sort$source_name)) paste(sort$source_name, sort$direction) else character(),
       properties = length(rs_table_properties(tbl$ptr)$name),
       last_updated = as.POSIXct(updated[[length(updated)]] / 1000, origin = "1970-01-01", tz = "UTC")

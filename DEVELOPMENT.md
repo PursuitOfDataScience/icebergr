@@ -259,6 +259,7 @@ as soon as upstream has it.
 | `ebb246a6` | Gives the error of an equality delete file that cannot be read to every reader that waits for it, instead of panicking | |
 | `3eb62697` | Removes two functions that the commits above leave unused | |
 | `29b3a20d` | Reads a file with very long values in smaller batches, where a batch would hold more text than its offsets can address | |
+| `6419aa7d` | Adds a transaction action for updates that the caller makes, so that a change of the columns and the rows that need it are one commit | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

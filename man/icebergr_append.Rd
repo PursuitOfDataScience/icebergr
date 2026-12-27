@@ -42,9 +42,8 @@ which holds an open file while the append runs. An append that would exceed
 it is refused before it commits, and its files are removed.}
 
 \item{evolve}{Whether \code{data} may bring columns the table does not have. With
-\code{TRUE}, they are first added to the table as optional columns with
-\code{\link[=icebergr_update_schema]{icebergr_update_schema()}}, in a commit of their own, and the append
-follows. With \code{FALSE} (the default), an unknown column is an error.}
+\code{TRUE}, they join the table as optional columns, in the same commit as the rows.
+With \code{FALSE} (the default), an unknown column is an error.}
 
 \item{cast}{What becomes of a value that the table's type cannot hold as it is:
 \code{"exact"} (the default) refuses the append, \code{"lossy"} cuts off what does not

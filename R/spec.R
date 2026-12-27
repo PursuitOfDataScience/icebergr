@@ -21,14 +21,21 @@ others_table_properties <- paste0(
 )
 
 #' A named character vector argument, checked; `NULL` becomes an empty one
+#'
+#' With `na = TRUE` a value may be missing.
 #' @noRd
-check_named_chr <- function(x, arg, call = rlang::caller_env()) {
+check_named_chr <- function(x, arg, na = FALSE, call = rlang::caller_env()) {
   if (is.null(x) || !length(x)) {
     return(structure(character(), names = character()))
   }
+  # `NA` alone is a logical.
+  if (na && is.logical(x) && all(is.na(x))) storage.mode(x) <- "character"
   if (!is.character(x) || is.null(names(x)) || anyNA(names(x)) ||
-    any(!nzchar(names(x))) || anyNA(x)) {
-    abort(paste0("`", arg, "` must be a fully named character vector without NAs."), call = call)
+    any(!nzchar(names(x))) || (!na && anyNA(x))) {
+    abort(
+      paste0("`", arg, "` must be a fully named character vector", if (!na) " without NAs", "."),
+      call = call
+    )
   }
   repeated <- unique(names(x)[duplicated(names(x))])
   if (length(repeated)) {
@@ -138,14 +145,16 @@ transform_width <- function(e, what, text, arg, call) {
 #' One partition field, from Spark SQL's spelling to Iceberg's
 #'
 #' Returns the source column, Iceberg's transform string and the partition
-#' field's name, defaulting the name the way Java's `PartitionSpec.Builder`
-#' does, so a table looks the same whichever engine created it.
+#' field's name, defaulting the name the way Java does, so a table looks the same
+#' whichever engine made it. Java has the number of buckets, or the width, in the
+#' name of a field that is added to a table later: the same column may have been
+#' in other buckets before.
 #'
 #' Text that is exactly one of the table's `columns` is that column, so a name
 #' that is not valid R, such as `event-type` or `9col`, needs no backticks.
 #' @noRd
 parse_partition_field <- function(text, name, arg = "partition_by", columns = character(),
-                                  call = rlang::caller_env()) {
+                                  later = FALSE, call = rlang::caller_env()) {
   e <- if (text %in% columns) {
     as.name(text)
   } else {
@@ -191,13 +200,13 @@ parse_partition_field <- function(text, name, arg = "partition_by", columns = ch
     n <- transform_width(args[[1L]], "number of buckets", text, arg, call)
     source <- transform_column(args[[2L]], text, arg, call)
     transform <- paste0("bucket[", n, "]")
-    default <- paste0(source, "_bucket")
+    default <- paste0(source, "_bucket", if (later) paste0("_", n))
   } else if (fn %in% c("truncate", "trunc")) {
     if (length(args) != 2L) bad()
     width <- transform_width(args[[1L]], "width", text, arg, call)
     source <- transform_column(args[[2L]], text, arg, call)
     transform <- paste0("truncate[", width, "]")
-    default <- paste0(source, "_trunc")
+    default <- paste0(source, "_trunc", if (later) paste0("_", width))
   } else if (fn %in% c("void", "identity")) {
     if (length(args) != 1L) bad()
     source <- transform_column(args[[1L]], text, arg, call)
@@ -212,10 +221,11 @@ parse_partition_field <- function(text, name, arg = "partition_by", columns = ch
 #' The partition spec JSON for `partition_by`
 #'
 #' `columns` are the table's columns, when known, which a partition field's name
-#' may not repeat unless it is that column's own identity partition.
+#' may not repeat unless it is that column's own identity partition. `later` is
+#' for fields that join the ones a table has.
 #' @noRd
 partition_spec_json <- function(x, arg = "partition_by", columns = character(),
-                                call = rlang::caller_env()) {
+                                later = FALSE, call = rlang::caller_env()) {
   if (is.null(x) || !length(x)) {
     return("[]")
   }
@@ -226,7 +236,7 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
   if (is.null(nm)) nm <- rep("", length(x))
   nm[is.na(nm)] <- ""
   fields <- lapply(seq_along(x), function(i) {
-    parse_partition_field(x[[i]], nm[[i]], arg, columns, call)
+    parse_partition_field(x[[i]], nm[[i]], arg, columns, later, call)
   })
   names_out <- vapply(fields, `[[`, "", "name")
   repeated <- unique(names_out[duplicated(names_out)])
@@ -252,21 +262,23 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
         paste0(
           "The partition field for ", encodeString(x[[i]], quote = "\""), " in `", arg,
           "` would be named ", encodeString(names_out[[i]], quote = "\""),
-          ", which is the name of another column."
+          ", which is the name of a column."
         ),
         i = paste0("Name it: c(by_", names_out[[i]], " = ", encodeString(x[[i]], quote = "\""), ").")
       ),
       call = call
     )
   }
-  items <- vapply(fields, function(f) {
+  items <- vapply(seq_along(fields), function(i) {
+    f <- fields[[i]]
     paste0(
       '{"source":', json_string(f$source),
       ',"transform":', json_string(f$transform),
-      ',"name":', json_string(f$name), "}"
+      ',"name":', json_string(f$name),
+      ',"named":', if (nzchar(nm[[i]])) "true" else "false", "}"
     )
   }, "")
-  paste0("[", paste(items, collapse = ","), "]")
+  json_array(items)
 }
 
 #' One sort field, from `"col"`, `"desc(col)"` or `"asc(col, nulls = 'last')"`
@@ -342,7 +354,34 @@ sort_order_json <- function(x, arg = "sort_by", columns = character(),
       ',"null_order":', json_string(f$null_order), "}"
     )
   }, "")
+  json_array(items)
+}
+
+#' JSON for a vector of JSON items
+#' @noRd
+json_array <- function(items) {
   paste0("[", paste(items, collapse = ","), "]")
+}
+
+#' JSON for each string of a vector, which may have none
+#' @noRd
+json_strings <- function(x) {
+  if (length(x)) json_string(x) else character()
+}
+
+#' JSON for vectors of the same length, as an array of their first elements, one of their
+#' second ones and so on. An `NA` is `null`.
+#' @noRd
+json_tuples <- function(...) {
+  columns <- lapply(list(...), function(x) {
+    out <- rep("null", length(x))
+    there <- !is.na(x)
+    if (any(there)) out[there] <- json_string(x[there])
+    out
+  })
+  json_array(vapply(seq_along(columns[[1L]]), function(i) {
+    json_array(vapply(columns, `[[`, "", i))
+  }, ""))
 }
 
 #' The per-column overrides JSON for `types`, `required` and `doc`

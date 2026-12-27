@@ -87,6 +87,88 @@ summary_number <- function(summaries, key) {
   out
 }
 
+#' The snapshot that `snapshot_id`, `as_of` and `ref` name together
+#'
+#' `snapshot` is its id, or `NULL` when none of them is given. `branch` is the name of the
+#' branch if the head of one is meant. That is a state that moves, so it is read with the
+#' table's current schema, as the table itself is; a tag is a fixed snapshot, read with its
+#' own.
+#'
+#' Checked here rather than left to scan planning, since a mistake is in the call and is best
+#' reported there.
+#' @noRd
+snapshot_named <- function(tbl, snapshot_id, as_of, ref, call = rlang::caller_env()) {
+  check_string(ref, "ref", call = call)
+  if (!is.null(snapshot_id) && !is.null(as_of)) {
+    abort(
+      c(
+        "`snapshot_id` and `as_of` cannot both be given.",
+        i = "They are two ways of naming the same thing; pick one."
+      ),
+      call = call
+    )
+  }
+  if (!is.null(snapshot_id) && !is.null(ref)) {
+    abort(
+      c(
+        "`snapshot_id` and `ref` cannot both be given.",
+        i = "A reference names a snapshot; pick one."
+      ),
+      call = call
+    )
+  }
+
+  if (!is.null(ref)) {
+    refs <- rs_table_refs(tbl$ptr)
+    at <- match(ref, refs$name)
+    if (is.na(at)) {
+      abort(
+        c(
+          paste0("The table has no branch or tag named ", encodeString(ref, quote = "\""), "."),
+          i = if (length(refs$name)) {
+            paste0("References: ", paste(refs$name, collapse = ", "), ".")
+          } else {
+            "It has none yet: a table gets its `main` branch with its first snapshot."
+          }
+        ),
+        call = call
+      )
+    }
+    head <- refs$snapshot_id[[at]]
+    if (!is.null(as_of)) {
+      return(list(snapshot = snapshot_as_of_on(tbl, head, as_of, call = call)))
+    }
+    return(list(snapshot = head, branch = if (refs$type_[[at]] == "branch") ref))
+  }
+  if (!is.null(as_of)) {
+    return(list(snapshot = snapshot_as_of(tbl, as_of, call = call)))
+  }
+
+  snapshot <- as_snapshot_id(snapshot_id, call = call)
+  if (!is.null(snapshot)) {
+    # The raw ids, not icebergr_snapshots(): that builds the whole tibble, which
+    # means converting every timestamp and running two regular expressions over
+    # every snapshot summary to pull out row counts nothing here looks at. Same
+    # ids, measured 43x cheaper on a 60-snapshot table, and the cost of the
+    # discarded work grows with the history.
+    known <- rs_table_snapshots(tbl$ptr)$snapshot_id
+    if (!snapshot %in% known) {
+      abort(
+        c(
+          paste0("Snapshot ", snapshot, " is not in this table's history."),
+          i = if (length(known)) {
+            paste0("Available: ", paste(known, collapse = ", "), ".")
+          } else {
+            "This table has no snapshots yet."
+          }
+        ),
+        call = call
+      )
+    }
+  }
+  list(snapshot = snapshot)
+}
+
 #' Resolve a timestamp to the snapshot that was current at that moment
 #'
 #' Iceberg's scan API takes a snapshot id, not a timestamp, so `as_of` is

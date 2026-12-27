@@ -287,6 +287,43 @@ test_that("an append to a table Spark made is what every engine then reads", {
 
 # --- Deletes ----------------------------------------------------------------------
 
+test_that("the columns and partitions of any table that Spark made can change here", {
+  as_rows <- function(data) sort(do.call(paste, c(unname(lapply(data, as_engine_text)), sep = "|")))
+  changed <- 0L
+  tables <- Sys.glob(file.path(engines(), "spark", "db", "*", "metadata", "v1.metadata.json"))
+  for (name in basename(dirname(dirname(tables)))) {
+    tbl <- spark_copy(name)
+    # The ones in ORC and Avro, among others, are not read here at all.
+    before <- tryCatch(icebergr_collect(tbl), error = function(e) NULL)
+    if (is.null(before)) next
+    changed <- changed + 1L
+    old <- names(before)
+    new <- paste0(old, "_2")
+    tbl <- icebergr_update_schema(tbl,
+      rename = stats::setNames(old, new), move = stats::setNames("last", new[[1L]]),
+      add = data.frame(added = integer())
+    )
+    expect_equal(icebergr_schema(tbl)$name, c(new[-1L], "added", new[[1L]]), info = name)
+    got <- icebergr_collect(tbl)
+    expect_equal(as_rows(got[new]), as_rows(before), info = name)
+    expect_true(all(is.na(got$added)), info = name)
+
+    # And under their first names again, with the rows once more in other partitions.
+    tbl <- icebergr_update_schema(tbl, rename = stats::setNames(new, old), drop = "added")
+    tbl <- icebergr_update_partitions(tbl, drop = subset(icebergr_partitions(tbl), transform != "void")$name)
+    if ("id" %in% old) tbl <- icebergr_update_partitions(tbl, add = "bucket(3, id)")
+    writable <- summary(tbl)$format_version < 3L && !any(grepl("geo|variant|unknown", icebergr_schema(tbl)$type))
+    if (!writable) next
+    tbl <- icebergr_append(tbl, before)
+    expect_equal(as_rows(icebergr_collect(tbl)[old]), rep(as_rows(before), each = 2L), info = name)
+    if ("id" %in% old) {
+      one <- before$id[!is.na(before$id)][[1L]]
+      expect_equal(icebergr_count(icebergr_scan(tbl, filter = id == !!one)), 2 * sum(before$id %in% one), info = name)
+    }
+  }
+  expect_gt(changed, 25L)
+})
+
 test_that("rows Spark deleted stay deleted", {
   kept <- setdiff(1:10, c(3, 6, 9))
   expect_equal(ids(spark_table("posdel")), kept)

@@ -1,5 +1,5 @@
-//! Metadata-only table changes: properties, schema, snapshot expiry, format
-//! version and sort order.
+//! Metadata-only table changes: properties, schema, partitioning, snapshot expiry,
+//! format version and sort order.
 //!
 //! Each is one iceberg-rust transaction action committed through the table's
 //! own catalog, and each returns a new handle, leaving the one passed in as it
@@ -8,15 +8,15 @@
 use std::collections::HashMap;
 
 use extendr_api::prelude::*;
-use iceberg::spec::Type;
-use iceberg::transaction::{AddColumn, ApplyTransactionAction};
+use iceberg::spec::{FormatVersion, NestedFieldRef, TableMetadata};
+use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
 
 use crate::arrow_bridge::import_schema;
 use crate::commit::commit;
-use crate::errors::{RError, RResult, ctx};
+use crate::errors::{RResult, ctx};
+use crate::evolve::{ColumnChanges, PartitionChanges, evolve_partitions, evolve_schema};
 use crate::table::{
-    ColumnOverride, RTable, SortFieldSpec, format_version, iceberg_schema, refuse_metadata_names,
-    sort_order,
+    ColumnOverride, RTable, SortFieldSpec, format_version, iceberg_schema, parse_json, sort_order,
 };
 
 /// Set and remove table properties in one commit.
@@ -44,74 +44,74 @@ fn rs_update_properties(
     )
 }
 
-/// Add optional columns and drop columns in one commit.
+/// Commit the change to the table's metadata that `make` works out, or none if it says that
+/// the table has it.
 ///
-/// The added columns' types come from an Arrow schema R exported from a
-/// prototype data frame, converted exactly as `icebergr_create_table()`
-/// converts one, so a column added later has the type it would have had if the
-/// table had been created with it. Field ids are assigned by the action.
+/// `make` is asked twice: now, about the metadata of the handle, for the errors that it finds,
+/// and when the commit is made, about what the table has by then.
+pub fn change(
+    tbl: &RTable,
+    what: &str,
+    make: impl Fn(&TableMetadata) -> RResult<Option<ActionCommit>> + Send + Sync + 'static,
+) -> RResult<ExternalPtr<RTable>> {
+    if make(tbl.metadata())?.is_none() {
+        return Ok(tbl.at(tbl.table.clone()));
+    }
+    commit(tbl, what, None, |tx| action(make).apply(tx))
+}
+
+/// `make` as a part of a transaction.
+pub fn action(
+    make: impl Fn(&TableMetadata) -> RResult<Option<ActionCommit>> + Send + Sync + 'static,
+) -> CustomAction {
+    CustomAction::new(move |metadata| match make(metadata) {
+        Ok(Some(commit)) => Ok(commit),
+        // Another writer has made the same change.
+        Ok(None) => Ok(ActionCommit::new(vec![], vec![])),
+        Err(e) => Err(e.into_iceberg()),
+    })
+}
+
+/// The columns of the Arrow schema that R exported at `addr`, as `icebergr_create_table()`
+/// would make them, so that a column has the same type whenever it is added.
+pub fn new_columns(
+    addr: &str,
+    overrides_json: &str,
+    version: FormatVersion,
+) -> RResult<Vec<NestedFieldRef>> {
+    let arrow = import_schema(addr)?;
+    let overrides: HashMap<String, ColumnOverride> = parse_json(overrides_json, "column types")?;
+    let schema = iceberg_schema(&arrow, &overrides, version)?;
+    Ok(schema.as_struct().fields().to_vec())
+}
+
+/// Add, drop, rename, widen, document, relax and move columns in one commit.
 #[extendr]
 fn rs_update_schema(
     tbl: ExternalPtr<RTable>,
     add_schema_addr: Nullable<String>,
     overrides_json: &str,
-    parent: Nullable<String>,
-    drop_columns: Vec<String>,
+    changes_json: &str,
 ) -> RResult<ExternalPtr<RTable>> {
-    let mut additions = Vec::new();
-    if let NotNull(addr) = add_schema_addr {
-        let arrow = import_schema(&addr)?;
-        let overrides: HashMap<String, ColumnOverride> = serde_json::from_str(overrides_json)
-            .map_err(|e| ctx("internal error: could not read the column types", e))?;
-        let version = tbl.table.metadata().format_version();
-        let schema = iceberg_schema(&arrow, &overrides, version)?;
-        let parent = parent.into_option();
-        if parent.is_none() {
-            refuse_metadata_names(&schema)?;
-        }
-        for field in schema.as_struct().fields() {
-            if field.required {
-                return Err(RError::new(format!(
-                    "cannot add {:?} as a required column: rows already in the table have no \
-                     value for it. Iceberg allows that only with an initial default, which \
-                     needs format version 3. Add it as optional.",
-                    field.name
-                )));
-            }
-            let field_type: Type = (*field.field_type).clone();
-            let add = match (&parent, &field.doc) {
-                (Some(p), Some(d)) => AddColumn::builder()
-                    .parent(p.clone())
-                    .name(field.name.clone())
-                    .field_type(field_type)
-                    .doc(d.clone())
-                    .build(),
-                (Some(p), None) => AddColumn::builder()
-                    .parent(p.clone())
-                    .name(field.name.clone())
-                    .field_type(field_type)
-                    .build(),
-                (None, Some(d)) => AddColumn::builder()
-                    .name(field.name.clone())
-                    .field_type(field_type)
-                    .doc(d.clone())
-                    .build(),
-                (None, None) => AddColumn::optional(field.name.clone(), field_type),
-            };
-            additions.push(add);
-        }
-    }
-
-    commit(&tbl, "could not update the table's schema", None, |tx| {
-        let mut action = tx.update_schema();
-        for add in additions {
-            action = action.add_column(add);
-        }
-        for name in drop_columns {
-            action = action.delete_column(name);
-        }
-        action.apply(tx)
+    let changes: ColumnChanges = parse_json(changes_json, "changes to the columns")?;
+    let add = match add_schema_addr {
+        NotNull(addr) => new_columns(&addr, overrides_json, tbl.metadata().format_version())?,
+        Null => Vec::new(),
+    };
+    change(&tbl, "could not update the table's schema", move |table| {
+        Ok(evolve_schema(table, &add, &changes)?.map(|evolved| evolved.commit))
     })
+}
+
+/// Change what the files written from now on are partitioned by.
+#[extendr]
+fn rs_update_partitions(
+    tbl: ExternalPtr<RTable>,
+    changes_json: &str,
+) -> RResult<ExternalPtr<RTable>> {
+    let changes: PartitionChanges = parse_json(changes_json, "changes to the partitions")?;
+    let what = "could not change the table's partitioning";
+    change(&tbl, what, move |table| evolve_partitions(table, &changes))
 }
 
 /// Remove snapshots from the table's metadata.
@@ -205,6 +205,7 @@ extendr_module! {
     mod maintain;
     fn rs_update_properties;
     fn rs_update_schema;
+    fn rs_update_partitions;
     fn rs_expire_snapshots;
     fn rs_upgrade_format;
     fn rs_replace_sort_order;

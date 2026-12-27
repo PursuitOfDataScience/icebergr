@@ -540,9 +540,8 @@ is_reserved_summary_key <- function(keys) {
 #'   which holds an open file while the append runs. An append that would exceed
 #'   it is refused before it commits, and its files are removed.
 #' @param evolve Whether `data` may bring columns the table does not have. With
-#'   `TRUE`, they are first added to the table as optional columns with
-#'   [icebergr_update_schema()], in a commit of their own, and the append
-#'   follows. With `FALSE` (the default), an unknown column is an error.
+#'   `TRUE`, they join the table as optional columns, in the same commit as the rows.
+#'   With `FALSE` (the default), an unknown column is an error.
 #' @param cast What becomes of a value that the table's type cannot hold as it is:
 #'   `"exact"` (the default) refuses the append, `"lossy"` cuts off what does not
 #'   fit. See *Details*.
@@ -688,41 +687,54 @@ icebergr_append <- function(tbl,
   } else {
     data <- as_stream(data)
   }
-  if (evolve) {
-    add <- new_columns(data, read_schema(tbl)$name)
-    if (!is.null(add)) {
-      tbl <- icebergr_update_schema(tbl, add = add)
-    }
+  new <- if (evolve) new_columns(data, read_schema(tbl)$name)
+
+  append <- function() {
+    # The streams must outlive the call: Rust drains them during the append.
+    holder <- export_stream(data)
+    new_holder <- if (!is.null(new)) export_schema(new)
+    committed(tbl, rs_table_append(
+      tbl = tbl$ptr,
+      stream_addr = holder$addr,
+      new_columns_addr = new_holder$addr,
+      compression = compression,
+      property_keys = keys,
+      property_values = values,
+      # Whether the commit derives the next metadata file from the current one,
+      # which only some catalogs do; see derives_next_metadata_location().
+      catalog_kind = tbl$catalog$type,
+      max_partitions = as.integer(max_partitions),
+      lossy = cast == "lossy",
+      from_r = from_r
+    ), call = call)
   }
-
-  before <- rs_table_current_snapshot(tbl$ptr)
-
-  # The stream must outlive the call: Rust drains it during the append.
-  holder <- export_stream(data)
-  out <- committed(tbl, rs_table_append(
-    tbl = tbl$ptr,
-    stream_addr = holder$addr,
-    compression = compression,
-    property_keys = keys,
-    property_values = values,
-    # Whether the commit derives the next metadata file from the current one,
-    # which only some catalogs do; see derives_next_metadata_location().
-    catalog_kind = tbl$catalog$type,
-    max_partitions = as.integer(max_partitions),
-    lossy = cast == "lossy",
-    from_r = from_r
-  ))
-
-  # Reported from what Rust actually did rather than from nrow(data), which only
-  # exists for a data frame: an Arrow stream carrying no batches used to be a
-  # silent no-op.
-  if (identical(rs_table_current_snapshot(out$ptr), before)) {
+  call <- environment()
+  out <- if (is.null(new) || !from_r) append() else again_if_columns_change(append)
+  if (is.null(out)) {
+    # Rust says so, and not nrow(data), which only a data frame has: an Arrow stream
+    # carrying no batches used to be a silent no-op.
     warn(
       "`data` has no rows; the table is unchanged and no snapshot was committed.",
       class = "icebergr_no_rows"
     )
+    return(tbl)
   }
   out
+}
+
+# Evaluate `append()` again when another writer changed the table's columns while it was
+# writing: the files have the new columns under numbers that are taken. A data frame is still
+# here to be written once more, which a stream is not.
+#' @noRd
+again_if_columns_change <- function(append, times = 5L) {
+  for (i in seq_len(times)) {
+    out <- tryCatch(append(), icebergr_concurrent_commit = function(e) e)
+    if (!inherits(out, "condition")) {
+      return(out)
+    }
+    if (!grepl("changed the table's columns", conditionMessage(out), fixed = TRUE)) break
+  }
+  rlang::cnd_signal(out)
 }
 
 # The columns of `data`, a data frame or an Arrow stream, that are not among `known`, in
@@ -786,8 +798,9 @@ package_version_string <- function() {
 #' @return An `icebergr_table` handle that sees the new rows.
 #'
 #' @details
-#' Creating and appending are two commits, so a table created here has two
-#' snapshots: the empty table, and the append.
+#' Creating the table and adding the rows are two commits. If the rows cannot be added, the
+#' table is dropped again, so that a failed call leaves no empty table. It stays only if
+#' nobody can say whether they were added; see [icebergr_errors].
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -850,15 +863,29 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
     tbl <- do.call(icebergr_create_table, c(list(catalog, table, prototype), create_args))
   }
 
-  withCallingHandlers(
+  append <- function() {
     icebergr_append(
       tbl, data,
       compression = compression,
       properties = snapshot_properties,
       evolve = evolve,
       cast = cast
-    ),
+    )
+  }
+  if (exists) {
+    return(append())
+  }
+  finished <- FALSE
+  on.exit(if (!finished && rs_undo_create(tbl$ptr)) {
+    rlang::inform(paste0("Table ", table, " was created for these rows, and is there without them."))
+  })
+  out <- withCallingHandlers(
+    append(),
     # Of a table that was made just now, it is not true that nothing has changed.
-    icebergr_no_rows = function(w) if (!exists) rlang::cnd_muffle(w)
+    icebergr_no_rows = function(w) rlang::cnd_muffle(w),
+    # The table may have them.
+    icebergr_commit_unknown = function(e) finished <<- TRUE
   )
+  finished <- TRUE
+  out
 }

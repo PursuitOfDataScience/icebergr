@@ -400,12 +400,10 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
 
   # Values of a type that Iceberg has, beyond those that it can store.
   refused(as.Date(c(1, Inf)), "an infinite date (row 2)")
-  icebergr_drop_table(catalog, "db.t", purge = TRUE)
   refused(.POSIXct(c(-Inf, 0)), "an infinite time (row 1)")
-  icebergr_drop_table(catalog, "db.t", purge = TRUE)
   refused(.POSIXct(c(0, 1e13)), "beyond those that Iceberg can store (row 2)")
-  icebergr_drop_table(catalog, "db.t", purge = TRUE)
   refused(as.Date(c(0, 3e9)), "beyond those that Iceberg can store (row 2)")
+  expect_false(icebergr_table_exists(catalog, "db.t"))
   expect_equal(parquet_files(catalog), character())
 })
 

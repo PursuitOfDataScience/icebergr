@@ -14,18 +14,19 @@ the current one. A character id from \code{\link[=icebergr_snapshots]{icebergr_s
 }
 \value{
 A tibble with one row per top-level field: \code{field_id}, \code{name},
-\code{type} (the Iceberg type), \code{required} and \code{doc}.
+\code{type} (the Iceberg type), \code{required}, \code{identifier} (whether it is one of the
+columns that identify a row) and \code{doc}.
 }
 \description{
 The schema of an Iceberg table
 }
 \details{
-Iceberg records a schema per snapshot, so a table whose columns were changed
-by another engine has more than one. \code{snapshot_id} is how the earlier one is
-read, and it is also what \code{\link[=icebergr_scan]{icebergr_scan()}} resolves \code{filter} and \code{select}
-against when it is given a \code{snapshot_id} or an \code{as_of}: a column that has
-since been renamed or dropped is still nameable as of the snapshot that had
-it.
+Iceberg records a schema per snapshot, so a table whose columns were changed, by
+\code{\link[=icebergr_update_schema]{icebergr_update_schema()}} or another engine, has more than one. \code{snapshot_id} is
+how the earlier one is read, and it is also what \code{\link[=icebergr_scan]{icebergr_scan()}} resolves
+\code{filter} and \code{select} against when it is given a \code{snapshot_id} or an \code{as_of}: a
+column that has since been renamed or dropped is still nameable as of the snapshot
+that had it.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

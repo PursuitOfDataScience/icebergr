@@ -5,7 +5,7 @@
 //! statistics a filter prunes on. They are read from the manifests directly,
 //! without touching any data file.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use extendr_api::prelude::*;
 use iceberg::spec::{
@@ -259,8 +259,34 @@ fn rs_table_manifests(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -
     ))
 }
 
+/// How many data files each partition spec has in the current snapshot, from the manifest
+/// list alone.
+#[extendr]
+fn rs_table_spec_files(tbl: ExternalPtr<RTable>) -> RResult<List> {
+    let mut files: BTreeMap<i32, f64> = BTreeMap::new();
+    if let Some(snapshot) = tbl.metadata().current_snapshot() {
+        let list = block_on(tbl.table.manifest_list_reader(snapshot).load())
+            .map_err(|e| ctx("could not read the manifest list", e))?;
+        for m in list.entries() {
+            if m.content == ManifestContentType::Data {
+                let live = [m.added_files_count, m.existing_files_count];
+                *files.entry(m.partition_spec_id).or_default() +=
+                    live.iter().flatten().map(|n| f64::from(*n)).sum::<f64>();
+            }
+        }
+    }
+    files.retain(|_, n| *n > 0.0);
+    let now = tbl.metadata().default_partition_spec_id();
+    Ok(list!(
+        spec_id = files.keys().copied().collect::<Vec<i32>>(),
+        is_default = files.keys().map(|id| *id == now).collect::<Vec<bool>>(),
+        data_files = files.values().copied().collect::<Vec<f64>>()
+    ))
+}
+
 extendr_module! {
     mod meta;
     fn rs_table_files;
     fn rs_table_manifests;
+    fn rs_table_spec_files;
 }

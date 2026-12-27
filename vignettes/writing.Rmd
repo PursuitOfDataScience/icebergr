@@ -26,8 +26,8 @@ show <- function(x) {
 Writing is where a table format earns its keep: a commit is a table-format
 operation, not a query [@icebergspec]. This package creates namespaces and
 tables, partitioned or not, appends to them, and maintains them: properties,
-columns, snapshot expiry, sort order and format version. Everything it will not
-do, it refuses before writing anything.
+columns, partitioning, tags and branches, snapshot expiry, sort order and format
+version. Everything it will not do, it refuses before writing anything.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -203,16 +203,41 @@ orders <- icebergr_update_properties(orders, set = c(
 icebergr_properties(orders)
 ```
 
-**Columns** are added as optional and dropped without rewriting any data file:
-Iceberg tracks columns by id, so rows written before a column existed read it as
-`NA`.
+**Columns** are added, dropped, renamed, widened and moved without rewriting any data
+file: Iceberg tracks columns by id, so a renamed column keeps its values, and rows
+written before a column existed read it as `NA`.
 
 ```{r}
-orders <- icebergr_update_schema(orders, add = data.frame(channel = character()))
-icebergr_schema(orders)[, c("name", "type", "required")]
+orders <- icebergr_update_schema(
+  orders,
+  add = data.frame(channel = character()),
+  rename = c(product = "item"),
+  types = c(id = "long"),
+  move = c(channel = "after:id"),
+  doc = c(amount = "In dollars, tax included")
+)
+icebergr_schema(orders)[, c("name", "type", "required", "doc")]
 ```
 
-An append can do the same on the way in, with `evolve = TRUE`.
+It is one commit, so nobody sees the table halfway. An append can add columns on the
+way in, with `evolve = TRUE`, and that is one commit with the rows.
+
+**Partitioning** can change as the table grows. The files that are there stay as they
+are and are still found by their old partitions; what is written from now on follows
+the new ones:
+
+```{r}
+orders <- icebergr_update_partitions(orders, add = "bucket(4, id)")
+orders <- icebergr_append(orders, data.frame(
+  id = 6:7, channel = "web", product = "filter", amount = "3.50",
+  day = as.Date("2026-08-03")
+))
+icebergr_partitions(orders, all = TRUE)[, c("spec_id", "name", "transform", "data_files")]
+```
+
+**A bad load** is undone by `icebergr_rollback()`, which goes back to an earlier
+snapshot, and `icebergr_create_tag()` names a state to keep.
+`vignette("time-travel")` has both.
 
 **Snapshot expiry** keeps the metadata from growing with every commit. It only
 rewrites metadata: the expired snapshots' files stay on disk, and time travel to
@@ -258,7 +283,7 @@ warehouse:
 
 ```{r}
 features <- icebergr_spec_support()$features
-writes <- grepl("delete|merge|overwrite|evolution|rename|compaction|orphan",
+writes <- grepl("delete|merge|overwrite|compaction|orphan",
   features$feature,
   ignore.case = TRUE
 )
@@ -273,10 +298,6 @@ features[
 equality delete file, it has no transaction action that commits one. Reading
 merge-on-read tables another engine wrote works: positional and equality deletes,
 and version 3 deletion vectors, are applied.
-
-**Partition evolution, renaming or retyping a column.** Again actions
-`iceberg-rust` does not have yet; tables another engine changed that way read
-normally.
 
 That split, refusing loudly here while reading whatever anyone else wrote, is
 deliberate. A narrow surface that is correct is worth more than a broad one that

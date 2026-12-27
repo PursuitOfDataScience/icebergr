@@ -41,8 +41,10 @@ use iceberg::writer::{IcebergWriter, IcebergWriterBuilder};
 
 use crate::align::Aligner;
 use crate::arrow_bridge::import_reader;
-use crate::commit::{Written, check_same_table, commit};
+use crate::commit::{Written, commit, same_table};
 use crate::errors::{RError, RResult, ctx};
+use crate::evolve::{join, with_new_columns};
+use crate::maintain::{action, new_columns};
 use crate::runtime::{block_on, check_interrupt};
 use crate::sort::sort_batch;
 use crate::storage::{Backend, backend_for};
@@ -189,11 +191,18 @@ enum Sink<B: IcebergWriterBuilder> {
     },
 }
 
+/// Append the rows of a stream.
+///
+/// `new_columns_addr` is the schema of columns that the data has and the table did not when it
+/// was opened. They join it in the same commit. The other columns are those of `tbl`, as in
+/// any append: what another writer has added since is missing in these rows. Nothing is
+/// committed, and nothing returned, if there are no rows.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rs_table_append(
     tbl: ExternalPtr<RTable>,
     stream_addr: &str,
+    new_columns_addr: Nullable<String>,
     compression: Nullable<String>,
     property_keys: Vec<String>,
     property_values: Vec<String>,
@@ -201,14 +210,22 @@ fn rs_table_append(
     max_partitions: i32,
     lossy: bool,
     from_r: bool,
-) -> RResult<ExternalPtr<RTable>> {
+) -> RResult<Nullable<ExternalPtr<RTable>>> {
     if property_keys.len() != property_values.len() {
         return Err("internal error: snapshot property keys and values differ in length".into());
     }
 
     let table = &tbl.table;
     let metadata = table.metadata();
-    let iceberg_schema = metadata.current_schema().clone();
+    let mut iceberg_schema = metadata.current_schema().clone();
+    let new = match new_columns_addr {
+        NotNull(addr) => new_columns(&addr, "{}", metadata.format_version())?,
+        Null => Vec::new(),
+    };
+    if !new.is_empty() {
+        let now = same_table(&tbl, "could not append")?;
+        iceberg_schema = with_new_columns(&iceberg_schema, &new, now.metadata())?.into();
+    }
     let table_name = table.identifier().name().to_string();
 
     // A table whose default file format another engine set to ORC or Avro
@@ -253,7 +270,9 @@ fn rs_table_append(
     let mut aligner = Aligner::new(iceberg_schema.clone(), lossy, from_r)?;
     let mut reader = import_reader(stream_addr)?;
     aligner.check_columns(reader.schema().as_ref())?;
-    check_same_table(&tbl, "could not append")?;
+    if new.is_empty() {
+        same_table(&tbl, "could not append")?;
+    }
 
     let parquet = parquet_writer(metadata, iceberg_schema.clone(), compression.into_option())?;
     let target_file_size = metadata
@@ -275,7 +294,7 @@ fn rs_table_append(
     let where_err = |e| ctx("could not determine where to write data files", e);
 
     let into = Into {
-        schema: iceberg_schema,
+        schema: iceberg_schema.clone(),
         spec: metadata.default_partition_spec().clone(),
         order: (from_r && !metadata.default_sort_order().is_unsorted())
             .then(|| metadata.default_sort_order().clone()),
@@ -312,22 +331,29 @@ fn rs_table_append(
         // Committing an empty snapshot would add a row to the table's history
         // that says nothing happened. Leave the table untouched instead; the R
         // side reports this.
-        Ok(None) => {
-            return Ok(tbl.at(table.clone()));
-        }
+        Ok(None) => return Ok(Null),
         Err(e) => return Err(written.remove(e)),
     };
 
     let snapshot_properties: HashMap<String, String> =
         property_keys.into_iter().zip(property_values).collect();
 
-    commit(&tbl, "could not commit the append", Some(&written), |tx| {
-        let mut action = tx.fast_append().add_data_files(data_files);
-        if !snapshot_properties.is_empty() {
-            action = action.set_snapshot_properties(snapshot_properties);
-        }
-        action.apply(tx)
-    })
+    commit(
+        &tbl,
+        "could not commit the append",
+        Some(&written),
+        |mut tx| {
+            if !new.is_empty() {
+                tx = action(move |table| join(table, &new, &iceberg_schema)).apply(tx)?;
+            }
+            let mut append = tx.fast_append().add_data_files(data_files);
+            if !snapshot_properties.is_empty() {
+                append = append.set_snapshot_properties(snapshot_properties);
+            }
+            append.apply(tx)
+        },
+    )
+    .map(NotNull)
 }
 
 /// What the rows are written into, as the table's metadata has it.

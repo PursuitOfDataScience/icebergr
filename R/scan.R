@@ -158,71 +158,10 @@ icebergr_scan <- function(tbl,
   if (!is.null(concurrency) && concurrency < 1) {
     abort("`concurrency` must be at least 1, or NULL for the default.")
   }
-  check_string(ref, "ref")
 
-  if (!is.null(snapshot_id) && !is.null(as_of)) {
-    abort(c(
-      "`snapshot_id` and `as_of` cannot both be given.",
-      i = "They are two ways of naming the same thing; pick one."
-    ))
-  }
-  if (!is.null(snapshot_id) && !is.null(ref)) {
-    abort(c(
-      "`snapshot_id` and `ref` cannot both be given.",
-      i = "A reference names a snapshot; pick one."
-    ))
-  }
-
-  # A branch is a state that moves, so it is read with the table's current
-  # schema, as the table itself is; a tag is a fixed snapshot, read with its own.
-  branch <- NULL
-  snapshot <- if (!is.null(ref)) {
-    refs <- rs_table_refs(tbl$ptr)
-    at <- match(ref, refs$name)
-    if (is.na(at)) {
-      abort(c(
-        paste0("The table has no branch or tag named ", encodeString(ref, quote = "\""), "."),
-        i = if (length(refs$name)) {
-          paste0("References: ", paste(refs$name, collapse = ", "), ".")
-        } else {
-          "It has none yet: a table gets its `main` branch with its first snapshot."
-        }
-      ))
-    }
-    head <- refs$snapshot_id[[at]]
-    if (is.null(as_of)) {
-      if (refs$type_[[at]] == "branch") branch <- ref
-      head
-    } else {
-      snapshot_as_of_on(tbl, head, as_of)
-    }
-  } else if (!is.null(as_of)) {
-    snapshot_as_of(tbl, as_of)
-  } else {
-    as_snapshot_id(snapshot_id)
-  }
-
-  # Checked here rather than left to scan planning, for the same reason `select`
-  # is: a scan is cheap to build and the mistake is in the call, so reporting it
-  # at the call beats reporting it from inside a later collect().
-  if (!is.null(snapshot) && is.null(as_of) && is.null(ref)) {
-    # The raw ids, not icebergr_snapshots(): that builds the whole tibble, which
-    # means converting every timestamp and running two regular expressions over
-    # every snapshot summary to pull out row counts nothing here looks at. Same
-    # ids, measured 43x cheaper on a 60-snapshot table, and the cost of the
-    # discarded work grows with the history.
-    known <- rs_table_snapshots(tbl$ptr)$snapshot_id
-    if (!snapshot %in% known) {
-      abort(c(
-        paste0("Snapshot ", snapshot, " is not in this table's history."),
-        i = if (length(known)) {
-          paste0("Available: ", paste(known, collapse = ", "), ".")
-        } else {
-          "This table has no snapshots yet."
-        }
-      ))
-    }
-  }
+  at <- snapshot_named(tbl, snapshot_id, as_of, ref)
+  snapshot <- at$snapshot
+  branch <- at$branch
 
   # A quosure, so the filter keeps the environment it was written in, and the
   # rlang operators (`!!`, `.data`, `.env`) work as they do in dplyr.

@@ -79,6 +79,64 @@ test_that("a table can go back to a schema and a sort order that it had before",
   expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 4L, g = "b"))), 4)
 })
 
+test_that("columns and partitions change in every way, and back again", {
+  on <- rest_server()
+  for (version in 1:2) {
+    name <- on$table(paste0("v", version))
+    tbl <- icebergr_write(on$catalog, name, tibble::tibble(id = 1:3, g = c("a", "b", NA), s = tibble::tibble(a = 1:3)),
+      types = c(id = "int"), partition_by = "g", format_version = version
+    )
+    for (i in 1:2) {
+      tbl <- icebergr_update_schema(tbl, rename = c(key = "id", s.b = "s.a"), move = c(g = "first"))
+      expect_equal(icebergr_schema(tbl)$name, c("g", "key", "s"))
+      tbl <- icebergr_update_schema(tbl, rename = c(id = "key", s.a = "s.b"), move = c(g = "after:id"))
+      tbl <- icebergr_update_partitions(tbl, drop = "g", add = "bucket(4, id)")
+      tbl <- icebergr_append(tbl, tibble::tibble(id = 10L * i, g = "a", s = tibble::tibble(a = 0L)))
+      tbl <- icebergr_update_partitions(tbl, drop = "bucket(4, id)", add = "g")
+    }
+    tbl <- icebergr_update_schema(tbl, types = c(id = "long"), optional = "id", doc = c(id = "the key"))
+    tbl <- icebergr_append(tbl, tibble::tibble(id = 2^40, g = "a", s = tibble::tibble(a = 0L), more = "x"), evolve = TRUE)
+    again <- icebergr_table(on$catalog, name)
+    expect_equal(icebergr_schema(again)$name, c("id", "g", "s", "more"))
+    expect_equal(subset(icebergr_partitions(again), transform != "void")$name, "g")
+    ids <- function(...) sort(as.numeric(icebergr_collect(icebergr_scan(again, ...))$id))
+    expect_equal(ids(), c(1:3, 10, 20, 2^40))
+    expect_equal(ids(filter = g == "a"), c(1, 10, 20, 2^40))
+    expect_equal(ids(filter = id >= 10), c(10, 20, 2^40))
+  }
+})
+
+test_that("tags, branches and a rollback are the server's as well", {
+  on <- rest_server()
+  name <- on$table("t")
+  tbl <- icebergr_write(on$catalog, name, data.frame(id = 1:2))
+  first <- icebergr_snapshots(tbl)$snapshot_id
+  tbl <- icebergr_create_tag(tbl, "v1", keep_for = as.difftime(10, units = "days"))
+  tbl <- icebergr_append(tbl, data.frame(id = 3L))
+  tbl <- icebergr_create_branch(tbl, "audit", keep_snapshots = 2, keep_snapshots_for = as.difftime(1, units = "days"))
+  expect_error(icebergr_create_tag(tbl, "v1"), class = "icebergr_already_exists")
+  refs <- icebergr_refs(icebergr_table(on$catalog, name))
+  expect_equal(refs$name, c("audit", "main", "v1"))
+  expect_equal(refs$min_snapshots_to_keep, c(2, NA, NA))
+  expect_equal(refs$max_ref_age_ms, c(NA, NA, 8.64e8))
+  tbl <- icebergr_create_tag(tbl, "v1", replace = TRUE)
+  expect_equal(icebergr_count(icebergr_scan(tbl, ref = "v1")), 3)
+  stale <- tbl
+  tbl <- icebergr_rollback(icebergr_drop_ref(tbl, "audit"), first)
+  expect_error(icebergr_rollback(stale, first), class = "icebergr_concurrent_commit")
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  again <- icebergr_table(on$catalog, name)
+  expect_equal(sort(icebergr_collect(again)$id), c(1L, 2L, 4L))
+  expect_equal(icebergr_refs(again)$name, c("main", "v1"))
+})
+
+test_that("a table that icebergr_write() makes is gone again when its rows cannot be added", {
+  on <- rest_server()
+  expect_error(icebergr_write(on$catalog, on$table("t"), data.frame(id = 3e9), types = c(id = "int")), "cannot hold")
+  expect_false(icebergr_table_exists(on$catalog, on$table("t")))
+  expect_equal(icebergr_count(icebergr_write(on$catalog, on$table("t"), data.frame(id = 1L))), 1)
+})
+
 test_that("a table has the format version that was asked for", {
   on <- rest_server()
   for (version in 1:2) {
@@ -115,6 +173,7 @@ test_that("a handle to a table that was dropped and created again writes nothing
   on <- rest_server()
   name <- on$table("t")
   old <- icebergr_write(on$catalog, name, data.frame(a = 1L, b = 11L))
+  old <- icebergr_append(old, data.frame(a = 4L, b = 14L))
   icebergr_drop_table(on$catalog, name)
   new <- icebergr_write(on$catalog, name, data.frame(b = 12L, a = 2L))
   changes <- table_changes(data.frame(a = 3L, b = 13L))

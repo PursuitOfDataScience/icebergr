@@ -15,10 +15,12 @@ mod commit;
 mod convert;
 mod directory;
 mod errors;
+mod evolve;
 mod http;
 mod maintain;
 mod meta;
 mod predicate;
+mod refs;
 mod runtime;
 mod scan;
 mod sort;
@@ -113,8 +115,10 @@ extendr_module! {
     use table;
     use meta;
     use maintain;
+    use refs;
     use check;
     use scan;
+    use commit;
     use write;
     use arrow_bridge;
 }

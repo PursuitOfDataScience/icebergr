@@ -166,6 +166,15 @@ impl RError {
         self
     }
 
+    /// The same for a transaction, which `ctx()` turns back into one of these.
+    pub fn into_iceberg(self) -> iceberg::Error {
+        let kind = match self.kind {
+            Kind::Conflict => ErrorKind::Commit(iceberg::CommitErrorKind::Conflict),
+            _ => ErrorKind::PreconditionFailed,
+        };
+        iceberg::Error::new(kind, self.message)
+    }
+
     /// Files that the failure left behind, for a program to find in the condition.
     pub fn with_files(mut self, files: Vec<String>) -> Self {
         self.files = files;
@@ -538,6 +547,12 @@ const ADVICE: &[(&str, &str)] = &[
         "The file was probably added to the table without a look at its types, as Spark's \
          `add_files` does it. The data is intact, and the other columns can be read, with the \
          `select` of icebergr_scan().",
+    ),
+    (
+        "Partition value is not compatible",
+        "Another writer has dropped a column that the rows were partitioned by when the table was \
+         opened. Nothing was added. Open the table again, with icebergr_reload(), and append to \
+         that.",
     ),
     (
         "index overflow decoding byte array",

@@ -119,15 +119,25 @@ reference:
   - icebergr_append
   - icebergr_create_table
   - icebergr_register_table
+- title: Versions
+  desc: >
+    Name a snapshot, so that an analysis can say which data it used, and go back
+    to an earlier state. `icebergr_scan()` reads any of them.
+  contents:
+  - icebergr_create_tag
+  - icebergr_create_branch
+  - icebergr_drop_ref
+  - icebergr_rollback
 - title: Maintaining
   desc: >
-    Metadata-only changes, each one commit: properties, columns, snapshot
-    expiry, format version and sort order. And a look at whether every file of
-    a table is there and whole.
+    Metadata-only changes, each one commit: properties, columns, partitioning,
+    snapshot expiry, format version and sort order. And a look at whether every
+    file of a table is there and whole.
   contents:
   - icebergr_check
   - icebergr_update_properties
   - icebergr_update_schema
+  - icebergr_update_partitions
   - icebergr_expire_snapshots
   - icebergr_upgrade_format
   - icebergr_update_sort_order

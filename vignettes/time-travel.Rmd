@@ -143,21 +143,45 @@ which is what you want when a report runs several queries and has to add up.
 
 Iceberg names snapshots with references: branches, which move as commits land on
 them, and tags, which name one snapshot for good. Every table with a snapshot
-has a `main` branch.
+has a `main` branch. A tag is how an analysis says which data it used, and it
+keeps them from being expired:
 
 ```{r}
+tbl <- icebergr_create_tag(tbl, "paper-v1", keep_for = as.difftime(3650, units = "days"))
 icebergr_refs(tbl)
 ```
 
-Any reference reads by name, and `as_of` with a reference follows that branch's
-own history rather than the table's log:
+Any reference reads by name, whoever made it, and `as_of` with a reference follows
+that branch's own history rather than the table's log:
 
 ```{r}
-nrow(icebergr_collect(icebergr_scan(tbl, ref = "main")))
+icebergr_count(icebergr_scan(tbl, ref = "paper-v1"))
 ```
 
-Branches and tags that another engine created read the same way. Creating or
-moving one needs a transaction action `iceberg-rust` 0.11 does not have yet.
+`icebergr_create_branch()` makes a branch. With `replace = TRUE` either function moves
+a name that is there to another snapshot. `icebergr_drop_ref()` drops the name and
+leaves the snapshots.
+
+## Going back
+
+`icebergr_rollback()` makes an earlier snapshot the table's current one, for
+everybody who reads the table. After a bad load, that is the repair:
+
+```{r}
+back <- icebergr_rollback(tbl, first)
+icebergr_count(back)
+```
+
+It deletes nothing, so the way forward is open too. The snapshot that was left did
+not lead to where the table is now, which `any = TRUE` allows:
+
+```{r}
+tbl <- icebergr_rollback(back, history$snapshot_id[[2]], any = TRUE)
+icebergr_count(tbl)
+```
+
+If another writer has changed the table since `tbl` was opened, that change would be
+undone unseen, so it is an error. `icebergr_reload()` shows what is there now.
 
 ## Expiring snapshots
 
@@ -182,20 +206,14 @@ The current snapshot and every branch and tag head are never expired.
 
 ## What is not here
 
-Rollback, and removing the files expired snapshots leave behind, are not in this
-version. `iceberg-rust` 0.11 has no transaction action for rollback, so that gap
-is upstream's; orphan-file removal is possible with what it has, and is this
-package's to add:
+Removing the files that expired snapshots leave behind is not in this version:
 
 ```{r}
 features <- icebergr_spec_support()$features
 features[
-  grepl("snapshot|orphan|branch", features$feature, ignore.case = TRUE),
+  grepl("snapshot|orphan|branch|rollback", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
 ```
-
-Reading a table that another engine has rolled back works normally: time travel
-is a read, and reading by snapshot id, by time or by reference is all here.
 
 # References

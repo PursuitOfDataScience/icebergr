@@ -73,6 +73,27 @@ test_that("a Glue table can hold times with a zone, which is what POSIXct become
   expect_equal(got$at[order(got$id)], rep(data$at, each = 2L))
 })
 
+test_that("a Glue table changes its columns and partitions, and goes back to an earlier state", {
+  on <- glue_server()
+  tbl <- icebergr_write(on$open(), on$table, data.frame(id = 1:3, g = c("a", "b", NA)), partition_by = "g")
+  first <- icebergr_snapshots(tbl)$snapshot_id
+  tbl <- icebergr_create_tag(tbl, "first")
+  tbl <- icebergr_update_schema(tbl, rename = c(group = "g"), types = c(id = "long"), move = c(group = "first"))
+  tbl <- icebergr_update_partitions(tbl, add = "bucket(4, id)", drop = "group")
+  tbl <- icebergr_append(tbl, data.frame(group = "b", id = 2^40, more = "x"), evolve = TRUE)
+  again <- icebergr_table(on$open(), on$table)
+  expect_equal(icebergr_schema(again)$name, c("group", "id", "more"))
+  expect_equal(icebergr_partitions(again)$name, "id_bucket_4")
+  got <- icebergr_collect(icebergr_scan(again, filter = group == "b"))
+  expect_equal(sort(as.numeric(got$id)), c(2, 2^40))
+  expect_equal(icebergr_count(icebergr_scan(again, ref = "first")), 3)
+  icebergr_rollback(again, first)
+  expect_equal(icebergr_count(icebergr_table(on$open(), on$table)), 3)
+  # Its rows were refused, so it is not there.
+  expect_error(icebergr_write(on$open(), paste0(on$database, ".u"), data.frame(day = as.Date(Inf))), "infinite")
+  expect_false(icebergr_table_exists(on$open(), paste0(on$database, ".u")))
+})
+
 test_that("a change to a Glue table whose answer was lost is not taken for a failure", {
   on <- glue_server()
   proxy <- local_fault_server("glue_proxy.py", on$port)

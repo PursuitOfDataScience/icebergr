@@ -120,6 +120,8 @@ rs_table_manifests <- function(tbl, snapshot_id) {
   rust(.Call(wrap__rs_table_manifests, tbl, snapshot_id))
 }
 
+rs_table_spec_files <- function(tbl) rust(.Call(wrap__rs_table_spec_files, tbl))
+
 rs_check_table <- function(tbl) rust(.Call(wrap__rs_check_table, tbl))
 
 rs_check_named <- function(cat, namespace, name) {
@@ -130,8 +132,12 @@ rs_update_properties <- function(tbl, set_keys, set_values, remove) {
   rust(.Call(wrap__rs_update_properties, tbl, set_keys, set_values, remove))
 }
 
-rs_update_schema <- function(tbl, add_schema_addr, overrides_json, parent, drop_columns) {
-  rust(.Call(wrap__rs_update_schema, tbl, add_schema_addr, overrides_json, parent, drop_columns))
+rs_update_schema <- function(tbl, add_schema_addr, overrides_json, changes_json) {
+  rust(.Call(wrap__rs_update_schema, tbl, add_schema_addr, overrides_json, changes_json))
+}
+
+rs_update_partitions <- function(tbl, changes_json) {
+  rust(.Call(wrap__rs_update_partitions, tbl, changes_json))
 }
 
 rs_expire_snapshots <- function(tbl, older_than_ms, table_default, retain_last,
@@ -148,6 +154,20 @@ rs_upgrade_format <- function(tbl, version) {
 
 rs_replace_sort_order <- function(tbl, sort_json) {
   rust(.Call(wrap__rs_replace_sort_order, tbl, sort_json))
+}
+
+rs_set_ref <- function(tbl, name, kind, snapshot_id, keep_ref_ms, keep_snapshots_ms,
+                       keep_snapshots, replace) {
+  rust(.Call(
+    wrap__rs_set_ref, tbl, name, kind, snapshot_id, keep_ref_ms, keep_snapshots_ms,
+    keep_snapshots, replace
+  ))
+}
+
+rs_drop_ref <- function(tbl, name) rust(.Call(wrap__rs_drop_ref, tbl, name))
+
+rs_rollback <- function(tbl, snapshot_id, any) {
+  rust(.Call(wrap__rs_rollback, tbl, snapshot_id, any))
 }
 
 rs_scan_start <- function(tbl, select, filter_json, snapshot_id, branch,
@@ -182,14 +202,16 @@ rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sen
   rust(.Call(wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, case_sensitive))
 }
 
-rs_table_append <- function(tbl, stream_addr, compression, property_keys,
-                            property_values, catalog_kind, max_partitions, lossy,
-                            from_r) {
+rs_table_append <- function(tbl, stream_addr, new_columns_addr, compression,
+                            property_keys, property_values, catalog_kind,
+                            max_partitions, lossy, from_r) {
   rust(.Call(
-    wrap__rs_table_append, tbl, stream_addr, compression, property_keys,
-    property_values, catalog_kind, max_partitions, lossy, from_r
+    wrap__rs_table_append, tbl, stream_addr, new_columns_addr, compression,
+    property_keys, property_values, catalog_kind, max_partitions, lossy, from_r
   ))
 }
+
+rs_undo_create <- function(tbl) rust(.Call(wrap__rs_undo_create, tbl))
 
 # Returned as it is, for `read_batches()` to look at.
 rs_last_read_error <- function() .Call(wrap__rs_last_read_error)

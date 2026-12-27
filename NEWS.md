@@ -50,6 +50,21 @@ tables that another engine had changed; see "Bug fixes".
   missing, damaged or not of the size that the table has for it, two versions made at
   the same time, and what an earlier release of icebergr left wrong. It works on a table
   that does not open as well.
+* **Columns can be renamed, widened, moved, documented and made optional**, all in one
+  commit and without rewriting a file: `rename`, `types`, `move`, `doc` and `optional` in
+  `icebergr_update_schema()`. `identifier` names the columns that identify a row, and
+  `icebergr_schema()` shows them.
+* **`icebergr_update_partitions()` changes how a table is partitioned** while it is in
+  use. The files that are there stay as they are, and a filter finds them by their old
+  partitions. A printed table says how many files are under which partitioning, and so does
+  `icebergr_partitions(tbl, all = TRUE)`.
+* **Tags and branches**: `icebergr_create_tag()` names the snapshot that an analysis used
+  and keeps it readable, `icebergr_create_branch()` makes a branch, and
+  `icebergr_drop_ref()` drops either.
+* **`icebergr_rollback()` goes back to an earlier snapshot.** It deletes nothing, so that
+  can be undone as well.
+* `evolve = TRUE` adds the columns and the rows in one commit, so that nobody sees the
+  columns without the rows, and a failed append leaves the columns as they were.
 
 ## Faster
 
@@ -204,12 +219,13 @@ tables that another engine had changed; see "Bug fixes".
 * More than 2 GB of text in one column can be appended.
 * A column may have any name, `...` and `_file` too.
 * `icebergr_write()` creates a table from a scan, a table or an Arrow stream, as its
-  help page said.
+  help page said. If the rows cannot be written, it leaves no empty table behind.
 * **A struct column can be added to a table**, with `icebergr_update_schema()` or
   `evolve = TRUE`. It was refused as required, whatever it held.
 * `evolve = TRUE` adds the new columns of an Arrow stream and of a scan too.
 * `types`, `required` and `doc` reach the fields inside a column: `"place.lat"`,
-  `"tags.element"`, `"scores.value"`.
+  `"tags.element"`, `"scores.value"`. A name in one of them that is in neither the data nor
+  the table is an error, where `icebergr_update_schema()` ignored it.
 * Text that is not UTF-8 is refused by its column and row, and in a column's name as well.
   A name used to end in a Rust panic.
 * Row names were dropped without a word, and are now with one.

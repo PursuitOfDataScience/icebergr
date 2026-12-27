@@ -9,14 +9,15 @@ icebergr_partitions(tbl, all = FALSE)
 \arguments{
 \item{tbl}{An \code{icebergr_table} from \code{\link[=icebergr_table]{icebergr_table()}}.}
 
-\item{all}{Report every partition spec the table has had, not only the
-current one. A table whose partitioning was changed by another engine keeps
-its old specs, and the files written under them.}
+\item{all}{Report every partitioning the table has had, not only the current one,
+with the number of data files that each still has. Files keep the partitioning they
+were written with when it changes.}
 }
 \value{
 A tibble with one row per partition field: \code{spec_id}, \code{field_id},
-\code{name}, \code{transform}, \code{source_id}, \code{source_name} and \code{is_default}. An
-unpartitioned table returns zero rows.
+\code{name}, \code{transform}, \code{source_id}, \code{source_name} and \code{is_default}. With \code{all = TRUE}
+also \code{data_files}, which counts those of the whole spec. A partitioning without
+fields has no row, so an unpartitioned table returns zero rows.
 }
 \description{
 The partition specification of an Iceberg table
@@ -35,5 +36,5 @@ icebergr_partitions(tbl)
 }
 \seealso{
 \code{\link[=icebergr_create_table]{icebergr_create_table()}}'s \code{partition_by} to create a partitioned
-table.
+table, and \code{\link[=icebergr_update_partitions]{icebergr_update_partitions()}} to change what it is partitioned by.
 }

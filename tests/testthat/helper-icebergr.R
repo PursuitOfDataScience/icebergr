@@ -200,8 +200,8 @@ with_properties <- function(warehouse, table, properties) {
   icebergr_register_table(reopened, table, path)
 }
 
-# Make a new schema current, as an ALTER TABLE in another engine would, and hand
-# back a handle.
+# Make a new schema current by hand, for what icebergr_update_schema() cannot make, and
+# hand back a handle.
 #
 # icebergr has no schema evolution of its own, yet two behaviours can only be
 # seen on a table that has had some: a schema changed with no write since, so
@@ -277,13 +277,18 @@ local_offline_rest <- function(env = parent.frame()) {
 }
 
 # Every function that changes a table, for the promises that all of them have to keep.
-# `data` is what to append. An upgrade is a change only for a table in format 1.
+# `data` is what to append. An upgrade is a change only for a table in format 1, and a
+# rollback one for a table that has two snapshots.
 table_changes <- function(data) {
   list(
     append = function(tbl) icebergr_append(tbl, data),
+    evolve = function(tbl) icebergr_append(tbl, cbind(data, more = 1L), evolve = TRUE),
     properties = function(tbl) icebergr_update_properties(tbl, set = c(owner = "me")),
     schema = function(tbl) icebergr_update_schema(tbl, add = data.frame(added = character())),
+    partitions = function(tbl) icebergr_update_partitions(tbl, add = names(data)[[1L]]),
     sort_order = function(tbl) icebergr_update_sort_order(tbl, names(data)[[1L]]),
+    tag = function(tbl) icebergr_create_tag(tbl, "mine"),
+    rollback = function(tbl) icebergr_rollback(tbl, icebergr_snapshots(tbl)$snapshot_id[[1L]]),
     expire = function(tbl) icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1),
     upgrade = function(tbl) icebergr_upgrade_format(tbl, 2)
   )
@@ -307,15 +312,38 @@ expect_all_changes_land <- function(catalog, name, open, args) {
     "  tbl <- icebergr_update_properties(tbl, set = stats::setNames('yes', mine('p')))",
     "  tbl <- icebergr_update_schema(tbl, add = stats::setNames(data.frame(integer()), mine('c')))",
     "  tbl <- icebergr_update_sort_order(tbl, if (i == 1) 'id' else mine('c'))",
+    "  tbl <- icebergr_update_partitions(tbl, add = paste0('bucket(', 10 * w + i, ', id)'))",
+    "  tbl <- icebergr_create_tag(tbl, mine('t'))",
+    "  more <- as.data.frame(c(row, stats::setNames(list(1L), mine('e'))))",
+    "  more[setdiff(icebergr_schema(tbl)$name, names(more))] <- NA_integer_",
+    "  more$id <- 100L * w + i",
+    "  tbl <- icebergr_append(tbl, more, evolve = TRUE)",
     "  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)",
     "}"
   ), args = args)
   testthat::expect_equal(said, rep("", 4L))
   tbl <- icebergr_table(catalog, name)
   each <- as.vector(outer(1:4, 1:2, paste, sep = "_"))
-  testthat::expect_setequal(icebergr_collect(tbl)$id, c(0L, outer(10L * 1:4, 1:2, `+`)))
+  rows <- icebergr_collect(tbl)
+  testthat::expect_setequal(rows$id, c(0L, outer(10L * 1:4, 1:2, `+`), outer(100L * 1:4, 1:2, `+`)))
   testthat::expect_true(all(paste0("p", each) %in% icebergr_properties(tbl)$name))
-  testthat::expect_setequal(icebergr_schema(tbl)$name, c("id", paste0("c", each)))
+  testthat::expect_setequal(icebergr_schema(tbl)$name, c("id", paste0("c", each), paste0("e", each)))
+  # A row and the column that came with it are the same commit.
+  for (one in each) {
+    id <- sum(as.integer(strsplit(one, "_")[[1]]) * c(100L, 1L))
+    testthat::expect_equal(rows$id[which(rows[[paste0("e", one)]] == 1L)], id)
+  }
+  testthat::expect_setequal(icebergr_partitions(tbl)$transform, sprintf("bucket[%d]", outer(10L * 1:4, 1:2, `+`)))
+  testthat::expect_true(all(paste0("t", each) %in% icebergr_refs(tbl)$name))
+}
+
+# Each of `filters` finds the rows of `tbl` that R finds in `data`, told apart by `key`.
+expect_filters_agree <- function(tbl, data, filters, key = "id") {
+  for (filter in filters) {
+    want <- data[[key]][which(rlang::eval_tidy(filter, data))]
+    got <- icebergr_collect(icebergr_scan(tbl, filter = !!filter))[[key]]
+    testthat::expect_equal(sort(as.numeric(got)), sort(as.numeric(want)), info = rlang::expr_text(filter))
+  }
 }
 
 # The data files a table's warehouse holds, relative to it.

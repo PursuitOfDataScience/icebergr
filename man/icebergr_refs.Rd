@@ -21,9 +21,9 @@ commits land on them, and tags, which name one snapshot for good. Every
 table has a \code{main} branch once it has a snapshot.
 }
 \details{
-Read any reference with \code{icebergr_scan(tbl, ref = "name")}. Creating and
-moving references needs transaction actions \code{iceberg-rust} does not have yet;
-tables whose branches and tags another engine manages read normally.
+Read any reference with \code{icebergr_scan(tbl, ref = "name")}. \code{\link[=icebergr_create_tag]{icebergr_create_tag()}} and
+\code{\link[=icebergr_create_branch]{icebergr_create_branch()}} make them, \code{\link[=icebergr_drop_ref]{icebergr_drop_ref()}} drops them, and
+\code{\link[=icebergr_rollback]{icebergr_rollback()}} moves \code{main}.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

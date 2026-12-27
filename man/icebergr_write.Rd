@@ -45,8 +45,9 @@ One call for the common case of "put this data frame in that table": the
 table is created from \code{data} when it does not exist, and \code{data} is appended.
 }
 \details{
-Creating and appending are two commits, so a table created here has two
-snapshots: the empty table, and the append.
+Creating the table and adding the rows are two commits. If the rows cannot be added, the
+table is dropped again, so that a failed call leaves no empty table. It stays only if
+nobody can say whether they were added; see \link{icebergr_errors}.
 }
 \examples{
 warehouse <- tempfile("warehouse")
