@@ -573,9 +573,8 @@ fn rs_table_upsert(
     let keyed = Arc::new(Keyed::new(batches, tbl.metadata().current_schema(), &by)?);
 
     let scope = Scope {
-        branch: settings.branch.clone(),
         filter: Some(keyed.filter()?),
-        partitions: None,
+        ..Scope::everything(&settings.branch)
     };
     let written = Written::new(tbl.table.file_io().clone());
     let change = Rewrite::new(&tbl, &now, &settings, what, scope, &written)?;

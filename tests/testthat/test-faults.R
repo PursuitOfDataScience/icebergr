@@ -116,9 +116,10 @@ test_that("rows are changed once whatever becomes of the answer, or not at all",
   changes <- list(
     function(tbl, ...) icebergr_delete(tbl, id == 1L, ...),
     function(tbl, ...) icebergr_overwrite(tbl, data.frame(id = 9L, v = "z"), where = id >= 3, ...),
-    function(tbl, ...) icebergr_upsert(tbl, data.frame(id = c(2L, 9L), v = c("y", NA)), by = "id", ...)
+    function(tbl, ...) icebergr_upsert(tbl, data.frame(id = c(2L, 9L), v = c("y", NA)), by = "id", ...),
+    function(tbl, ...) icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE, ...)
   )
-  after <- list(2:4, c(1:2, 9L), c(1:4, 9L))
+  after <- list(2:4, c(1:2, 9L), c(1:4, 9L), 1:4)
   for (i in seq_along(changes)) {
     change <- function(...) suppressMessages(changes[[i]](...))
     for (fault in c("409once", "500", "drop")) {
@@ -199,7 +200,11 @@ test_that("Ctrl-C while rows are written again ends that and leaves nothing behi
   on <- faulty_catalog()
   icebergr_write(on$catalog, "db.big", data.frame(id = 1:2e7, x = 0L))
   files <- data_files(on$warehouse)
-  for (change in c("icebergr_delete(tbl, id == 1)", "icebergr_upsert(tbl, data.frame(id = 1L, x = 1L), by = 'id')")) {
+  changes <- c(
+    "icebergr_delete(tbl, id == 1)", "icebergr_upsert(tbl, data.frame(id = 1L, x = 1L), by = 'id')",
+    "icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE)"
+  )
+  for (change in changes) {
     said <- interrupted(on, change, "db.big")
     expect_equal(said, "interrupted")
     expect_equal(data_files(on$warehouse), files)
@@ -269,7 +274,11 @@ test_that("a disk that fills up while rows are written again leaves the table as
   icebergr_create_namespace(catalog, "db")
   tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3, v = "a"))
   files <- list.files(warehouse, recursive = TRUE)
-  for (change in c("icebergr_delete(tbl, id == 1)", "icebergr_upsert(tbl, data.frame(id = 1:2, v = 'b'), by = 'id')")) {
+  changes <- c(
+    "icebergr_delete(tbl, id == 1)", "icebergr_upsert(tbl, data.frame(id = 1:2, v = 'b'), by = 'id')",
+    "icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE)"
+  )
+  for (change in changes) {
     said <- in_processes(1, c(
       "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')", change
     ), args = warehouse, env = local_shim("full_disk.c", "DISK_FULL=.parquet"))
@@ -294,6 +303,7 @@ test_that("a change dated before the last one is refused, and the clock is named
   changes <- list(
     function() icebergr_append(tbl, data.frame(id = 5L)),
     function() icebergr_delete(tbl, id == 1L),
+    function() icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE),
     function() icebergr_update_properties(tbl, set = c(a = "b")),
     function() icebergr_update_schema(tbl, add = data.frame(x = 1)),
     function() icebergr_update_sort_order(tbl, "id"),

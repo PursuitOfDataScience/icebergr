@@ -29,8 +29,10 @@ navbar:
       href: articles/pushdown.html
     - text: 'Time travel: snapshots, timestamps and branches'
       href: articles/time-travel.html
-    - text: Writing and maintaining tables
+    - text: Writing and changing tables
       href: articles/writing.html
+    - text: Looking after a table
+      href: articles/upkeep.html
     - text: 'Types: the R, Arrow and Iceberg correspondence'
       href: articles/types.html
     - text: Catalog configuration
@@ -53,6 +55,7 @@ articles:
   - pushdown
   - time-travel
   - writing
+  - upkeep
   - types
   - catalog-configuration
 
@@ -133,20 +136,26 @@ reference:
   - icebergr_fast_forward
   - icebergr_drop_ref
   - icebergr_rollback
-- title: Maintaining
+- title: Changing the table itself
   desc: >
-    Metadata-only changes, each one commit: properties, columns, partitioning,
-    snapshot expiry, format version and sort order. And a look at whether every
-    file of a table is there and whole.
+    Properties, columns, partitioning, sort order and format version. Each is one
+    commit that changes only metadata, and no data file is written again.
   contents:
-  - icebergr_check
   - icebergr_update_properties
   - icebergr_update_schema
   - icebergr_update_partitions
+  - icebergr_update_sort_order
+  - icebergr_upgrade_format
+- title: Upkeep
+  desc: >
+    Keep a table that is written to often quick and small: put small files together,
+    let go of old snapshots, delete what nothing needs any more, and see whether every
+    file is there and whole. `vignette("upkeep")` puts them in order.
+  contents:
+  - icebergr_compact
   - icebergr_expire_snapshots
   - icebergr_remove_orphans
-  - icebergr_upgrade_format
-  - icebergr_update_sort_order
+  - icebergr_check
 - title: Knowing the boundary
   desc: >
     Which parts of the Iceberg spec this build supports, and for each gap,

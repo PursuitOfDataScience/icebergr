@@ -31,6 +31,15 @@ got <- icebergr_collect(icebergr_table(open(), "db.t"))
 stopifnot(identical(sort(got$id), sort(c(1:10, rep(setdiff(data$id[is.na(data$g)], 3L), 2L)))))
 cat("written, read, filtered and changed in S3\n")
 
+old <- icebergr_files(tbl)$file_path
+tbl <- icebergr_compact(tbl, files = old, dry_run = FALSE)
+stopifnot(
+  !icebergr_files(tbl)$file_path %in% old,
+  identical(sort(icebergr_collect(icebergr_table(open(), "db.t"))$id), sort(got$id))
+)
+got <- icebergr_collect(icebergr_table(open(), "db.t"))
+cat("compacted in S3\n")
+
 # What only earlier states of the table needed.
 files <- icebergr_files(tbl)$file_path
 tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = icebergr_snapshots(tbl)$snapshot_id[1:2], delete_files = TRUE)

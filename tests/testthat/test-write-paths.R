@@ -212,6 +212,7 @@ test_that("a memory catalog reports a version that two processes made, whatever 
   bindings <- c(
     append = "rs_table_append", evolve = "rs_table_append", delete = "rs_table_delete",
     overwrite = "rs_table_overwrite", upsert = "rs_table_upsert", add_files = "rs_table_add_files",
+    compact = "rs_table_compact",
     fast_forward = "rs_fast_forward", properties = "rs_update_properties",
     schema = "rs_update_schema", partitions = "rs_update_partitions",
     sort_order = "rs_replace_sort_order", tag = "rs_set_ref", rollback = "rs_rollback",

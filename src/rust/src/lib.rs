@@ -13,6 +13,7 @@ mod avro;
 mod catalog;
 mod check;
 mod commit;
+mod compact;
 mod convert;
 mod directory;
 mod errors;
@@ -128,6 +129,7 @@ extendr_module! {
     use write;
     use rewrite;
     use upsert;
+    use compact;
     use add_files;
     use arrow_bridge;
 }

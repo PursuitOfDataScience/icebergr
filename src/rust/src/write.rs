@@ -319,6 +319,12 @@ impl Output {
         &self.schema
     }
 
+    /// Begin a new file once one has more than so many bytes, whatever the table says.
+    pub fn with_file_size(mut self, bytes: u64) -> Self {
+        self.target_file_size = usize::try_from(bytes).unwrap_or(usize::MAX);
+        self
+    }
+
     /// A writer whose files say that they are in `order`: engines may take their word for it.
     fn builder(&self, order: Option<&SortOrder>) -> iceberg::Result<DataWriterBuilder> {
         let builder = DataFileWriterBuilder::new(RollingFileWriterBuilder::new(
@@ -348,6 +354,28 @@ impl Output {
         let key = (spec.spec_id() != 0 || !spec.fields().is_empty())
             .then(|| PartitionKey::new(spec.clone(), self.schema.clone(), values));
         Ok(Sink::One(self.builder(order)?.build(key).await?))
+    }
+
+    /// Files for the rows of a file that is under `spec` with these `values`: they stay in their
+    /// partition. If a column is gone that the partition was made of, they go to where the
+    /// table would put them `now`.
+    pub async fn same_partition(
+        &self,
+        spec: Option<&PartitionSpecRef>,
+        values: Option<&Struct>,
+        order: Option<&SortOrder>,
+        now: &PartitionSpecRef,
+        limit: usize,
+    ) -> iceberg::Result<Sink> {
+        if let (Some(spec), Some(values)) = (spec, values) {
+            let known = |id| self.schema.field_by_id(id).is_some();
+            let mut parts = spec.fields().iter().zip(values.iter());
+            if parts.all(|(field, value)| value.is_none() || known(field.source_id)) {
+                let values = spec.resolve(&self.schema, values.clone())?;
+                return self.partition(spec, values, order).await;
+            }
+        }
+        self.partitions(now, order, limit).await
     }
 
     /// Files for rows that `spec` divides into partitions, `limit` of them at most.

@@ -172,6 +172,30 @@ test_that("files that a table no longer needs are deleted", {
   expect_equal(nrow(icebergr_check(tbl)), 0L)
 })
 
+test_that("small files are put together, and what they were needed for goes with them", {
+  on <- rest_server()
+  data <- data.frame(id = 1:6, g = rep(c("a", "b/c", NA), 2))
+  tbl <- icebergr_write(on$catalog, on$table("t"), data[1:3, ], partition_by = "g")
+  tbl <- icebergr_append(tbl, data[4:6, ])
+  for (i in 1:4) tbl <- icebergr_append(tbl, data.frame(id = 10L * i, g = "a"))
+  old <- icebergr_files(tbl)
+  expect_message(
+    done <- icebergr_compact(tbl, dry_run = FALSE),
+    "^Wrote 6 files .* again, as 1 ",
+    class = "icebergr_compacted"
+  )
+  again <- icebergr_table(on$catalog, on$table("t"))
+  expect_equal(icebergr_snapshots(again)$operation[[7]], "replace")
+  expect_length(setdiff(icebergr_files(again)$file_path, old$file_path), 1L)
+  expect_equal(sort(icebergr_collect(again)$id), c(data$id, 10L * 1:4))
+  expect_equal(icebergr_count(icebergr_scan(again, snapshot_id = icebergr_snapshots(again)$snapshot_id[[6]])), 10)
+  # The handle from before is behind now.
+  expect_error(icebergr_compact(tbl, files = old$file_path, dry_run = FALSE), class = "icebergr_concurrent_commit")
+  suppressMessages(tbl <- expire_all(done))
+  expect_equal(files_in(tbl), needed_by(tbl))
+  expect_equal(nrow(icebergr_check(tbl)), 0L)
+})
+
 test_that("a table has the format version that was asked for", {
   on <- rest_server()
   for (version in 1:2) {

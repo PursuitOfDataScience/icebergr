@@ -27,9 +27,9 @@ spark_table <- function(name) {
 
 # A copy of one to write to. It shares the files of the original, and gets its own
 # metadata with a location of its own, so that what a test adds goes there.
-spark_copy <- function(name, env = parent.frame()) {
+spark_copy <- function(name, namespace = "db", env = parent.frame()) {
   warehouse <- file.path(engines(), "spark")
-  from <- file.path(warehouse, "db", name, "metadata")
+  from <- file.path(warehouse, namespace, name, "metadata")
   versions <- list.files(from, pattern = "^v[0-9]+\\.metadata\\.json$")
   newest <- versions[[which.max(as.numeric(gsub("[^0-9]", "", versions)))]]
   text <- paste(readLines(file.path(from, newest), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
@@ -382,7 +382,7 @@ test_that("the rows of any table that Spark made can change here", {
     table <- paste(tbl$ident, collapse = ".")
     tables[[table]] <- icebergr_collect(tbl)
     # An equality delete of rows that no change was about is still there.
-    if (name == "eqdel") skip[[table]] <- "PyIceberg"
+    if (name %in% c("eqdel", "mor")) skip[[table]] <- "PyIceberg"
   }
   expect_gt(length(tables), 25L)
 
@@ -399,6 +399,112 @@ test_that("the rows of any table that Spark made can change here", {
     tables[[paste(tbl$ident, collapse = ".")]] <- icebergr_collect(tbl)
   }
   expect_engines_agree(file.path(engines(), "spark"), tables, skip = skip)
+})
+
+# The rows of the table `mor`: thirty at a time, and what was done to all but the last of them.
+mor_rows <- function() {
+  rows <- data.frame(id = 0:149, g = rep_len(c("a", "b", "c"), 150), v = as.character(0:149 %% 10))
+  before <- rows$id < 120
+  rows$v[before & rows$v == "5"] <- "new"
+  # A delete in a partition is not for the rows from before there were any.
+  of_a <- rows$v == "4" & rows$g == "a" & rows$id >= 30
+  rows[!(before & (rows$v %in% c("1", "2", "3") | of_a)), ]
+}
+
+test_that("a table whose rows other engines have deleted is compacted into one without delete files", {
+  sorted <- function(tbl) as.data.frame(dplyr::arrange(icebergr_collect(tbl), id))
+  plan <- function(...) suppressMessages(icebergr_compact(...))
+  opened <- spark_copy("mor")
+  rows <- mor_rows()
+  expect_equal(sorted(opened), rows, ignore_attr = "row.names")
+  files <- icebergr_files(opened)
+  expect_setequal(files$content, c("data", "position_deletes", "equality_deletes"))
+
+  # Every data file with a delete file is written again, and none of those stays.
+  shown <- plan(opened)
+  expect_equal(shown$partition, c(NA, "g=a", "g=b", "g=c"))
+  expect_true(all(shown$delete_files > 0))
+  said <- expect_message(tbl <- icebergr_compact(opened, dry_run = FALSE), class = "icebergr_compacted")
+  expect_equal(said$delete_files, sum(files$content != "data"))
+  expect_equal(sorted(tbl), rows, ignore_attr = "row.names")
+  expect_equal(unique(icebergr_files(tbl)$content), "data")
+  expect_equal(icebergr_check(tbl)$problem, character())
+  summary <- icebergr_snapshots(tbl)$summary[[nrow(icebergr_snapshots(tbl))]]
+  expect_match(summary, "\"total-delete-files\":\"0\"", fixed = TRUE)
+  tables <- stats::setNames(list(icebergr_collect(tbl)), paste(tbl$ident, collapse = "."))
+
+  # A part of the table: what applies to the rest of it is still there, and still does.
+  opened <- spark_copy("mor")
+  part <- plan(opened, where = g == "a", dry_run = FALSE)
+  expect_equal(sorted(part), rows, ignore_attr = "row.names")
+  left <- icebergr_files(part)
+  expect_true("equality_deletes" %in% left$content)
+  expect_equal(plan(part)$partition, c("g=b", "g=c"))
+  # The one for the partition is gone with the rows it was for, and can be named.
+  one <- with(files, file_path[content == "equality_deletes" & partition %in% "g=a"])
+  expect_length(one, 1L)
+  expect_false(one %in% left$file_path)
+  expect_equal(plan(opened, files = one)$partition, "g=a")
+  expect_equal(sorted(suppressMessages(icebergr_compact(part, dry_run = FALSE))), rows, ignore_attr = "row.names")
+
+  # Those that apply to nothing go, though no row is written.
+  opened <- spark_copy("dangling")
+  expect_setequal(icebergr_files(opened)$content, c("data", "position_deletes"))
+  expect_message(shown <- icebergr_compact(opened), "would take 2 delete files out of the table, which apply to nothing")
+  expect_equal(nrow(shown), 0L)
+  idle <- with(icebergr_files(opened), file_path[content != "data"])
+  expect_equal(nrow(plan(opened, files = idle)), 0L)
+  expect_message(tbl <- icebergr_compact(opened, dry_run = FALSE), "Took 2 delete files out of the table")
+  expect_equal(icebergr_files(tbl), icebergr_files(opened)[icebergr_files(opened)$content == "data", ])
+  expect_equal(ids(tbl), setdiff(1:10, c(3, 6, 9)))
+  tables[[paste(tbl$ident, collapse = ".")]] <- icebergr_collect(tbl)
+  expect_engines_agree(file.path(engines(), "spark"), tables)
+})
+
+test_that("the rows of a file that a table has twice are kept twice", {
+  opened <- spark_copy("twice", "odd")
+  rows <- c(1, 2, 2, 3, 3, 4, 4)
+  expect_equal(ids(opened), rows)
+  files <- subset(icebergr_files(opened), content == "data")
+  expect_equal(nrow(files), 2L)
+  expect_length(unique(files$file_path), 1L)
+  # Its size is right, and one of the two has a delete file.
+  tbl <- icebergr_update_properties(opened, set = c("write.target-file-size-bytes" = files$file_size_in_bytes[[1]]))
+  expect_equal(suppressMessages(icebergr_compact(tbl))$data_files, 2)
+  tbl <- suppressMessages(icebergr_compact(tbl, dry_run = FALSE))
+  expect_equal(ids(tbl), rows)
+  expect_equal(icebergr_check(tbl)$problem, character())
+  expect_equal(ids(suppressMessages(icebergr_delete(spark_copy("twice", "odd"), id == 2))), c(1, 3, 3, 4, 4))
+})
+
+test_that("any table that Spark made is read by every engine once it is compacted", {
+  as_rows <- function(data) sort(do.call(paste, c(unname(lapply(data, as_engine_text)), sep = "|")))
+  tables <- list()
+  made <- Sys.glob(file.path(engines(), "spark", "db", "*", "metadata", "v1.metadata.json"))
+  for (name in basename(dirname(dirname(made)))) {
+    tbl <- spark_copy(name)
+    files <- icebergr_files(tbl)
+    compact <- function() suppressMessages(icebergr_compact(tbl, files = files$file_path, dry_run = FALSE))
+    if (summary(tbl)$format_version > 2L) {
+      expect_error(compact(), "it has format version 3, where each row", info = name)
+      next
+    }
+    before <- tryCatch(icebergr_collect(tbl), error = function(e) NULL)
+    if (is.null(before)) {
+      expect_error(compact(), "write.format.default|has been dropped since", info = name)
+      next
+    }
+    after <- compact()
+    expect_equal(as_rows(icebergr_collect(after)), as_rows(before), info = name)
+    now <- icebergr_files(after)
+    expect_true(all(now$content == "data"), info = name)
+    expect_length(intersect(now$file_path, files$file_path), 0L)
+    expect_equal(icebergr_snapshots(after)$operation[[nrow(icebergr_snapshots(after))]], "replace")
+    expect_equal(icebergr_check(after)$problem, character(), info = name)
+    tables[[paste(after$ident, collapse = ".")]] <- icebergr_collect(after)
+  }
+  expect_gt(length(tables), 25L)
+  expect_engines_agree(file.path(engines(), "spark"), tables)
 })
 
 test_that("rows Spark deleted stay deleted", {

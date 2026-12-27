@@ -207,7 +207,8 @@ The current snapshot and every branch and tag head are never expired.
 
 By itself this changes metadata only. `delete_files = TRUE` also deletes the files that
 only the expired snapshots needed, which is what gives space back, and cannot be undone.
-What an expiry without it has left, `icebergr_remove_orphans()` finds later:
+`vignette("upkeep")` has more on that. What an expiry without it has left,
+`icebergr_remove_orphans()` finds later:
 
 ```{r}
 found <- icebergr_remove_orphans(trimmed, older_than = Sys.time() + 1)

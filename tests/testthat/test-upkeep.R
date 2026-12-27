@@ -197,6 +197,47 @@ test_that("metadata files that left the log are left over", {
   expect_equal(nrow(icebergr_check(tbl$catalog, "db.t")), 0)
 })
 
+test_that("a commit deletes old metadata files if the table asks for it", {
+  versions <- function(tbl) grep("metadata[.]json", files_in(tbl), value = TRUE)
+  properties <- c("write.metadata.previous-versions-max" = "2", "write.metadata.delete-after-commit.enabled" = "true")
+  for (codec in c("none", "gzip")) {
+    data <- data.frame(id = 1:3)
+    tbl <- icebergr_write(local_directory_catalog(), "db.t", data,
+      properties = c(properties, "write.metadata.compression-codec" = codec)
+    )
+    first <- icebergr_table(tbl$catalog, "db.t")
+    for (i in 1:3) tbl <- icebergr_append(tbl, data)
+    # Somebody may be about to read these, or to write the version after one of them.
+    expect_length(versions(tbl), 5)
+    meta <- file.path(summary(tbl)$location, "metadata")
+    # Checksums of Spark's, and a file that is none of Iceberg's.
+    file.create(file.path(meta, c(paste0(".", basename(versions(tbl))[[1]], ".crc"), "v1.txt")))
+    old <- list.files(meta, full.names = TRUE, all.files = TRUE, no.. = TRUE)
+    Sys.setFileTime(old, Sys.time() - 3600)
+    tbl <- icebergr_append(tbl, data)
+    end <- if (codec == "gzip") ".gz.metadata.json" else ".metadata.json"
+    expect_equal(versions(tbl), paste0("metadata/v", 4:6, end))
+    expect_setequal(basename(icebergr_metadata_log(tbl)$metadata_file), paste0("v", 4:6, end))
+    expect_equal(list.files(meta, "crc$|txt$", all.files = TRUE), "v1.txt")
+    # Nothing else was as old and went, and who had the table open still has it.
+    expect_equal(icebergr_count(tbl), 15)
+    expect_equal(nrow(icebergr_check(tbl)), 0)
+    expect_equal(nrow(icebergr_collect(first)), 3)
+    expect_equal(icebergr_count(icebergr_append(first, data)), 18)
+
+    # Without the property they stay.
+    tbl <- icebergr_update_properties(tbl, unset = "write.metadata.delete-after-commit.enabled")
+    Sys.setFileTime(list.files(meta, full.names = TRUE), Sys.time() - 3600)
+    before <- versions(tbl)
+    tbl <- icebergr_append(tbl, data)
+    expect_length(setdiff(before, versions(tbl)), 0)
+  }
+  # The other catalogs delete the one file that has left the log, and at once.
+  tbl <- icebergr_write(local_catalog(), "db.t", data.frame(id = 1:3), properties = properties)
+  for (i in 1:4) tbl <- icebergr_append(tbl, data.frame(id = i))
+  expect_length(versions(tbl), 3)
+})
+
 test_that("a directory with more than one table in it is left alone", {
   tbl <- local_changed()
   at <- summary(tbl)$location
@@ -227,7 +268,7 @@ test_that("a directory with more than one table in it is left alone", {
 test_that("a copy of a table does not delete the original's files", {
   tbl <- local_changed()
   warehouse <- tbl$catalog$warehouse
-  copy <- withr::local_tempdir()
+  copy <- normalizePath(withr::local_tempdir(), "/")
   file.copy(file.path(warehouse, "db"), copy, recursive = TRUE)
   there <- icebergr_table(icebergr_catalog("directory", warehouse = copy), "db.t")
   # The original goes on, and the copy does not know it.
@@ -248,7 +289,7 @@ test_that("a copy of a table does not delete the original's files", {
 
 test_that("a table is not harmed by the way that its paths are written", {
   skip_on_os("windows")
-  warehouse <- withr::local_tempdir()
+  warehouse <- normalizePath(withr::local_tempdir(), "/")
   real <- file.path(warehouse, "real")
   dir.create(real)
   file.symlink(real, link <- file.path(warehouse, "link"))

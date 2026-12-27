@@ -276,6 +276,7 @@ as soon as upstream has it.
 | `cd24288c` | The files of a plan share its filter, so that a plan with many files fits in memory | |
 | `dedfa4cf` | A file of a scan can be split at its row groups, for several threads to read | |
 | `bca6d4d9` | A scan can be told to read no more than so many rows of each file, and only their pages | |
+| `07e7ceec` | A file that a table has twice does not lose the rows that are deleted in only one of its entries | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

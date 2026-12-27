@@ -129,7 +129,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   tbl <- icebergr_create_table(catalog, name, random_rows(columns, 100),
     types = columns[c("i", intersect(names(columns), c("n", "f", "m")))], format_version = version,
     partition_by = if (chance(0.6)) sample(fields(columns), sample(1:2, 1)),
-    sort_by = if (chance(0.3)) "i"
+    sort_by = if (chance(0.3)) "i",
+    # So that a compaction makes a file for each row, several files, or one.
+    properties = c("write.target-file-size-bytes" = sample(c("500", "3000", "6000", "500000"), 1))
   )
   now <- function() {
     schema <- icebergr_schema(tbl)
@@ -268,6 +270,28 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       if (update) rows <- rows[!key(rows) %in% key(data), , drop = FALSE]
       heads[[of(branch)]] <<- stack_rows(rows, data[if (update && insert) TRUE else there == update, , drop = FALSE])
     },
+    compact = function() {
+      branch <- where_to()
+      at <- with(icebergr_refs(tbl), snapshot_id[name == of(branch)])
+      there <- if (length(at)) icebergr_files(tbl, at)$file_path
+      p <- stats::runif(1)
+      where <- if (p < 0.3) random_condition(type_of())
+      files <- if (p > 0.5) there[stats::runif(length(there)) < 0.7]
+      did <<- paste0(did, " (", if (is.null(files)) rlang::expr_text(where) else paste(length(files), "files"), ")")
+      said <- NULL
+      after <- withCallingHandlers(
+        icebergr_compact(tbl, where = !!where, files = files, dry_run = FALSE, branch = branch),
+        icebergr_compacted = function(m) {
+          said <<- m
+          rlang::cnd_muffle(m)
+        }
+      )
+      if (!is.null(files)) testthat::expect_equal(said$files, length(files), info = did)
+      now_there <- if (length(at)) with(icebergr_refs(after), icebergr_files(after, snapshot_id[name == of(branch)]))$file_path
+      testthat::expect_length(setdiff(there, now_there), said$files)
+      testthat::expect_length(setdiff(now_there, there), said$new_files)
+      tbl <<- after
+    },
     columns = function() {
       schema <- now()
       new <- setdiff(names(model_types), c(schema$names, "i", "l", "s"))
@@ -363,7 +387,7 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       version <<- 2
     }
   )
-  often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.6, sweep = 0.4, upgrade = 0.3)
+  often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, compact = 3, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.6, sweep = 0.4, upgrade = 0.3)
 
   agrees <- function(scan, rows, names, what) {
     got <- icebergr_collect(scan)

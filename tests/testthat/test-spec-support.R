@@ -31,7 +31,6 @@ test_that("the things this version deliberately omits are marked unsupported", {
   features <- icebergr_spec_support()$features
   unsupported <- features$feature[isFALSE_vec(features$supported)]
 
-  expect_true("Compaction / maintenance" %in% unsupported)
   expect_true("Table encryption" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
   expect_true("Hadoop/filesystem catalog" %in% unsupported)
@@ -68,6 +67,7 @@ test_that("the core reads and writes are marked supported", {
   expect_true("Append to a partitioned table" %in% supported)
   expect_true("Directory catalog" %in% supported)
   expect_true("Snapshot expiry" %in% supported)
+  expect_true("Compaction" %in% supported)
   expect_true("Rename, retype or reorder columns" %in% supported)
   expect_true("Partition evolution" %in% supported)
   expect_true("Manage branches and tags" %in% supported)

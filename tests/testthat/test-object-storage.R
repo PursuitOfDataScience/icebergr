@@ -65,6 +65,17 @@ test_that("a table in S3 is written, filtered, maintained and removed", {
   got <- icebergr_collect(icebergr_table(on$open(), on$table))
   expect_equal(as.data.frame(got[order(got$id), ]), want[order(want$id), ], ignore_attr = "row.names")
 
+  # Every file again, and in order.
+  tbl <- icebergr_update_sort_order(tbl, "desc(x)")
+  files <- icebergr_files(tbl)$file_path
+  suppressMessages(tbl <- icebergr_compact(tbl, files = files, dry_run = FALSE))
+  expect_false(any(icebergr_files(tbl)$file_path %in% files))
+  expect_equal(icebergr_files(tbl)$sort_order_id, rep(1L, 3L))
+  again <- icebergr_collect(icebergr_table(on$open(), on$table))
+  expect_equal(again[order(again$id), ], got[order(got$id), ])
+  one <- icebergr_collect(icebergr_scan(tbl, filter = g == "b", select = "x"))$x
+  expect_equal(one, sort(one, decreasing = TRUE))
+
   tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
   suppressMessages(tbl <- expire_all(tbl))
   expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)

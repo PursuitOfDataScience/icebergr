@@ -226,6 +226,12 @@ rs_table_overwrite <- function(tbl, stream_addr, new_columns_addr, settings, fil
   ))
 }
 
+rs_table_compact <- function(tbl, settings, filter_json, files, lenient, file_size, dry_run) {
+  rust(.Call(
+    wrap__rs_table_compact, tbl, settings, filter_json, files, lenient, file_size, dry_run
+  ))
+}
+
 rs_table_upsert <- function(tbl, stream_addr, new_columns_addr, settings, by, update, insert) {
   rust(.Call(
     wrap__rs_table_upsert, tbl, stream_addr, new_columns_addr, settings, by, update, insert

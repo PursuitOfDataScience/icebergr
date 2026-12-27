@@ -386,7 +386,8 @@ where
     results.ok_or_else(|| internal("a job has no result".to_string()).into())
 }
 
-fn internal(what: String) -> iceberg::Error {
+/// An error that is a mistake in this package.
+pub fn internal(what: String) -> iceberg::Error {
     iceberg::Error::new(
         iceberg::ErrorKind::Unexpected,
         format!("internal error: {what}"),

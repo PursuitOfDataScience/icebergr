@@ -15,10 +15,10 @@
 #' partition, sort order, reference and file inspection, reads with predicate
 #' and projection pushdown, snapshot and branch time travel, Arrow streams out,
 #' partitioned appends, deletes, overwrites and upserts that honour the table's
-#' write properties, and metadata-only maintenance: properties, columns,
-#' partitioning, tags, branches, rollback, snapshot expiry, format upgrades and
-#' sort orders. [icebergr_spec_support()] reports the full matrix for your
-#' specific build.
+#' write properties, changes to a table's properties, columns, partitioning, sort
+#' order and format version, tags, branches and rollbacks, and upkeep:
+#' compaction, snapshot expiry and the removal of files that nothing needs.
+#' [icebergr_spec_support()] reports the full matrix for your specific build.
 #'
 #' @section Credentials:
 #' Credentials are read from environment variables and are never accepted as

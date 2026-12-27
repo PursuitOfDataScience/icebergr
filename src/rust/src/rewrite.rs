@@ -25,7 +25,8 @@ use iceberg::metadata_columns::RESERVED_FIELD_ID_POS;
 use iceberg::scan::{ArrowRecordBatchStream, FileScanTask, FileScanTaskDeleteFile};
 use iceberg::spec::{
     DataContentType, DataFile, DataFileBuilder, DataFileFormat, FormatVersion, Literal,
-    PartitionSpecRef, PrimitiveLiteral, SchemaRef, Struct, TableMetadata,
+    ManifestContentType, ManifestStatus, PartitionSpecRef, PrimitiveLiteral, SchemaRef, Struct,
+    TableMetadata,
 };
 use iceberg::table::Table;
 use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
@@ -36,7 +37,8 @@ use crate::align::Aligner;
 use crate::commit::{Written, commit, same_table};
 use crate::errors::{RError, RResult, ctx};
 use crate::predicate::build_predicate;
-use crate::runtime::{Progress, block_on, run_all};
+use crate::read::{Batches, Room, in_order_on};
+use crate::runtime::{Progress, block_on, internal, run_all, threads};
 use crate::scan::{reader_options, usual_batch_size};
 use crate::table::{RTable, ReadAt, parse_json};
 use crate::write::{Incoming, Joining, Output, Settings, Sink, check_writable, write_all};
@@ -50,6 +52,8 @@ pub struct Scope {
     pub filter: Option<Predicate>,
     /// Only the files in these partitions, by their values with `one_zero()`.
     pub partitions: Option<Arc<HashSet<Struct>>>,
+    /// Only these files.
+    pub paths: Option<Arc<HashSet<String>>>,
 }
 
 impl Scope {
@@ -58,6 +62,7 @@ impl Scope {
             branch: branch.clone(),
             filter: None,
             partitions: None,
+            paths: None,
         }
     }
 
@@ -77,6 +82,9 @@ impl Scope {
                 file.partition()
                     .is_some_and(|p| partitions.contains(&one_zero(p)))
             });
+        }
+        if let Some(paths) = &self.paths {
+            files.retain(|file| paths.contains(file.data_file_path()));
         }
         files.sort_by(|a, b| a.data_file_path().cmp(b.data_file_path()));
         Ok(files)
@@ -105,7 +113,10 @@ struct Base {
     /// Those that the change removes.
     removed: HashSet<String>,
     /// Delete files that apply to no other data file and are removed as well.
-    deletes: Vec<FileScanTaskDeleteFile>,
+    deletes: Vec<DataFile>,
+    /// The new files have the rows of the removed ones, and no delete file stays that applies
+    /// to nothing, whether or not it did before.
+    same_rows: bool,
 }
 
 impl Base {
@@ -138,8 +149,17 @@ impl Base {
             ));
         }
         if !self.deletes.is_empty() {
-            let needed = needed(table, &self.scope.branch, &self.removed).await?;
-            if self.deletes.iter().any(|d| needed.contains(d.file_path())) {
+            let branch = &self.scope.branch;
+            let needed = needed(table, branch, &self.removed).await?;
+            let mut goes = !self.deletes.iter().any(|d| needed.contains(d.file_path()));
+            if self.same_rows {
+                let there = delete_files(table, branch).await?;
+                goes &= self
+                    .deletes
+                    .iter()
+                    .all(|d| there.contains_key(d.file_path()));
+            }
+            if !goes {
                 return Err(changed("the files that the rows are in"));
             }
         }
@@ -171,6 +191,49 @@ fn listed(files: &[FileScanTask]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Every delete file that a branch has, by its path.
+async fn delete_files(
+    table: &Table,
+    branch: &Option<String>,
+) -> iceberg::Result<HashMap<String, DataFile>> {
+    let metadata = table.metadata();
+    let snapshot = head(metadata, branch).and_then(|id| metadata.snapshot_by_id(id));
+    let Some(snapshot) = snapshot else {
+        return Ok(HashMap::new());
+    };
+    let list = table.manifest_list_reader(snapshot).load().await?;
+    let mut files = HashMap::new();
+    for manifest in list.entries() {
+        if manifest.content != ManifestContentType::Deletes {
+            continue;
+        }
+        let manifest = table.manifest_reader().read(manifest).await?;
+        for entry in manifest.entries() {
+            if entry.status() != ManifestStatus::Deleted {
+                let file = entry.data_file();
+                files.insert(file.file_path().to_string(), file.clone());
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The delete files of a branch that apply to nothing once these data files are `removed`.
+pub async fn idle_deletes(
+    table: &Table,
+    branch: &Option<String>,
+    removed: &HashSet<String>,
+) -> iceberg::Result<Vec<DataFile>> {
+    let mut deletes = delete_files(table, branch).await?;
+    if !deletes.is_empty() {
+        let needed = needed(table, branch, removed).await?;
+        deletes.retain(|path, _| !needed.contains(path));
+    }
+    let mut deletes: Vec<DataFile> = deletes.into_values().collect();
+    deletes.sort_by(|a, b| a.file_path().cmp(b.file_path()));
+    Ok(deletes)
+}
+
 /// The delete files that apply to any other data file than the `removed` ones.
 async fn needed(
     table: &Table,
@@ -199,6 +262,33 @@ impl FileReader {
         };
         let options = reader_options(usual_batch_size(tbl, &at, None), None, true, true);
         Self(tbl.table.reader_builder().with_options(options).build())
+    }
+
+    /// All rows of `files`, one file after another, with the columns that have these ids.
+    /// `None` is a sign that it is getting on. What waits to be taken shares the `room`.
+    pub fn read_all(
+        &self,
+        files: Vec<FileScanTask>,
+        columns: impl IntoIterator<Item = i32>,
+        room: &Room,
+    ) -> iceberg::Result<Batches> {
+        /// Other tasks do the same at the same time.
+        const FILES: usize = 2;
+        let (on, threads) = threads().map_err(|e| internal(e.to_string()))?;
+        let columns: Vec<i32> = columns.into_iter().collect();
+        let files = files.into_iter().map(|file| {
+            file.without_predicate()
+                .with_project_field_ids(columns.clone())
+        });
+        let reader = self.0.clone();
+        Ok(in_order_on(
+            &on,
+            reader,
+            files.collect(),
+            FILES,
+            threads,
+            room,
+        ))
     }
 
     /// The columns with these ids, and after them the place of each row in the file. The rows
@@ -330,21 +420,12 @@ impl Keep {
         }
     }
 
-    /// The rows stay in their partition and in their order. If a column is gone that the
-    /// partition was made of, they go to where the table would put them now.
+    /// The rows stay in their partition and in their order.
     async fn sink(&self, file: &FileScanTask) -> iceberg::Result<Sink> {
-        let schema = self.output.schema();
         let order = file.sort_order().map(|order| order.as_ref());
-        if let (Some(spec), Some(values)) = (file.partition_spec(), file.partition()) {
-            let known = |id| schema.field_by_id(id).is_some();
-            let mut parts = spec.fields().iter().zip(values.iter());
-            if parts.all(|(field, value)| value.is_none() || known(field.source_id)) {
-                let values = spec.resolve(schema, values.clone())?;
-                return self.output.partition(spec, values, order).await;
-            }
-        }
+        let (spec, values) = (file.partition_spec(), file.partition());
         self.output
-            .partitions(&self.spec, order, self.max_partitions)
+            .same_partition(spec, values, order, &self.spec, self.max_partitions)
             .await
     }
 }
@@ -411,6 +492,7 @@ impl<'a> Rewrite<'a> {
             files: listed(&files),
             removed: HashSet::new(),
             deletes: Vec::new(),
+            same_rows: false,
             scope,
         };
         // Ask before the work, and not only after it.
@@ -424,6 +506,23 @@ impl<'a> Rewrite<'a> {
             files,
             written: written.clone(),
         })
+    }
+
+    /// Take all files of the scope out for `new` ones that have the same rows, and commit that.
+    /// Delete files go that then apply to nothing. Returns how many of those there were.
+    ///
+    /// The files that were written are removed again if this fails.
+    pub fn commit_same_rows(mut self, new: Vec<DataFile>) -> RResult<(ExternalPtr<RTable>, usize)> {
+        self.base.same_rows = true;
+        let written = self.written.clone();
+        let paths = self
+            .files
+            .iter()
+            .map(|file| file.data_file_path().to_string());
+        self.base.removed = paths.collect();
+        let removed = self.removed_files().map_err(|e| written.remove(e))?;
+        let deletes = self.base.deletes.len();
+        Ok((self.swap(removed, new, None)?, deletes))
     }
 
     /// What goes from each file if every row of the scope does.
@@ -456,17 +555,28 @@ impl<'a> Rewrite<'a> {
         let written = self.written.clone();
         let (kept, rewritten, dropped) = self.keep(goes).map_err(|e| written.remove(e))?;
         let removed = self.removed_files().map_err(|e| written.remove(e))?;
-        let deletes: Vec<DataFile> = self
-            .base
-            .deletes
-            .iter()
-            .map(delete_file)
-            .collect::<Result<_, _>>()
-            .map_err(|e| written.remove(ctx(self.what, e)))?;
+        let new = new.into_iter().chain(kept).collect();
+        let table = self.swap(removed, new, joining)?;
+        Ok(Changed {
+            table: Some(table),
+            deleted,
+            rewritten,
+            dropped,
+        })
+    }
 
+    /// Commit that the files `removed` go, with the delete files that `removed_files()` has
+    /// found, and that `new` come.
+    fn swap(
+        self,
+        removed: Vec<DataFile>,
+        new: Vec<DataFile>,
+        joining: Option<&Joining>,
+    ) -> RResult<ExternalPtr<RTable>> {
+        let (deletes, same_rows) = (self.base.deletes.clone(), self.base.same_rows);
         let base = Arc::new(self.base);
         let branch = self.settings.branch.clone();
-        let table = commit(self.tbl, self.what, Some(&written), |tx| {
+        commit(self.tbl, self.what, Some(&self.written), |tx| {
             let holds = CustomAction::with_table(move |now| {
                 let base = base.clone();
                 async move {
@@ -480,20 +590,20 @@ impl<'a> Rewrite<'a> {
             }
             let mut change = tx
                 .overwrite()
-                .add_data_files(new.into_iter().chain(kept))
+                .add_data_files(new)
                 .delete_data_files(removed)
                 .remove_delete_files(deletes)
                 .set_snapshot_properties(self.settings.properties.clone());
+            if same_rows {
+                // The lists of files are put together as well, however few they are.
+                change = change
+                    .rows_stay_as_they_are()
+                    .with_manifest_min_merge_count(1);
+            }
             if let Some(branch) = branch {
                 change = change.to_branch(branch);
             }
             change.apply(tx)
-        })?;
-        Ok(Changed {
-            table: Some(table),
-            deleted,
-            rewritten,
-            dropped,
         })
     }
 
@@ -557,17 +667,26 @@ impl<'a> Rewrite<'a> {
             .filter(|file| removed.contains(file.data_file_path()))
             .filter(|file| seen.insert(file.data_file_path()))
             .collect();
-        let mut deletes: HashMap<&str, &FileScanTaskDeleteFile> = HashMap::new();
-        for delete in files.iter().flat_map(|file| file.deletes()) {
-            deletes.insert(delete.file_path(), delete);
-        }
-        if !deletes.is_empty() {
-            let needed = block_on(needed(&self.tbl.table, &self.settings.branch, removed))
-                .map_err(|e| ctx(self.what, e))?;
-            deletes.retain(|path, _| !needed.contains(*path));
-        }
-        let mut deletes: Vec<_> = deletes.into_values().cloned().collect();
-        deletes.sort_by(|a, b| a.file_path().cmp(b.file_path()));
+        let (table, branch) = (&self.tbl.table, &self.settings.branch);
+        let deletes = if self.base.same_rows {
+            block_on(idle_deletes(table, branch, removed)).map_err(|e| ctx(self.what, e))?
+        } else {
+            let mut deletes: HashMap<&str, &FileScanTaskDeleteFile> = HashMap::new();
+            for delete in files.iter().flat_map(|file| file.deletes()) {
+                deletes.insert(delete.file_path(), delete);
+            }
+            if !deletes.is_empty() {
+                let needed = block_on(needed(table, branch, removed));
+                let needed = needed.map_err(|e| ctx(self.what, e))?;
+                deletes.retain(|path, _| !needed.contains(*path));
+            }
+            let mut deletes: Vec<_> = deletes.into_values().collect();
+            deletes.sort_by(|a, b| a.file_path().cmp(b.file_path()));
+            let deletes = deletes.into_iter().map(delete_file);
+            deletes
+                .collect::<Result<_, _>>()
+                .map_err(|e| ctx(self.what, e))?
+        };
         let files = files.into_iter().map(data_file).collect::<Result<_, _>>();
         self.base.deletes = deletes;
         files.map_err(|e| ctx(self.what, e))
@@ -701,7 +820,7 @@ fn rs_table_overwrite(
 }
 
 /// `None` for every row.
-fn filter(tbl: &RTable, json: Nullable<String>) -> RResult<Option<Predicate>> {
+pub fn filter(tbl: &RTable, json: Nullable<String>) -> RResult<Option<Predicate>> {
     let NotNull(json) = json else {
         return Ok(None);
     };

@@ -1,10 +1,10 @@
 ---
-title: "Writing and Maintaining Tables"
+title: "Writing and Changing Tables"
 author: "Youzhi Yu<br><span style='font-size:85%;'>University of Chicago</span>"
 bibliography: vignette_reference.bib
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Writing and Maintaining Tables}
+  %\VignetteIndexEntry{Writing and Changing Tables}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -26,9 +26,10 @@ show <- function(x) {
 Writing is where a table format earns its keep: a commit is a table-format
 operation, not a query [@icebergspec]. This package creates namespaces and
 tables, partitioned or not, adds rows to them, deletes, replaces and updates
-rows, and maintains them: properties, columns, partitioning, tags and branches,
-snapshot expiry, sort order and format version. Everything it will not do, it
-refuses before writing anything.
+rows, and changes the tables themselves: properties, columns, partitioning, tags
+and branches, sort order and format version. Everything it will not do, it
+refuses before writing anything. `vignette("upkeep")` is about keeping a table
+that is written to often quick and small.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -303,7 +304,7 @@ orders <- icebergr_drop_ref(orders, "load")
 icebergr_count(orders)
 ```
 
-## Maintaining a table
+## Changing the table itself
 
 Each of these is one metadata-only commit, and each returns a new handle.
 
@@ -312,7 +313,7 @@ Each of these is one metadata-only commit, and each returns a new handle.
 ```{r}
 orders <- icebergr_update_properties(orders, set = c(
   "write.parquet.compression-codec" = "zstd",
-  "history.expire.min-snapshots-to-keep" = "2"
+  "write.target-file-size-bytes" = "268435456"
 ))
 icebergr_properties(orders)
 ```
@@ -352,18 +353,6 @@ icebergr_partitions(orders, all = TRUE)[, c("spec_id", "name", "transform", "dat
 **A bad load** is undone by `icebergr_rollback()`, which goes back to an earlier
 snapshot, and `icebergr_create_tag()` names a state to keep.
 `vignette("time-travel")` has both.
-
-**Snapshot expiry** keeps the metadata from growing with every commit, and with
-`delete_files = TRUE` gives back the space of rows that were deleted or replaced. Time
-travel to the expired snapshots stops working.
-
-```{r}
-nrow(icebergr_snapshots(orders))
-orders <- icebergr_expire_snapshots(orders,
-  retain_last = 1, older_than = Sys.time() + 60, delete_files = TRUE
-)
-nrow(icebergr_snapshots(orders))
-```
 
 **Sort order** and **format version** round this out:
 `icebergr_update_sort_order()` replaces the order files are written in, and

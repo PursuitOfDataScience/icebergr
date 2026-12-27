@@ -167,25 +167,95 @@ for name, version in [("posdel", 2), ("dv", 3)]:
     sql(f"INSERT INTO h.db.{name} SELECT CAST(id AS INT), CAST(id AS STRING) FROM range(1, 11)")
     sql(f"DELETE FROM h.db.{name} WHERE id % 3 = 0")
 
-for name in ["eqdel", "eqdel_dropped"]:
-    sql(f"CREATE TABLE h.db.{name} (id INT, v STRING) USING iceberg TBLPROPERTIES ('format-version' = '2')")
-    sql(f"INSERT INTO h.db.{name} VALUES (1, 'a'), (2, 'b'), (3, 'a')")
+
+
+def delete_equal(name, v, g=None):
+    """Delete the rows with this `v` by an equality delete, which Flink writes and Spark does not.
+    That is all of them, or those in the partition `g`."""
     table = java(name)
-    key = table.schema().select(["v"])
+    schema = table.schema()
+    spec, partition = table.specs()[0], None
+    if g is not None:
+        spec = table.spec()
+        row = jvm.org.apache.iceberg.data.GenericRecord.create(schema)
+        row.setField("g", g)
+        partition = jvm.org.apache.iceberg.PartitionKey(spec, schema)
+        partition.partition(row)
+    key = schema.select(["v"])
     ids = spark.sparkContext._gateway.new_array(jvm.int, 1)
-    ids[0] = table.schema().findField("v").fieldId()
-    file = jvm.org.apache.iceberg.Files.localOutput(f"{warehouse}/db/{name}/data/eq-delete.parquet")
+    ids[0] = schema.findField("v").fieldId()
+    file = jvm.org.apache.iceberg.Files.localOutput(f"{warehouse}/db/{name}/data/eq-delete-{v}.parquet")
     builder = getattr(jvm.org.apache.iceberg.data, "GenericFileWriterFactory$Builder")(table)
     factory = builder.equalityFieldIds(ids).equalityDeleteRowSchema(key).build()
     writer = factory.newEqualityDeleteWriter(
-        jvm.org.apache.iceberg.encryption.EncryptedFiles.plainAsEncryptedOutput(file), table.spec(), None
+        jvm.org.apache.iceberg.encryption.EncryptedFiles.plainAsEncryptedOutput(file), spec, partition
     )
     record = jvm.org.apache.iceberg.data.GenericRecord.create(key)
-    record.setField("v", "a")
+    record.setField("v", v)
     writer.write(record)
     writer.close()
     table.newRowDelta().addDeletes(writer.toDeleteFile()).commit()
+
+
+for name in ["eqdel", "eqdel_dropped"]:
+    sql(f"CREATE TABLE h.db.{name} (id INT, v STRING) USING iceberg TBLPROPERTIES ('format-version' = '2')")
+    sql(f"INSERT INTO h.db.{name} VALUES (1, 'a'), (2, 'b'), (3, 'a')")
+    delete_equal(name, "a")
 java("eqdel_dropped").updateSchema().deleteColumn("v").commit()
+
+# Many small files, some from before the table was partitioned, with rows deleted in each way that
+# version 2 has: by their place, in a file for a partition or for one data file, and by their
+# values, in the whole table or in a partition.
+sql(
+    "CREATE TABLE h.db.mor (id INT, g STRING, v STRING) USING iceberg TBLPROPERTIES ('format-version' = '2', "
+    "'write.delete.mode' = 'merge-on-read', 'write.update.mode' = 'merge-on-read')"
+)
+
+
+def thirty(first):
+    sql(
+        "INSERT INTO h.db.mor SELECT CAST(id AS INT), element_at(array('a', 'b', 'c'), CAST(id % 3 AS INT) + 1), "
+        f"CAST(id % 10 AS STRING) FROM range({first}, {first + 30})"
+    )
+
+
+thirty(0)
+sql("ALTER TABLE h.db.mor ADD PARTITION FIELD g")
+for first in [30, 60, 90]:
+    thirty(first)
+sql("ALTER TABLE h.db.mor SET TBLPROPERTIES ('write.delete.granularity' = 'partition')")
+sql("DELETE FROM h.db.mor WHERE v = '1'")
+sql("ALTER TABLE h.db.mor SET TBLPROPERTIES ('write.delete.granularity' = 'file')")
+sql("DELETE FROM h.db.mor WHERE v = '3'")
+delete_equal("mor", "2")
+delete_equal("mor", "4", g="a")
+sql("UPDATE h.db.mor SET v = 'new' WHERE v = '5'")
+thirty(120)
+
+# A file that the table has twice, once with a row deleted in it. Among other things a table like
+# this has every key twice, so it is not one of `db`.
+sql("CREATE NAMESPACE h.odd")
+sql(
+    "CREATE TABLE h.odd.twice (id INT) USING iceberg "
+    "TBLPROPERTIES ('format-version' = '2', 'write.delete.mode' = 'merge-on-read')"
+)
+spark.range(1, 5).selectExpr("CAST(id AS INT)").coalesce(1).write.parquet(str(raw / "twice"))
+once = (
+    f"CALL h.system.add_files(table => 'odd.twice', source_table => '`parquet`.`{raw}/twice`', "
+    "check_duplicate_files => false)"
+)
+sql(once)
+sql("DELETE FROM h.odd.twice WHERE id = 1")
+sql(once)
+
+# When Spark compacts a table, the delete files stay, and apply to nothing.
+sql(
+    "CREATE TABLE h.db.dangling (id INT) USING iceberg "
+    "TBLPROPERTIES ('format-version' = '2', 'write.delete.mode' = 'merge-on-read')"
+)
+sql("INSERT INTO h.db.dangling SELECT CAST(id AS INT) FROM range(1, 11)")
+sql("DELETE FROM h.db.dangling WHERE id % 3 = 0")
+sql("CALL h.system.rewrite_data_files(table => 'db.dangling', options => map('rewrite-all', 'true'))")
 
 # --- version 3 --------------------------------------------------------------------
 types = jvm.org.apache.iceberg.types.Types

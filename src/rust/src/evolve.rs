@@ -946,23 +946,30 @@ pub fn evolve_partitions(
                 new.source
             )));
         }
-        if let Some(other) = fields.iter_mut().find(|f| f.name == *name) {
-            if !(positional && other.transform == Transform::Void) {
+        let field = PartitionField {
+            source_id,
+            field_id,
+            name: name.clone(),
+            transform,
+        };
+        // What was dropped in format version 1 is still there after an upgrade.
+        if let Some(there) = fields.iter_mut().find(|f| f.field_id == field_id) {
+            *there = field;
+            continue;
+        }
+        if let Some(other) = fields.iter_mut().find(|f| f.name == field.name) {
+            if other.transform != Transform::Void {
                 return Err(RError::new(format!(
-                    "two partition fields cannot both be called {name:?}.\nGive the new one \
+                    "two partition fields cannot both be called {:?}.\nGive the new one \
                      another name, as in c({}_2 = {:?}).",
+                    field.name,
                     new.source,
                     partition_label(&transform, &new.source)
                 )));
             }
             other.name = format!("{}_{}", other.name, other.field_id);
         }
-        fields.push(PartitionField {
-            source_id,
-            field_id,
-            name: name.clone(),
-            transform,
-        });
+        fields.push(field);
     }
     if fields == current {
         return Ok(None);
@@ -1610,6 +1617,26 @@ mod tests {
                 "1002 code identity(code)"
             ]
         );
+        // After an upgrade it gets its value back, or makes way for another of its name.
+        let builder = one.clone().into_builder(None);
+        let upgraded = builder.upgrade_format_version(V2).unwrap();
+        let upgraded = upgraded.build().unwrap().metadata;
+        let back = repartition(&upgraded, &[("code", "identity", "code")], &[]).unwrap();
+        assert_eq!(
+            partitions(&back),
+            ["1000 code identity(code)", "1001 id_bucket_4 bucket[4](id)"]
+        );
+        let other = repartition(&upgraded, &[("code", "truncate[2]", "!code")], &[]).unwrap();
+        assert_eq!(
+            partitions(&other),
+            [
+                "1000 code_1000 void(code)",
+                "1001 id_bucket_4 bucket[4](id)",
+                "1002 code truncate[2](code)"
+            ]
+        );
+        let gone = repartition(&upgraded, &[], &["code"]).unwrap();
+        assert_eq!(partitions(&gone), ["1001 id_bucket_4 bucket[4](id)"]);
         // It is not there to be dropped again.
         let error = repartition(&one, &[], &["code"]).unwrap_err();
         assert!(

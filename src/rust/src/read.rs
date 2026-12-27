@@ -65,6 +65,11 @@ impl Room {
         }
     }
 
+    /// Room for a scan, or for several at the same time together.
+    pub fn usual() -> Self {
+        Self::new(OWN_KB, SHARED_KB)
+    }
+
     /// Everything will be kept in memory anyway, so there is nothing to wait for.
     pub fn unlimited(&self) {
         // Petabytes, and far below where the semaphore's own count ends.
@@ -338,12 +343,26 @@ pub fn in_order(
     let (at_once, room) = if first {
         (1, Room::new(1, 0))
     } else {
-        let room = Room::new(OWN_KB, SHARED_KB);
-        (at_once.unwrap_or(FILES.max(threads)), room)
+        (at_once.unwrap_or(FILES.max(threads)), Room::usual())
     };
+    let parts = if first { 1 } else { threads };
+    let batches = in_order_on(&on, reader, files, at_once, parts, &room);
+    Ok((batches, room))
+}
+
+/// The same on the threads of `on`, with `at_once` files read ahead, each cut into so many
+/// `parts` if it is large.
+pub fn in_order_on(
+    on: &Handle,
+    reader: ArrowReader,
+    files: Vec<FileScanTask>,
+    at_once: usize,
+    parts: usize,
+    room: &Room,
+) -> Batches {
     let large = large();
     let cut = move |file: FileScanTask| -> Vec<Unit> {
-        if first || threads < 2 {
+        if parts < 2 {
             return vec![Unit::whole(file)];
         }
         if file.predicate().is_some() || !file.deletes().is_empty() {
@@ -352,14 +371,14 @@ pub fn in_order(
         let widths = file.project_field_ids().iter().map(|id| width(&file, *id));
         let bytes = widths.sum::<u64>() * file.record_count().unwrap_or(0);
         vec![if bytes > large {
-            Unit::by_columns(file, threads)
+            Unit::by_columns(file, parts)
         } else {
             Unit::whole(file)
         }]
     };
-    let shared = room.clone();
+    let (on, shared) = (on.clone(), room.clone());
     let units = files.into_iter().flat_map(cut);
-    let batches = futures::stream::iter(units)
+    futures::stream::iter(units)
         // Each starts here, up to `at_once` of them before the batches of the first are taken.
         .map(move |unit| {
             let batches = unit.start(&on, &reader, &shared).map_ok(Some);
@@ -367,8 +386,7 @@ pub fn in_order(
         })
         .buffered(at_once)
         .flatten()
-        .boxed();
-    Ok((batches, room))
+        .boxed()
 }
 
 #[cfg(test)]

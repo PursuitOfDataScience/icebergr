@@ -40,6 +40,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use iceberg::io::FileIO;
@@ -268,6 +269,48 @@ fn note_version(dir: &Path, version: i64) {
         && newest > version
     {
         let _ = replace_file(&hint, newest.to_string().as_bytes());
+    }
+}
+
+/// How old a metadata file has to be before a commit deletes it.
+///
+/// Whoever listed the directory a moment ago is about to open the newest version, or to make the
+/// next one, and an NFS client can answer from a listing that is a minute old. If the version
+/// after that one were gone already, the exclusive create would not stop them, and their commit
+/// would be made to a table that has moved on.
+const GRACE: Duration = Duration::from_secs(10 * 60);
+
+/// Delete the metadata files from before the ones in the log of `metadata`, which has just been
+/// committed, if the table asks for that with `write.metadata.delete-after-commit.enabled`.
+///
+/// iceberg-rust's `delete_removed_metadata_files()`, for the other catalogs, deletes the file
+/// that this commit took off the log. That one may be too young here, so this looks for all that
+/// are older. Best effort: the commit has been made.
+fn delete_old_versions(dir: &Path, metadata: &TableMetadata) {
+    let wanted = metadata
+        .table_properties()
+        .metadata_delete_after_commit_enabled();
+    if !wanted.unwrap_or(false) {
+        return;
+    }
+    let version = |path: &Path| metadata_version(path.file_name()?.to_str()?);
+    let log = metadata.metadata_log().iter();
+    let Some(oldest) = log
+        .filter_map(|entry| version(Path::new(&entry.metadata_file)))
+        .min()
+    else {
+        return;
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let written = entry.metadata().and_then(|m| m.modified());
+        let age = written.ok().and_then(|at| at.elapsed().ok());
+        if version(&path).is_some_and(|version| version < oldest) && age > Some(GRACE) {
+            let _ = fs::remove_file(&path);
+            // Spark's checksum of it.
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let _ = fs::remove_file(dir.join(format!(".{name}.crc")));
+        }
     }
 }
 
@@ -500,6 +543,7 @@ impl DirectoryCatalog {
             Err(e) => return Err(io_err("could not write", &path, e)),
         }
         note_version(&dir, version);
+        delete_old_versions(&dir, metadata);
         Ok(with_slashes(&path))
     }
 

@@ -47,7 +47,8 @@ like the ones here, or if the table has the property \code{gc.enabled = false}.
 Most of what it finds in a table with many commits are old metadata files. A table keeps the
 last 100 in its log, or as many as \code{write.metadata.previous-versions-max} says, and nothing
 reads the ones before. With the property \code{write.metadata.delete-after-commit.enabled = true}
-each commit deletes the one that leaves the log.
+each commit deletes those that have left the log. In a \code{directory} catalog they stay ten
+minutes longer, for whoever has just looked up which version is the newest.
 
 Do not use it for a table that is registered in two catalogs. Each of them has its own
 snapshots, and the files of one look left over to the other.

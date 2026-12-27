@@ -53,11 +53,13 @@ decide which of the files to keep, move the other away and repeat what it had ch
 \item{\code{"wrong bounds"}}{The table has a smallest and a largest value for each column of a
 file, and these leave out some of the file's text. A filter on such a column then misses
 rows. icebergr 0.3.0 and earlier wrote this for appends of more than a million rows with
-text longer than 64 bytes in some of them. The rows are all there. Reading the table
-without a filter and writing it to a new one puts it right.}
+text longer than 64 bytes in some of them. The rows are all there, and \code{\link[=icebergr_compact]{icebergr_compact()}}
+puts it right if you name the files: \code{files = problems$file[problems$current]}.}
 \item{\code{"invalid name"}}{icebergr 0.3.0 wrote the name of a partition field into the
 manifest as it was, dots and spaces included. icebergr reads that again, as DuckDB,
-PyIceberg and Spark do. Engines that are built on iceberg-rust 0.11 do not.}
+PyIceberg and Spark do. Engines that are built on iceberg-rust 0.11 do not, until
+\code{\link[=icebergr_compact]{icebergr_compact()}} has written every file again, with
+\code{files = icebergr_files(tbl)$file_path}.}
 \item{\code{"outdated"}}{The file that tells some engines which version is the newest names
 another. The next change that icebergr makes to the table corrects it.}
 \item{\code{"left behind"}}{A temporary file of a write that was cut off. Nothing needs it, and

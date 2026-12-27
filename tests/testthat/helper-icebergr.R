@@ -288,6 +288,11 @@ table_changes <- function(data) {
     overwrite = function(tbl) suppressMessages(icebergr_overwrite(tbl, data)),
     upsert = function(tbl) suppressMessages(icebergr_upsert(tbl, data, by = key)),
     add_files = function(tbl) suppressMessages(icebergr_add_files(tbl, foreign_file("ids"))),
+    compact = function(tbl) {
+      # None if the table was dropped.
+      files <- tryCatch(icebergr_files(tbl)$file_path, icebergr_error = function(e) NULL)
+      suppressMessages(icebergr_compact(tbl, files = files, dry_run = FALSE))
+    },
     # Forward from the first snapshot, to where `main` is.
     fast_forward = function(tbl) icebergr_fast_forward(tbl, "old", to = "main"),
     properties = function(tbl) icebergr_update_properties(tbl, set = c(owner = "me")),
@@ -333,6 +338,7 @@ expect_all_changes_land <- function(catalog, name, open, args) {
     "    tbl <- icebergr_upsert(tbl, data.frame(id = own + c(0L, 100L)), by = 'id', conflict = 'retry')",
     "    tbl <- icebergr_delete(tbl, id == !!own, conflict = 'retry')",
     "    tbl <- icebergr_overwrite(tbl, row(tbl, own + 200L), where = id == !!(own + 100L), conflict = 'retry')",
+    "    tbl <- icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE, conflict = 'retry')",
     "  })",
     # Each process tags and expires only snapshots of its own. One that another process
     # has just expired cannot be tagged, and a tag that comes a moment before the
@@ -357,8 +363,9 @@ expect_all_changes_land <- function(catalog, name, open, args) {
   }
   testthat::expect_setequal(icebergr_partitions(tbl)$transform, sprintf("bucket[%d]", outer(10L * 1:4, 1:2, `+`)))
   testthat::expect_true(all(paste0("t", each) %in% icebergr_refs(tbl)$name))
-  # The first one and five for each round, of which one was expired.
-  testthat::expect_equal(nrow(icebergr_snapshots(tbl)), 1L + 4L * 2L * 4L)
+  # The first one and five for each round, of which one was expired. A compaction makes none if
+  # others have replaced all of its files in the meantime.
+  testthat::expect_equal(sum(icebergr_snapshots(tbl)$operation != "replace"), 1L + 4L * 2L * 4L)
   testthat::expect_equal(icebergr_check(tbl)$problem, character())
 }
 
