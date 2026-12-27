@@ -49,7 +49,7 @@ test_that("a name matching two columns is refused rather than guessed at", {
     "case is ignored"
   )
   # Unambiguous under case-sensitive matching, where it simply is not a column.
-  expect_null(column_ref(quote(iD), columns, case_sensitive = TRUE))
+  expect_null(column_ref(quote(iD), filter_columns(columns), environment()))
 })
 
 test_that("an ambiguous schema resolves to the column actually named", {
@@ -102,7 +102,7 @@ test_that("the translator resolves a differently-cased name when asked", {
   )
   expect_equal(
     translate_filter(quote(Id %in% c(1L, 2L)), columns, parent.frame(), case_sensitive = FALSE),
-    list(op = "in", col = "id", values = list(1L, 2L))
+    list(op = "in", col = "id", values = c(1L, 2L), na = FALSE, nan = FALSE)
   )
   expect_equal(
     translate_filter(quote(2L < Id), columns, parent.frame(), case_sensitive = FALSE),

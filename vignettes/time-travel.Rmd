@@ -98,6 +98,36 @@ in the list, never in this branch's log, and so never selected by `as_of`. It
 is still reachable by id, which is the right split: an explicit id is a request
 for a specific state, while a time is a request for the state this table was in.
 
+## Reading only what is new
+
+A program that follows a table as it grows need not read all of it each time. It keeps the
+id of the last snapshot that it has read, and asks for what was appended `after` that:
+
+```{r}
+new <- icebergr_scan(tbl, after = first)
+nrow(icebergr_scan_plan(new))
+icebergr_count(new)
+```
+
+Only the files that were added since are read. The next time, it goes on from the snapshot
+that is the current one now:
+
+```{r}
+seen <- summary(tbl)$snapshot_id
+icebergr_count(icebergr_scan(tbl, after = seen))
+```
+
+A compaction in between changes no rows, and is passed over. If rows were deleted or replaced
+in between, the new ones are not all that has changed. That is an error of class
+`icebergr_not_incremental`, for which a program reads the whole table once:
+
+```{r, eval = FALSE}
+new <- tryCatch(
+  icebergr_scan(tbl, after = seen),
+  icebergr_not_incremental = function(e) icebergr_scan(tbl)
+)
+```
+
 ## The schema travels too
 
 Iceberg records a schema per snapshot, so a column that has since been renamed or

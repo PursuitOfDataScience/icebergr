@@ -17,19 +17,21 @@ use arrow_schema::{Field, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::{StreamExt, TryStreamExt};
 use iceberg::arrow::{ArrowReaderOptions, schema_to_arrow_schema, type_to_arrow_type};
+use iceberg::expr::Predicate;
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_PARTITION, get_metadata_field, get_metadata_field_id, is_metadata_column_name,
 };
 use iceberg::scan::{FileScanTask, TableScan};
-use iceberg::spec::Type;
+use iceberg::spec::{FormatVersion, Operation, Snapshot, Type};
 
 use crate::arrow_bridge::{BlockingBatchReader, RReader, export_reader};
+use crate::conditions::Conditions;
 use crate::convert::ForR;
-use crate::errors::{RError, RResult, ctx};
+use crate::errors::{Kind, RError, RResult, ctx};
 use crate::predicate::build_predicate;
 use crate::read::in_order;
 use crate::runtime::block_on;
-use crate::table::{RTable, ReadAt};
+use crate::table::{RTable, ReadAt, parse_snapshot_id};
 
 /// Plan a scan: which files, which columns, which rows.
 ///
@@ -37,14 +39,14 @@ use crate::table::{RTable, ReadAt};
 fn configure(
     tbl: &RTable,
     select: &Option<Vec<String>>,
-    filter_json: &Option<String>,
+    filter: Option<Predicate>,
     at: &ReadAt,
-    case_sensitive: bool,
+    after: Nullable<String>,
     concurrency: Option<i32>,
 ) -> RResult<TableScan> {
     // Always case-sensitive upstream, whatever the caller asked for. Every name
     // that reaches the builder has already been resolved to the table's own
-    // spelling: `select` by icebergr_scan() in R, and each predicate column by
+    // spelling: `select` by icebergr_scan() in R, and each column of `filter` by
     // `predicate::reference`, which prefers an exact match. Passing
     // `case_sensitive = false` on made iceberg-rust bind the predicate a second
     // time through its case-insensitive index, a map keyed on the lowercased
@@ -64,11 +66,13 @@ fn configure(
         ReadAt::Branch(name) => builder.use_ref(name.clone()),
         ReadAt::Snapshot(id) => builder.snapshot_id(*id),
     };
+    if let NotNull(after) = after {
+        builder = builder.added_by(appended_after(tbl, at, &after)?);
+    }
 
     // Predicate pushdown: used to prune manifests, files and row groups.
-    if let Some(json) = filter_json {
-        let schema = tbl.schema_at(at)?;
-        builder = builder.with_filter(build_predicate(json, &schema, case_sensitive)?);
+    if let Some(filter) = filter {
+        builder = builder.with_filter(filter);
     }
 
     if let Some(n) = positive(concurrency) {
@@ -78,6 +82,79 @@ fn configure(
     builder
         .build()
         .map_err(|e| ctx("could not plan the scan", e))
+}
+
+/// The snapshots that appended rows after `after` and led to the state that is read.
+///
+/// Those rows are all that has changed only if nothing in between took rows away, and so it is
+/// an error if something did. A `replace` only put the same rows into other files.
+fn appended_after(tbl: &RTable, at: &ReadAt, after: &str) -> RResult<Vec<i64>> {
+    let metadata = tbl.metadata();
+    let after = parse_snapshot_id(after)?;
+    let whole = "Read the whole table once, and go on from its current snapshot.";
+    let error = |what: String| Err(RError::new(what).with_kind(Kind::NotIncremental));
+
+    let mut between: Vec<&Snapshot> = Vec::new();
+    let mut next = tbl.snapshot_at(at).map(|snapshot| snapshot.snapshot_id());
+    while let Some(id) = next.filter(|id| *id != after) {
+        let Some(snapshot) = metadata.snapshot_by_id(id) else {
+            break;
+        };
+        between.push(snapshot);
+        next = snapshot.parent_snapshot_id();
+    }
+    if next != Some(after) {
+        return error(if metadata.snapshot_by_id(after).is_some() {
+            format!(
+                "snapshot {after} did not lead to the state that is read: it is a later one, is \
+                 on another branch, or was rolled back.\n{whole}"
+            )
+        } else if next.is_some() {
+            format!(
+                "snapshot {after} is not in this table's history, or has been expired together \
+                 with one that came after it.\n{whole}"
+            )
+        } else {
+            format!("snapshot {after} is not in this table's history.\n{whole}")
+        });
+    }
+
+    let mut added = Vec::new();
+    for snapshot in between.into_iter().rev() {
+        let id = snapshot.snapshot_id();
+        let summary = snapshot.summary();
+        // A snapshot need not say what it did in format version 1, and then counts as an append.
+        let silent = metadata.format_version() == FormatVersion::V1
+            && summary.additional_properties.is_empty();
+        let did = match summary.operation {
+            Operation::Replace => continue,
+            Operation::Append if !silent => {
+                added.push(id);
+                continue;
+            }
+            Operation::Append => "does not say what it changed",
+            Operation::Delete => "deleted rows",
+            Operation::Overwrite => "deleted or replaced rows",
+        };
+        return error(format!(
+            "snapshot {id} {did}, so the rows appended after {after} are not all that has \
+             changed.\n{whole}\nOnly what was appended since that change: `after = \"{id}\"`."
+        ));
+    }
+    Ok(added)
+}
+
+/// The same for R, which asks when a scan is made.
+#[extendr]
+fn rs_appended_after(
+    tbl: ExternalPtr<RTable>,
+    snapshot_id: Nullable<String>,
+    branch: Nullable<String>,
+    after: &str,
+) -> RResult<Vec<String>> {
+    let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
+    let added = appended_after(&tbl, &at, after)?;
+    Ok(added.iter().map(i64::to_string).collect())
 }
 
 /// The files that a scan reads, oldest first, so that rows come back in the order in which they
@@ -168,12 +245,7 @@ pub fn reader_options(
 pub fn usual_batch_size(tbl: &RTable, at: &ReadAt, limit: Option<usize>) -> usize {
     const ROWS: usize = 8192;
     const LARGE_ROW: f64 = 4096.0;
-    let metadata = tbl.metadata();
-    let snapshot = match at {
-        ReadAt::Current => metadata.current_snapshot(),
-        ReadAt::Branch(name) => metadata.snapshot_for_ref(name),
-        ReadAt::Snapshot(id) => metadata.snapshot_by_id(*id),
-    };
+    let snapshot = tbl.snapshot_at(at);
     let total = |of: &str| -> Option<f64> {
         let summary = &snapshot?.summary().additional_properties;
         summary.get(of)?.parse().ok()
@@ -253,7 +325,7 @@ fn fallback_schema(tbl: &RTable, select: &Option<Vec<String>>, at: &ReadAt) -> R
 ///
 /// `for_r` converts the types nanoarrow cannot turn into R vectors (uuid,
 /// fixed) as batches arrive; the raw stream handed to arrow or DuckDB keeps
-/// Iceberg's own Arrow types.
+/// Iceberg's own Arrow types. `conditions` is the part of the filter that R evaluates.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rs_scan_start(
@@ -262,6 +334,7 @@ fn rs_scan_start(
     filter_json: Nullable<String>,
     snapshot_id: Nullable<String>,
     branch: Nullable<String>,
+    after: Nullable<String>,
     batch_size: Nullable<i32>,
     case_sensitive: bool,
     row_group_filtering: bool,
@@ -269,27 +342,29 @@ fn rs_scan_start(
     concurrency: Nullable<i32>,
     limit: Nullable<f64>,
     for_r: bool,
+    conditions: Nullable<List>,
 ) -> RResult<ExternalPtr<RReader>> {
     let select = select.into_option();
-    let filter_json = filter_json.into_option();
     let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
+    let schema = tbl.schema_at(&at)?;
+    let mut read = select.clone();
+    let conditions = Conditions::new(conditions, &mut read, &schema)?;
 
     let concurrency = concurrency.into_option();
-    let scan = configure(
-        &tbl,
-        &select,
-        &filter_json,
-        &at,
-        case_sensitive,
-        concurrency,
-    )?;
+    let filter = filter_json.into_option();
+    let filter = filter.map(|json| build_predicate(&json, &schema, case_sensitive));
+    let filter = filter.transpose()?;
+    let filtered = filter.is_some();
+    let scan = configure(&tbl, &read, filter, &at, after, concurrency)?;
     // A double, because R's integers stop at 2^31. R has checked that it is a count.
     let limit = limit.into_option().map(|n| n as usize);
+    // How many rows of a file are enough, if R does not leave some of them out.
+    let of_a_file = limit.filter(|_| conditions.is_none());
     // The first rows will do, if there is no filter that some of them do not match.
-    let first = limit.filter(|_| filter_json.is_none());
+    let first = of_a_file.filter(|_| !filtered);
     let batch_size =
         positive(batch_size.into_option()).unwrap_or_else(|| usual_batch_size(&tbl, &at, first));
-    let options = reader_options(batch_size, limit, row_group_filtering, row_selection);
+    let options = reader_options(batch_size, of_a_file, row_group_filtering, row_selection);
 
     let mut files = plan(&scan)?;
     if let Some(limit) = first {
@@ -299,8 +374,8 @@ fn rs_scan_start(
     let batches = in_order(reader, files, positive(concurrency), first.is_some())
         .map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, &at)?;
-    let converter = ForR::new(tbl.schema_at(&at)?.as_ref(), for_r);
-    let reader = BlockingBatchReader::new(batches, fallback, Some(converter), limit)?;
+    let converter = ForR::new(&schema, for_r);
+    let reader = BlockingBatchReader::new(batches, fallback, Some(converter), conditions, limit)?;
     Ok(ExternalPtr::new(RReader::new(reader)))
 }
 
@@ -330,30 +405,28 @@ fn rs_scan_prototype(
 /// returned as a second, long table keyed by the task's row, because a
 /// merge-on-read table's cost and correctness both turn on them.
 #[extendr]
+#[allow(clippy::too_many_arguments)]
 fn rs_scan_plan(
     tbl: ExternalPtr<RTable>,
     select: Nullable<Vec<String>>,
     filter_json: Nullable<String>,
     snapshot_id: Nullable<String>,
     branch: Nullable<String>,
+    after: Nullable<String>,
     case_sensitive: bool,
     limit: Nullable<f64>,
 ) -> RResult<List> {
     let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
-    let filter_json = filter_json.into_option();
-    let scan = configure(
-        &tbl,
-        &select.into_option(),
-        &filter_json,
-        &at,
-        case_sensitive,
-        None,
-    )?;
+    let schema = tbl.schema_at(&at)?;
+    let filter = filter_json.into_option();
+    let filter = filter.map(|json| build_predicate(&json, &schema, case_sensitive));
+    let filter = filter.transpose()?;
+    let filtered = filter.is_some();
+    let scan = configure(&tbl, &select.into_option(), filter, &at, after, None)?;
     let mut files = plan(&scan)?;
-    if let (NotNull(limit), None) = (limit, &filter_json) {
+    if let (NotNull(limit), false) = (limit, filtered) {
         enough(&mut files, limit as usize);
     }
-    let schema = tbl.schema_at(&at)?;
 
     let mut paths: Vec<String> = Vec::new();
     let mut records: Vec<Rfloat> = Vec::new();
@@ -439,6 +512,7 @@ fn rs_scan_plan(
 
 extendr_module! {
     mod scan;
+    fn rs_appended_after;
     fn rs_scan_start;
     fn rs_scan_prototype;
     fn rs_scan_plan;

@@ -22,6 +22,8 @@
 #'   dropped and created again, and this change was not made. Reload the table and
 #'   try again.
 #' * `icebergr_commit_unknown`: nobody can say whether the change was made; see below.
+#' * `icebergr_not_incremental`: more has happened to a table since a snapshot than that rows
+#'   were appended, so `icebergr_scan(after = )` cannot read what is new.
 #' * `icebergr_timeout`: the catalog or the storage took longer than
 #'   `ICEBERGR_TIMEOUT_SECONDS`, which is 300 unless it is set.
 #' * `icebergr_http_error`: a server refused a request. The condition has the `status`
@@ -29,7 +31,8 @@
 #'   any credential that is recognised in them.
 #' * `icebergr_dead_handle`: a handle that came back from [saveRDS()] or from another
 #'   process, and that cannot be opened again by itself.
-#' * `icebergr_unsupported_filter`: a filter that cannot be pushed down.
+#' * `icebergr_unsupported_filter`: a filter that cannot be pushed down, or a condition that
+#'   R cannot evaluate a batch of rows at a time.
 #' * `icebergr_ambiguous_column`: a name that fits two columns.
 #'
 #' Pressing Ctrl-C raises an ordinary interrupt.
@@ -62,6 +65,11 @@ NULL
 #' A binding's result, or the error it returned
 #' @noRd
 rust <- function(value) {
+  # The call itself, in which Rust may have asked R for something that has warnings.
+  force(value)
+  if (!is.null(the$warnings_kept)) {
+    give_warnings()
+  }
   if (inherits(value, "extendr_error")) {
     raise(value$value)
   }
@@ -79,6 +87,7 @@ raise <- function(e, call = user_call()) {
     if (!identical(e$message, "interrupted")) message(sentence_case(e$message))
     rlang::interrupt()
   }
+  raise_failed_condition(e$message, call)
 
   answer <- e$answer
   class <- c(
@@ -87,6 +96,7 @@ raise <- function(e, call = user_call()) {
       already_exists = "icebergr_already_exists",
       conflict = "icebergr_concurrent_commit",
       unknown = "icebergr_commit_unknown",
+      not_incremental = "icebergr_not_incremental",
       timed_out = "icebergr_timeout"
     ),
     if (!is.null(answer)) "icebergr_http_error",

@@ -49,6 +49,14 @@ cases <- list(
   "collect one row in two" = reads("db.mixed", mixed, function(tbl) {
     icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, filter = y < 0.5))
   }),
+  "find 5,000 integers" = reads("db.mixed", mixed, function(tbl) {
+    wanted <- as.integer(seq(1, rows, length.out = 5000))
+    icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, filter = id %in% wanted))
+  }),
+  "find 1,000 texts" = reads("db.mixed", mixed, function(tbl) {
+    wanted <- sprintf("user-%09d", as.integer(seq(1, rows, length.out = 1000)))
+    icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, filter = many %in% wanted))
+  }),
   "collect text" = reads("db.mixed", mixed, function(tbl) {
     icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, select = c("few", "many")))
   }),

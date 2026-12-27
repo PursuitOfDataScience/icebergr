@@ -14,7 +14,9 @@ icebergr_scan(
   ref = NULL,
   batch_size = NULL,
   case_sensitive = TRUE,
-  concurrency = NULL
+  concurrency = NULL,
+  after = NULL,
+  unsupported = getOption("icebergr.unsupported", "error")
 )
 }
 \arguments{
@@ -60,6 +62,14 @@ for the default: a manifest for each CPU core, and eight files. More of them hel
 a request takes long and there are many small files. It affects speed, not results.
 How many threads decode what has been read is for \code{ICEBERGR_WORKER_THREADS} to say; see
 \code{vignette("catalog-configuration", package = "icebergr")}.}
+
+\item{after}{Read only the rows that were appended after this snapshot, a character id as
+for \code{snapshot_id}. \code{NULL} reads all of them. See \emph{Reading only what is new}.}
+
+\item{unsupported}{What to do with a condition of \code{filter} that Iceberg cannot evaluate,
+such as \code{nchar(name) > 3}: \code{"error"}, or \code{"local"} to have R evaluate it on the rows that
+are read. See \emph{Conditions that R evaluates}. \code{options(icebergr.unsupported = "local")}
+changes the default for a session.}
 }
 \value{
 An \code{icebergr_scan} object. Materialise it with \code{\link[=icebergr_collect]{icebergr_collect()}},
@@ -85,15 +95,18 @@ rows, and of each only the pages with its first rows are read. With a \code{filt
 read until enough rows have matched. Whatever reads the scan gets that many rows, another
 table's \code{\link[=icebergr_append]{icebergr_append()}} and an Arrow stream included.
 
-Filters may use \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>}, \code{>=}, \code{&}, \code{|}, \code{!}, \code{\%in\%},
-\code{is.na()}, \code{is.nan()} and \code{startsWith()}, and a boolean column on its own
-(\code{filter = active} or \code{!active}). A bare name is read as a column when the
-table has a column of that name, and otherwise evaluated in the calling
-environment, so \code{filter = year == target} works with a local \code{target}. That
-holds wherever the name appears: an Iceberg predicate compares a column with a
-value, so a filter naming a column on both sides, such as \code{a > b}, is refused
-rather than reading \code{b} from the calling environment. Anything more elaborate
-should be applied in R after collecting.
+Filters may use \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>}, \code{>=}, \code{&}, \code{|}, \code{!}, \code{xor()}, \code{\%in\%},
+\code{between()}, \code{is.na()}, \code{is.nan()}, \code{is.finite()}, \code{is.infinite()}, \code{startsWith()},
+\code{grepl("^text", x)}, dplyr's \code{if_any()} and \code{if_all()}, and a boolean column on its own
+(\code{filter = active} or \code{!active}). A field of a struct is a column to a filter, written as in
+R: \code{place$lat > 45}. A set may have any number of values.
+
+A bare name is read as a column when the table has a column of that name, and otherwise
+evaluated in the calling environment, so \code{filter = year == target} works with a local
+\code{target}. That holds wherever the name appears: Iceberg compares a column with a value, so a
+filter with a column on both sides, such as \code{a > b}, is an error and does not read \code{b} from
+the calling environment. So is anything else that has no translation, unless \code{unsupported}
+leaves it to R.
 
 The rlang pronouns make the choice explicit: \code{.data$year} is always the
 column and \code{.env$year} always the local variable, so a variable may share a
@@ -106,13 +119,47 @@ A filter keeps the rows R's own evaluation of it would keep, \code{NA} and \code
 included, although Iceberg's rules for them differ: no comparison matches a
 \code{NaN}, \code{is.na()} is \code{TRUE} for one, \code{x == 0} matches \code{-0} as well as \code{0}, and
 \code{!(x \%in\% c(1, 2))} keeps the rows where \code{x} is \code{NA}, since \code{\%in\%} is never
-\code{NA} in R. A value that the column's type cannot hold is compared as R does it:
-\code{id < 2.5} and \code{id < Inf} work on an \code{int} column, and \code{id == 2.5} matches
-nothing. The exception is an ordering comparison between strings, which
-follows Iceberg's byte order; that agrees with R only in the C locale.
+\code{NA} in R; \code{x \%in\% c(1, NA)} finds them. A value that the column's type cannot
+hold is compared as R does it: \code{id < 2.5} and \code{id < Inf} work on an \code{int}
+column, and \code{id == 2.5} matches nothing. The exception is an ordering
+comparison between strings, which follows Iceberg's byte order; that agrees
+with R only in the C locale.
+}
 
-\code{startsWith()} is pushed down only against a \code{string} column, since Iceberg
-defines a prefix comparison for no other type.
+\section{Conditions that R evaluates}{
+
+With \code{unsupported = "local"}, R evaluates what Iceberg cannot. The sides of a \code{&} are looked
+at one by one, so \code{day == today & nchar(name) > 3} still skips the files of all other days,
+and R sees only the rows of today. A message of class \code{icebergr_filter_in_r} says which
+conditions are left to R, and the plan of \code{\link[=icebergr_scan_plan]{icebergr_scan_plan()}} has them in its attribute
+\code{filter}.
+
+R is given one batch of rows after another, so a condition may not depend on other rows:
+\code{x > mean(x)} and \code{!duplicated(id)} are errors. It sees the columns as \code{\link[=icebergr_collect]{icebergr_collect()}}
+returns them, with decimals as doubles, and keeps the rows for which it is \code{TRUE}. \code{limit}
+counts the rows that are left. A mistake is an error either way, such as a column that the
+table does not have, or a comparison with \code{NA}.
+
+An Arrow stream of such a scan is held in memory, since whoever reads it may do so where R
+cannot run.
+}
+
+\section{Reading only what is new}{
+
+\code{after} is for a program that follows a table as it grows. It keeps the id of the snapshot
+that it has read, \code{summary(tbl)$snapshot_id}, and gives it as \code{after} the next time. Only
+the files that were added since are read.
+
+Everything that adds rows and takes none away counts as an append, \code{\link[=icebergr_add_files]{icebergr_add_files()}}
+and an upsert of new keys included. A compaction in between changes no rows and is passed
+over. If rows were deleted or replaced in between, the new rows are not all that has
+changed. That is an error of class \code{icebergr_not_incremental}, which names the snapshot that
+did it, and so is an \code{after} that did not lead to the state that is read, because of a
+rollback for example. Then read the whole table once, and go on from there.
+
+\code{snapshot_id}, \code{as_of} and \code{ref} say up to which state to read. The columns are those of
+that state. \code{after} itself may have been expired, but not the snapshot that came after it, so
+let \code{\link[=icebergr_expire_snapshots]{icebergr_expire_snapshots()}} keep more than the time between two reads.
 }
 
 \section{Metadata columns}{
@@ -162,8 +209,21 @@ icebergr_collect(icebergr_scan(tbl, filter = id > !!id, select = "id"))
 # Which file each row came from
 icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 
+# What Iceberg cannot evaluate, left to R
+icebergr_collect(icebergr_scan(tbl,
+  filter = id > 1000 & nchar(event) > 6, select = c("id", "event"), unsupported = "local"
+))
+
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)
 nrow(icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]])))
 nrow(icebergr_collect(icebergr_scan(tbl, as_of = history$timestamp[[1]])))
+
+# Only what has come since, or everything if more than that has changed
+seen <- history$snapshot_id[[1]]
+new <- tryCatch(
+  icebergr_scan(tbl, after = seen),
+  icebergr_not_incremental = function(e) icebergr_scan(tbl)
+)
+nrow(icebergr_collect(new))
 }

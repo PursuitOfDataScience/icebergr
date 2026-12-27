@@ -29,9 +29,11 @@ enum Node {
     Not {
         arg: Box<Node>,
     },
-    #[serde(rename = "always_true")]
+    /// Whether the condition is TRUE: FALSE where it is NA, as in R's `grepl()`.
+    IsTrue {
+        arg: Box<Node>,
+    },
     AlwaysTrue,
-    #[serde(rename = "always_false")]
     AlwaysFalse,
     Eq {
         col: String,
@@ -61,10 +63,6 @@ enum Node {
         col: String,
         value: Json,
     },
-    NotStartsWith {
-        col: String,
-        value: Json,
-    },
     IsNull {
         col: String,
     },
@@ -80,10 +78,11 @@ enum Node {
     In {
         col: String,
         values: Vec<Json>,
-    },
-    NotIn {
-        col: String,
-        values: Vec<Json>,
+        /// Whether NA and NaN are among the values, which are none of `values`.
+        #[serde(default)]
+        na: bool,
+        #[serde(default)]
+        nan: bool,
     },
 }
 
@@ -91,10 +90,14 @@ enum Node {
 pub fn build_predicate(json: &str, schema: &Schema, case_sensitive: bool) -> RResult<Predicate> {
     let node: Node =
         serde_json::from_str(json).map_err(|e| ctx("could not read the filter expression", e))?;
-    Ok(build(&node, schema, case_sensitive)?.t)
+    Columns {
+        schema,
+        case_sensitive,
+    }
+    .build(&node, Rows::True)
 }
 
-/// The rows where an R filter expression is TRUE, and the rows where it is FALSE.
+/// Which rows a predicate is to match: those where an R expression has this answer.
 ///
 /// R's logic has three values, and a filter keeps only the rows where the
 /// expression is TRUE. Iceberg evaluates predicates with three values too (a
@@ -112,79 +115,305 @@ pub fn build_predicate(json: &str, schema: &Schema, case_sensitive: bool) -> RRe
 /// * The same total order puts -0.0 below 0.0, so `x == 0` missed a stored
 ///   -0.0, which R counts as zero.
 ///
-/// So every node is built as the pair of predicates matching exactly the rows
-/// where R says TRUE and exactly those where R says FALSE, and the connectives
-/// combine the pairs as R does: `!` swaps them, `a & b` is TRUE where both are
-/// TRUE and FALSE where either is FALSE, and `|` is the reverse. The scan uses
-/// the TRUE half. Negation is resolved here and never handed to Iceberg, which
-/// is what keeps Iceberg's own rules about nulls out of it.
-struct Truth {
-    t: Predicate,
-    f: Predicate,
+/// So a predicate is built that matches exactly the rows where R's answer is the wanted
+/// one, and what is wanted of a condition says what is wanted of its parts, as R combines
+/// them: `!` swaps TRUE and FALSE, `a & b` is TRUE where both are and FALSE where either
+/// is, and `|` is the reverse. Negation is resolved here and never handed to Iceberg,
+/// which is what keeps Iceberg's own rules about nulls out of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rows {
+    True,
+    False,
+    /// FALSE or NA.
+    NotTrue,
+    /// TRUE or NA.
+    NotFalse,
 }
 
-impl Truth {
-    fn new(t: Predicate, f: Predicate) -> Self {
-        Self { t, f }
+impl Rows {
+    /// The answers that `!` makes these of.
+    fn negated(self) -> Self {
+        match self {
+            Rows::True => Rows::False,
+            Rows::False => Rows::True,
+            Rows::NotTrue => Rows::NotFalse,
+            Rows::NotFalse => Rows::NotTrue,
+        }
     }
 
-    fn not(self) -> Self {
-        Self {
-            t: self.f,
-            f: self.t,
+    /// Whether TRUE is one of them, and so FALSE is not.
+    fn with_true(self) -> bool {
+        matches!(self, Rows::True | Rows::NotFalse)
+    }
+
+    fn with_na(self) -> bool {
+        matches!(self, Rows::NotTrue | Rows::NotFalse)
+    }
+
+    /// Of an answer that is TRUE or FALSE for every row and never NA.
+    fn of(self, answer: bool) -> Predicate {
+        if self.with_true() == answer {
+            Predicate::AlwaysTrue
+        } else {
+            Predicate::AlwaysFalse
         }
     }
 }
 
-fn build(node: &Node, schema: &Schema, cs: bool) -> RResult<Truth> {
-    Ok(match node {
+/// The columns that a filter can name.
+struct Columns<'a> {
+    schema: &'a Schema,
+    case_sensitive: bool,
+}
+
+impl Columns<'_> {
+    fn build(&self, node: &Node, rows: Rows) -> RResult<Predicate> {
         // Iceberg's And/Or are strictly binary, so an n-ary one is folded.
         // Predicate::and and ::or drop an AlwaysTrue or AlwaysFalse operand, so
         // the seeds add nothing to the result.
-        Node::And { args } => {
-            let (mut t, mut f) = (Predicate::AlwaysTrue, Predicate::AlwaysFalse);
-            for n in args {
-                let part = build(n, schema, cs)?;
-                t = t.and(part.t);
-                f = f.or(part.f);
+        let all = |args: &[Node]| {
+            args.iter().try_fold(Predicate::AlwaysTrue, |all, arg| {
+                Ok(all.and(self.build(arg, rows)?))
+            })
+        };
+        let any = |args: &[Node]| {
+            args.iter().try_fold(Predicate::AlwaysFalse, |any, arg| {
+                Ok(any.or(self.build(arg, rows)?))
+            })
+        };
+        match node {
+            // `a & b` is TRUE where both are, and not FALSE where neither is.
+            Node::And { args } if rows.with_true() => all(args),
+            Node::And { args } => any(args),
+            Node::Or { args } if rows.with_true() => any(args),
+            Node::Or { args } => all(args),
+            Node::Not { arg } => self.build(arg, rows.negated()),
+            Node::IsTrue { arg } if rows.with_true() => self.build(arg, Rows::True),
+            Node::IsTrue { arg } => self.build(arg, Rows::NotTrue),
+            Node::AlwaysTrue => Ok(rows.of(true)),
+            Node::AlwaysFalse => Ok(rows.of(false)),
+
+            Node::IsNull { col } => self.missing(col, rows),
+            Node::IsNotNull { col } => self.missing(col, rows.negated()),
+            Node::IsNan { col } => self.nan(col, rows),
+            Node::IsNotNan { col } => self.nan(col, rows.negated()),
+
+            Node::Eq { col, value } => self.compare(Cmp::Eq, col, value, rows),
+            Node::Ne { col, value } => self.compare(Cmp::Ne, col, value, rows),
+            Node::Lt { col, value } => self.compare(Cmp::Lt, col, value, rows),
+            Node::Lte { col, value } => self.compare(Cmp::Lte, col, value, rows),
+            Node::Gt { col, value } => self.compare(Cmp::Gt, col, value, rows),
+            Node::Gte { col, value } => self.compare(Cmp::Gte, col, value, rows),
+            Node::StartsWith { col, value } => self.prefix(col, value, rows),
+
+            Node::In {
+                col,
+                values,
+                na,
+                nan,
+            } => self.membership(col, values, (*na, *nan), rows),
+        }
+    }
+
+    /// `col <op> value`, which is NA for a missing value, and for a NaN too.
+    fn compare(&self, op: Cmp, col: &str, value: &Json, rows: Rows) -> RResult<Predicate> {
+        let (r, ty) = self.reference(col)?;
+        let op = if rows.with_true() { op } else { op.negate() };
+        let holds = |op: Cmp, d: &Datum| {
+            if is_float(&ty) {
+                float_compare(op, &r, d, &ty)
+            } else {
+                op.apply(r.clone(), d.clone())
             }
-            Truth::new(t, f)
-        }
-        Node::Or { args } => {
-            let (mut t, mut f) = (Predicate::AlwaysFalse, Predicate::AlwaysTrue);
-            for n in args {
-                let part = build(n, schema, cs)?;
-                t = t.or(part.t);
-                f = f.and(part.f);
+        };
+        let holds = match place(value, &ty, col)? {
+            Place::At(d) => holds(op, &d),
+            Place::Between(below, above) => {
+                let side =
+                    |op, d: Option<Datum>| d.map_or(Predicate::AlwaysFalse, |d| holds(op, &d));
+                match op {
+                    Cmp::Lt | Cmp::Lte => side(Cmp::Lte, below),
+                    Cmp::Gt | Cmp::Gte => side(Cmp::Gte, above),
+                    Cmp::Eq => Predicate::AlwaysFalse,
+                    Cmp::Ne => Predicate::AlwaysTrue,
+                }
             }
-            Truth::new(t, f)
+        };
+        Ok(among_comparable(holds, &r, &ty, rows))
+    }
+
+    /// `is.na(col)`, which R makes TRUE for NaN as well as for a missing value.
+    fn missing(&self, col: &str, rows: Rows) -> RResult<Predicate> {
+        let (r, ty) = self.reference(col)?;
+        Ok(if rows.with_true() {
+            incomparable(&r, &ty)
+        } else {
+            comparable(&r, &ty)
+        })
+    }
+
+    /// `is.nan(col)`, which is FALSE for a missing value. So Iceberg's `NOT NAN`, which is
+    /// true of a null, needs nothing added.
+    fn nan(&self, col: &str, rows: Rows) -> RResult<Predicate> {
+        let (r, ty) = self.reference(col)?;
+        Ok(match (is_float(&ty), rows.with_true()) {
+            (true, true) => r.is_nan(),
+            (true, false) => r.is_not_nan(),
+            // No other type has one.
+            (false, _) => rows.of(false),
+        })
+    }
+
+    /// `col %in% values`, which in R is TRUE or FALSE and never NA: a missing
+    /// value, or a NaN, is in the set only if the set has one.
+    ///
+    /// Unlike `compare()`, this needs no guard for a file that lacks the column, as long as
+    /// it says what a missing value is. iceberg-rust's constants for one agree: `IN` and the
+    /// zero range are FALSE, and `NOT IN` is TRUE.
+    fn membership(
+        &self,
+        col: &str,
+        values: &[Json],
+        (na, nan): (bool, bool),
+        rows: Rows,
+    ) -> RResult<Predicate> {
+        let (r, ty) = self.reference(col)?;
+        let float = is_float(&ty);
+        // What the column cannot hold is not in it.
+        let mut others = Vec::with_capacity(values.len());
+        // A zero in the set stands for both zeros, and cannot be looked up as one:
+        // -0.0 and 0.0 compare unequal row by row, while the set, keyed on the
+        // literal, holds only one of them. So it becomes a range test instead.
+        let mut zero = None;
+        for value in values {
+            match place(value, &ty, col)? {
+                Place::At(d) if float && is_zero(&d) => zero = Some(d),
+                Place::At(d) => others.push(d),
+                Place::Between(..) => {}
+            }
         }
-        Node::Not { arg } => build(arg, schema, cs)?.not(),
-        Node::AlwaysTrue => Truth::new(Predicate::AlwaysTrue, Predicate::AlwaysFalse),
-        Node::AlwaysFalse => Truth::new(Predicate::AlwaysFalse, Predicate::AlwaysTrue),
+        let zero = |op| zero.as_ref().map(|zero| float_compare(op, &r, zero, &ty));
 
-        Node::IsNull { col } => missing(col, schema, cs)?,
-        Node::IsNotNull { col } => missing(col, schema, cs)?.not(),
-        // is.nan(NA) is FALSE, and Iceberg's NOT NAN is true of a null, so the
-        // pair needs nothing added.
-        Node::IsNan { col } => {
-            let (r, _) = reference(col, schema, cs)?;
-            Truth::new(r.clone().is_nan(), r.is_not_nan())
+        // An empty set matches nothing, and says so directly rather than letting an
+        // empty IN list turn into a scan of everything.
+        Ok(if rows.with_true() {
+            let mut found = if others.is_empty() {
+                Predicate::AlwaysFalse
+            } else {
+                r.clone().is_in(others)
+            };
+            found = found.or(zero(Cmp::Eq).unwrap_or(Predicate::AlwaysFalse));
+            if na {
+                found = found.or(r.clone().is_null());
+            }
+            if float && nan {
+                found = found.or(r.is_nan());
+            }
+            found
+        } else {
+            let mut absent = if others.is_empty() {
+                Predicate::AlwaysTrue
+            } else {
+                r.clone().is_not_in(others)
+            };
+            absent = absent.and(zero(Cmp::Ne).unwrap_or(Predicate::AlwaysTrue));
+            absent = if na {
+                absent.and(r.clone().is_not_null())
+            } else {
+                absent.or(r.clone().is_null())
+            };
+            match (float, nan) {
+                (true, true) => absent.and(r.is_not_nan()),
+                (true, false) => absent.or(r.is_nan()),
+                (false, _) => absent,
+            }
+        })
+    }
+
+    /// A prefix comparison, which Iceberg defines only over string columns, and which is NA
+    /// for a missing value.
+    ///
+    /// `startsWith(id, "1")` against an `int` column parses cleanly on both sides:
+    /// R sees a column and a single string, and the prefix `"1"` converts to the
+    /// integer `1` here. So without this check the scan is planned against the
+    /// nonsense predicate `id STARTS WITH 1`. iceberg-rust does reject that, but only
+    /// from inside the statistics evaluators, and only for files that carry bounds:
+    /// a data file written without them would be read and its rows returned as
+    /// though the filter had been applied. The column and the operator are both in
+    /// hand here, so say so here instead.
+    fn prefix(&self, col: &str, value: &Json, rows: Rows) -> RResult<Predicate> {
+        let (r, ty) = self.reference(col)?;
+        if !matches!(ty, PrimitiveType::String) {
+            return Err(RError::new(format!(
+                "cannot compare the start of column {col:?}: it has Iceberg type {ty}, and only \
+                 a string has one."
+            )));
         }
-        Node::IsNotNan { col } => build(&Node::IsNan { col: col.clone() }, schema, cs)?.not(),
+        let Value::Text(start) = Value::of(value, &ty, col)? else {
+            return Err(mismatch(&ty, col, "a string"));
+        };
+        let start = Datum::string(start);
+        let holds = if rows.with_true() {
+            r.clone().starts_with(start)
+        } else {
+            r.clone().not_starts_with(start)
+        };
+        Ok(among_comparable(holds, &r, &ty, rows))
+    }
 
-        Node::Eq { col, value } => compare(Cmp::Eq, col, value, schema, cs)?,
-        Node::Ne { col, value } => compare(Cmp::Ne, col, value, schema, cs)?,
-        Node::Lt { col, value } => compare(Cmp::Lt, col, value, schema, cs)?,
-        Node::Lte { col, value } => compare(Cmp::Lte, col, value, schema, cs)?,
-        Node::Gt { col, value } => compare(Cmp::Gt, col, value, schema, cs)?,
-        Node::Gte { col, value } => compare(Cmp::Gte, col, value, schema, cs)?,
-        Node::StartsWith { col, value } => prefix(col, value, schema, cs)?,
-        Node::NotStartsWith { col, value } => prefix(col, value, schema, cs)?.not(),
+    /// Resolve a column name to a reference plus the primitive type of its literals. The
+    /// name of a field inside a struct is the whole path to it, `place.lat`.
+    fn reference(&self, col: &str) -> RResult<(Reference, PrimitiveType)> {
+        let schema = self.schema;
+        let field = if self.case_sensitive {
+            schema.field_by_name(col)
+        } else {
+            // An exact match first, even here. Iceberg column names are
+            // case-sensitive, so a schema may hold both `id` and `ID`, and
+            // iceberg-rust's case-insensitive index is a map keyed on the lowercased
+            // name -- one of the two wins arbitrarily. Relaxing the match must not
+            // resolve a name that *is* one of them to the other. R refuses a name
+            // that matches two columns and no column exactly before it reaches here.
+            schema
+                .field_by_name(col)
+                .or_else(|| schema.field_by_name_case_insensitive(col))
+        };
 
-        Node::In { col, values } => membership(col, values, schema, cs)?,
-        Node::NotIn { col, values } => membership(col, values, schema, cs)?.not(),
-    })
+        let Some(field) = field else {
+            // Column names are not secrets, so listing them is the most helpful
+            // thing we can do here.
+            let mut names: Vec<&str> = schema
+                .as_struct()
+                .fields()
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect();
+            names.sort_unstable();
+            return Err(RError::new(format!(
+                "cannot filter on {col:?}: no such column in the table schema.\n\
+                 Available columns: {}",
+                names.join(", ")
+            )));
+        };
+        let Type::Primitive(ty) = field.field_type.as_ref() else {
+            return Err(RError::new(format!(
+                "cannot filter on {col:?}: it has type {}, and Iceberg compares single values \
+                 only.",
+                crate::table::type_label(&field.field_type)
+            )));
+        };
+        // iceberg-rust gives a column that a file lacks its default before it evaluates a
+        // filter, but takes such a field inside a struct for missing.
+        let inside = schema.as_struct().field_by_id(field.id).is_none();
+        if inside && field.initial_default.is_some() {
+            return Err(RError::new(format!(
+                "cannot filter on {col:?}: older files of the table lack this field and have \
+                 its default instead, which iceberg-rust cannot compare inside a struct."
+            )));
+        }
+        let name = schema.name_by_field_id(field.id).unwrap_or(&field.name);
+        Ok((Reference::new(name), ty.clone()))
+    }
 }
 
 /// A comparison operator, kept symbolic until the column type is known.
@@ -270,19 +499,8 @@ fn float_compare(op: Cmp, r: &Reference, d: &Datum, ty: &PrimitiveType) -> Predi
     }
 }
 
-/// The rows where `col` holds a value R can compare: not null, and for a float
+/// The rows where a column holds a value R can compare: not null, and for a float
 /// not NaN either, since a comparison with NaN is NA in R.
-///
-/// `IS NOT NULL` looks redundant beside a comparison, which is already null for
-/// a null row, and in a file that has the column it is. It is there for a file
-/// that does not. A column added after a file was written is absent from that
-/// file, and iceberg-rust's row filter reads an absent column as "treat it as
-/// null" by answering each predicate outright, from a table of constants in
-/// `predicate_visitor.rs` that disagrees with itself: `<`, `<=`, `NOT STARTS
-/// WITH`, `NOT IN` and `NOT NAN` answer TRUE, the rest FALSE. So `b < 15` returned every row of every older file, each with `b` NA,
-/// which neither R nor Iceberg's own null semantics would. `IS NOT NULL` is one
-/// of the constants it gets right (FALSE), so the conjunction is FALSE there,
-/// and costs nothing where the column is present.
 fn comparable(r: &Reference, ty: &PrimitiveType) -> Predicate {
     let present = r.clone().is_not_null();
     if is_float(ty) {
@@ -292,32 +510,35 @@ fn comparable(r: &Reference, ty: &PrimitiveType) -> Predicate {
     }
 }
 
-/// `col <op> value`: TRUE where R says TRUE, FALSE where R says FALSE, and
-/// neither for a null, or for a NaN, which compares as NA in R.
-fn compare(op: Cmp, col: &str, value: &Json, schema: &Schema, cs: bool) -> RResult<Truth> {
-    let (r, ty) = reference(col, schema, cs)?;
-    let guard = comparable(&r, &ty);
-    let holds = |op: Cmp, d: &Datum| {
-        if is_float(&ty) {
-            float_compare(op, &r, d, &ty)
-        } else {
-            op.apply(r.clone(), d.clone())
-        }
-    };
-    let (t, f) = match place(value, &ty, col)? {
-        Place::At(d) => (holds(op, &d), holds(op.negate(), &d)),
-        Place::Between(below, above) => {
-            let side = |op, d: Option<Datum>| d.map_or(Predicate::AlwaysFalse, |d| holds(op, &d));
-            let (under, over) = (side(Cmp::Lte, below), side(Cmp::Gte, above));
-            match op {
-                Cmp::Lt | Cmp::Lte => (under, over),
-                Cmp::Gt | Cmp::Gte => (over, under),
-                Cmp::Eq => (Predicate::AlwaysFalse, Predicate::AlwaysTrue),
-                Cmp::Ne => (Predicate::AlwaysTrue, Predicate::AlwaysFalse),
-            }
-        }
-    };
-    Ok(Truth::new(t.and(guard.clone()), f.and(guard)))
+/// The other rows.
+fn incomparable(r: &Reference, ty: &PrimitiveType) -> Predicate {
+    let absent = r.clone().is_null();
+    if is_float(ty) {
+        absent.or(r.clone().is_nan())
+    } else {
+        absent
+    }
+}
+
+/// The rows where a comparison `holds`, and as R would have it, not those that have nothing
+/// to compare, unless NA is an answer that is wanted.
+///
+/// `IS NOT NULL` looks redundant beside a comparison, which is already null for
+/// a null row, and in a file that has the column it is. It is there for a file
+/// that does not. A column added after a file was written is absent from that
+/// file, and iceberg-rust's row filter reads an absent column as "treat it as
+/// null" by answering each predicate outright, from a table of constants in
+/// `predicate_visitor.rs` that disagrees with itself: `<`, `<=`, `NOT STARTS
+/// WITH`, `NOT IN` and `NOT NAN` answer TRUE, the rest FALSE. So `b < 15` returned every
+/// row of every older file, each with `b` NA, which neither R nor Iceberg's own null
+/// semantics would. `IS NOT NULL` is one of the constants it gets right (FALSE), so the
+/// conjunction is FALSE there, and costs nothing where the column is present.
+fn among_comparable(holds: Predicate, r: &Reference, ty: &PrimitiveType, rows: Rows) -> Predicate {
+    if rows.with_na() {
+        holds.or(incomparable(r, ty))
+    } else {
+        holds.and(comparable(r, ty))
+    }
 }
 
 /// The rows where `col`, a column of type `ty`, lies between two values of that type.
@@ -333,178 +554,6 @@ pub fn between(col: &str, ty: &PrimitiveType, (low, high): (Datum, Datum)) -> Pr
     side(Cmp::Gte, low)
         .and(side(Cmp::Lte, high))
         .and(comparable(&r, ty))
-}
-
-/// `is.na(col)`, which R makes TRUE for NaN as well as for a missing value.
-fn missing(col: &str, schema: &Schema, cs: bool) -> RResult<Truth> {
-    let (r, ty) = reference(col, schema, cs)?;
-    Ok(if is_float(&ty) {
-        Truth::new(
-            r.clone().is_null().or(r.clone().is_nan()),
-            r.clone().is_not_null().and(r.is_not_nan()),
-        )
-    } else {
-        Truth::new(r.clone().is_null(), r.is_not_null())
-    })
-}
-
-/// `col %in% values`, which in R is TRUE or FALSE and never NA: a missing
-/// value, or a NaN, is simply not in the set.
-///
-/// Unlike `compare()`, this needs no guard for a file that lacks the column.
-/// There every row is NA, so R's answer is FALSE, and iceberg-rust's constants
-/// agree: `IN` and the zero range are FALSE, `IS NULL` is TRUE, so the TRUE half
-/// is empty and the FALSE half is everything.
-fn membership(col: &str, values: &[Json], schema: &Schema, cs: bool) -> RResult<Truth> {
-    let (r, ty) = reference(col, schema, cs)?;
-    // What the column cannot hold is not in it.
-    let mut datums = Vec::with_capacity(values.len());
-    for value in values {
-        if let Place::At(d) = place(value, &ty, col)? {
-            datums.push(d);
-        }
-    }
-    let float = is_float(&ty);
-
-    // A zero in the set stands for both zeros, and cannot be looked up as one:
-    // -0.0 and 0.0 compare unequal row by row, while the set, keyed on the
-    // literal, holds only one of them. So it becomes a range test instead.
-    let (zero, rest): (Vec<Datum>, Vec<Datum>) =
-        datums.into_iter().partition(|d| float && is_zero(d));
-
-    // iceberg-rust 0.11's set predicate finds nothing on a byte column: `b IN
-    // (x'0102')` returned no rows where `b = x'0102'` returned one. So a set of
-    // bytes is spelled as the equalities it means, which is the same predicate
-    // to every pruning stage.
-    let bytes = matches!(
-        ty,
-        PrimitiveType::Binary | PrimitiveType::Fixed(_) | PrimitiveType::Uuid
-    );
-
-    // An empty set matches nothing, and says so directly rather than letting an
-    // empty IN list turn into a scan of everything.
-    let mut t = if rest.is_empty() {
-        Predicate::AlwaysFalse
-    } else if bytes {
-        rest.iter()
-            .map(|d| r.clone().equal_to(d.clone()))
-            .reduce(|a, b| a.or(b))
-            .unwrap_or(Predicate::AlwaysFalse)
-    } else {
-        r.clone().is_in(rest.clone())
-    };
-    let mut f = if rest.is_empty() {
-        Predicate::AlwaysTrue
-    } else if bytes {
-        rest.iter()
-            .map(|d| r.clone().not_equal_to(d.clone()))
-            .reduce(|a, b| a.and(b))
-            .unwrap_or(Predicate::AlwaysTrue)
-    } else {
-        r.clone().is_not_in(rest)
-    };
-    if let Some(z) = zero.first() {
-        t = t.or(float_compare(Cmp::Eq, &r, z, &ty));
-        f = f.and(float_compare(Cmp::Ne, &r, z, &ty));
-    }
-
-    let absent = if float {
-        r.clone().is_null().or(r.is_nan())
-    } else {
-        r.is_null()
-    };
-    Ok(Truth::new(t, f.or(absent)))
-}
-
-/// A prefix comparison, which Iceberg defines only over string columns.
-///
-/// `startsWith(id, "1")` against an `int` column parses cleanly on both sides:
-/// R sees a column and a single string, and the prefix `"1"` converts to the
-/// integer `1` here. So without this check the scan is planned against the
-/// nonsense predicate `id STARTS WITH 1`. iceberg-rust does reject that, but only
-/// from inside the statistics evaluators, and only for files that carry bounds:
-/// a data file written without them would be read and its rows returned as
-/// though the filter had been applied. The column and the operator are both in
-/// hand here, so say so here instead.
-///
-/// `startsWith(NA, p)` is NA in R. Both halves are null for a null row, but not
-/// for a file that lacks the column, where iceberg-rust answers `NOT STARTS
-/// WITH` with TRUE; see `comparable()`.
-fn prefix(col: &str, value: &Json, schema: &Schema, cs: bool) -> RResult<Truth> {
-    let (r, ty) = reference(col, schema, cs)?;
-    if !matches!(ty, PrimitiveType::String) {
-        return Err(RError::new(format!(
-            "cannot use startsWith() on column {col:?}: it has Iceberg type \
-             {ty}, and Iceberg compares prefixes only on string columns.\n\
-             Select the column and filter it in R after icebergr_collect() \
-             instead."
-        )));
-    }
-    let Value::Text(start) = Value::of(value, &ty, col)? else {
-        return Err(mismatch(&ty, col, "a string"));
-    };
-    let d = Datum::string(start);
-    let guard = comparable(&r, &ty);
-    Ok(Truth::new(
-        r.clone().starts_with(d.clone()).and(guard.clone()),
-        r.not_starts_with(d).and(guard),
-    ))
-}
-
-/// Resolve a column name to a reference plus the primitive type of its literals.
-fn reference(col: &str, schema: &Schema, cs: bool) -> RResult<(Reference, PrimitiveType)> {
-    // `cs` is case *sensitivity*, matching icebergr_scan(case_sensitive =).
-    // Getting this the wrong way round silently resolves "ID" to a column named
-    // "id" on a case-sensitive scan, and refuses it on a case-insensitive one.
-    let field = if cs {
-        schema.field_by_name(col)
-    } else {
-        // An exact match first, even here. Iceberg column names are
-        // case-sensitive, so a schema may hold both `id` and `ID`, and
-        // iceberg-rust's case-insensitive index is a map keyed on the lowercased
-        // name -- one of the two wins arbitrarily. Relaxing the match must not
-        // resolve a name that *is* one of them to the other. R refuses a name
-        // that matches two columns and no column exactly before it reaches here.
-        schema
-            .field_by_name(col)
-            .or_else(|| schema.field_by_name_case_insensitive(col))
-    };
-
-    let Some(field) = field else {
-        // Column names are not secrets, so listing them is the most helpful
-        // thing we can do here.
-        let mut names: Vec<&str> = schema
-            .as_struct()
-            .fields()
-            .iter()
-            .map(|f| f.name.as_str())
-            .collect();
-        names.sort_unstable();
-        return Err(RError::new(format!(
-            "cannot filter on {col:?}: no such column in the table schema.\n\
-             Available columns: {}",
-            names.join(", ")
-        )));
-    };
-
-    match field.field_type.as_ref() {
-        Type::Primitive(p) => Ok((Reference::new(field.name.clone()), p.clone())),
-        // No advice to filter on a nested field by its dotted path: it cannot
-        // work by any route. iceberg-rust resolves such a path when *binding*
-        // the predicate, because the schema's name index covers nested fields,
-        // but then fails to plan the scan with "Field lat not found in schema";
-        // and projecting one is refused outright as "not a direct child of
-        // schema". Reading the parent column and filtering in R is the only
-        // thing that does work, so that is what this says.
-        other => Err(RError::new(format!(
-            "cannot filter on {col:?}: it has type {}, and Iceberg pushes down \
-             filters only on primitive columns.\n\
-             Nested fields cannot be pushed down at all, by their dotted path or \
-             otherwise. Select {col:?} and filter it in R after \
-             icebergr_collect().",
-            crate::table::type_label(other)
-        ))),
-    }
 }
 
 /// A value to compare a column with, as R holds it.
@@ -921,6 +970,174 @@ mod tests {
 
     fn decimal(precision: u32, scale: u32) -> PrimitiveType {
         PrimitiveType::Decimal { precision, scale }
+    }
+
+    /// What R says of a condition on `x`, which is missing or a number.
+    fn in_r(node: &Node, x: Option<f64>) -> Option<bool> {
+        let number = |json: &Json| json.as_f64().unwrap();
+        let known = x.filter(|x| !x.is_nan());
+        let compare =
+            |value: &Json, holds: fn(f64, f64) -> bool| Some(holds(known?, number(value)));
+        match node {
+            Node::And { args } => {
+                let args: Vec<_> = args.iter().map(|arg| in_r(arg, x)).collect();
+                let all = || args.iter().all(|arg| *arg == Some(true)).then_some(true);
+                if args.contains(&Some(false)) {
+                    Some(false)
+                } else {
+                    all()
+                }
+            }
+            Node::Or { args } => {
+                let args: Vec<_> = args.iter().map(|arg| in_r(arg, x)).collect();
+                let none = || args.iter().all(|arg| *arg == Some(false)).then_some(false);
+                if args.contains(&Some(true)) {
+                    Some(true)
+                } else {
+                    none()
+                }
+            }
+            Node::Not { arg } => in_r(arg, x).map(|holds| !holds),
+            Node::IsTrue { arg } => Some(in_r(arg, x) == Some(true)),
+            Node::AlwaysTrue => Some(true),
+            Node::AlwaysFalse => Some(false),
+            Node::IsNull { .. } => Some(known.is_none()),
+            Node::IsNotNull { .. } => Some(known.is_some()),
+            Node::IsNan { .. } => Some(x.is_some_and(f64::is_nan)),
+            Node::IsNotNan { .. } => Some(!x.is_some_and(f64::is_nan)),
+            Node::Eq { value, .. } => compare(value, |x, v| x == v),
+            Node::Ne { value, .. } => compare(value, |x, v| x != v),
+            Node::Lt { value, .. } => compare(value, |x, v| x < v),
+            Node::Lte { value, .. } => compare(value, |x, v| x <= v),
+            Node::Gt { value, .. } => compare(value, |x, v| x > v),
+            Node::Gte { value, .. } => compare(value, |x, v| x >= v),
+            Node::StartsWith { .. } => unreachable!("x is a number"),
+            Node::In {
+                values, na, nan, ..
+            } => Some(match x {
+                None => *na,
+                Some(x) if x.is_nan() => *nan,
+                Some(x) => values.iter().any(|value| number(value) == x),
+            }),
+        }
+    }
+
+    /// What iceberg-rust says of a predicate on it, row by row: a comparison with a null is
+    /// null, and floats are in the order of their bits.
+    fn in_iceberg(predicate: &Predicate, x: Option<f64>) -> Option<bool> {
+        use iceberg::expr::PredicateOperator as Op;
+        let order = |d: &Datum| match d.literal() {
+            PrimitiveLiteral::Double(v) => Some(x?.total_cmp(&v.0)),
+            other => panic!("not a double: {other:?}"),
+        };
+        match predicate {
+            Predicate::AlwaysTrue => Some(true),
+            Predicate::AlwaysFalse => Some(false),
+            Predicate::And(both) => match both.inputs().map(|side| in_iceberg(side, x)) {
+                [Some(true), Some(true)] => Some(true),
+                [a, b] if a == Some(false) || b == Some(false) => Some(false),
+                _ => None,
+            },
+            Predicate::Or(both) => match both.inputs().map(|side| in_iceberg(side, x)) {
+                [Some(false), Some(false)] => Some(false),
+                [a, b] if a == Some(true) || b == Some(true) => Some(true),
+                _ => None,
+            },
+            Predicate::Unary(one) => Some(match one.op() {
+                Op::IsNull => x.is_none(),
+                Op::NotNull => x.is_some(),
+                Op::IsNan => x.is_some_and(f64::is_nan),
+                Op::NotNan => !x.is_some_and(f64::is_nan),
+                op => panic!("not about one value: {op}"),
+            }),
+            Predicate::Binary(with) => order(with.literal()).map(|order| match with.op() {
+                Op::Eq => order.is_eq(),
+                Op::NotEq => order.is_ne(),
+                Op::LessThan => order.is_lt(),
+                Op::LessThanOrEq => order.is_le(),
+                Op::GreaterThan => order.is_gt(),
+                Op::GreaterThanOrEq => order.is_ge(),
+                op => panic!("not a comparison: {op}"),
+            }),
+            Predicate::Set(of) => {
+                x?;
+                let found = of
+                    .literals()
+                    .iter()
+                    .any(|d| order(d).is_some_and(|o| o.is_eq()));
+                Some(found == (of.op() == Op::In))
+            }
+            // Negations are for this module to work out.
+            Predicate::Not(_) => panic!("{predicate} negates"),
+        }
+    }
+
+    #[test]
+    fn a_predicate_keeps_the_rows_that_r_keeps() {
+        use iceberg::spec::NestedField;
+        let x = NestedField::optional(1, "x", Type::Primitive(PrimitiveType::Double));
+        let schema = Schema::builder().with_fields([x.into()]);
+        let schema = schema.build().unwrap();
+        let columns = Columns {
+            schema: &schema,
+            case_sensitive: true,
+        };
+
+        // Conditions, two of them together, and those once more.
+        let one: Vec<String> = [
+            r#"{"op":"gt","col":"x","value":0}"#,
+            r#"{"op":"lte","col":"x","value":1}"#,
+            r#"{"op":"eq","col":"x","value":0}"#,
+            r#"{"op":"is_null","col":"x"}"#,
+            r#"{"op":"is_nan","col":"x"}"#,
+            r#"{"op":"in","col":"x","values":[0,1]}"#,
+            r#"{"op":"in","col":"x","values":[2],"na":true}"#,
+            r#"{"op":"in","col":"x","values":[],"nan":true}"#,
+            r#"{"op":"always_true"}"#,
+        ]
+        .map(String::from)
+        .into();
+        let together = |some: &[String]| {
+            let mut all = Vec::new();
+            for a in some {
+                all.push(format!(r#"{{"op":"not","arg":{a}}}"#));
+                all.push(format!(r#"{{"op":"is_true","arg":{a}}}"#));
+                for b in some.iter().step_by(1 + some.len() / 40) {
+                    all.push(format!(r#"{{"op":"and","args":[{a},{b}]}}"#));
+                    all.push(format!(r#"{{"op":"or","args":[{a},{b}]}}"#));
+                }
+            }
+            all
+        };
+        let two = together(&one);
+        let more = together(&two);
+        assert!(more.len() > 5000);
+
+        let values = [
+            None,
+            Some(f64::NAN),
+            Some(-0.0),
+            Some(0.0),
+            Some(-1.0),
+            Some(1.0),
+            Some(2.0),
+        ];
+        for text in one.iter().chain(&two).chain(&more) {
+            let node: Node = serde_json::from_str(text).unwrap();
+            for rows in [Rows::True, Rows::False, Rows::NotTrue, Rows::NotFalse] {
+                let predicate = columns.build(&node, rows).unwrap();
+                for x in values {
+                    let wanted = match rows {
+                        Rows::True => in_r(&node, x) == Some(true),
+                        Rows::False => in_r(&node, x) == Some(false),
+                        Rows::NotTrue => in_r(&node, x) != Some(true),
+                        Rows::NotFalse => in_r(&node, x) != Some(false),
+                    };
+                    let kept = in_iceberg(&predicate, x) == Some(true);
+                    assert_eq!(kept, wanted, "{x:?}, {rows:?} of {text}: {predicate}");
+                }
+            }
+        }
     }
 
     #[test]

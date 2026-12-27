@@ -254,6 +254,33 @@ test_that("a field added inside a struct leaves the older files readable", {
   expect_equal(got$st$c, c(NA, NA, 0.5))
 })
 
+test_that("a filter on a field of a struct has the rows from before the field was changed", {
+  catalog <- local_directory_catalog()
+  first <- tibble::tibble(id = 1:4, st = tibble::tibble(a = c(1L, 5L, NA, 7L), b = c("x", "y", "z", NA)))
+  tbl <- icebergr_write(catalog, "db.t", first)
+  tbl <- icebergr_update_schema(tbl, add = data.frame(c = numeric()), parent = "st")
+  tbl <- icebergr_update_schema(tbl, rename = c(st.n = "st.a"), types = c(st.n = "long"), move = c(st.b = "last"))
+  later <- tibble::tibble(id = 5:6, st = tibble::tibble(n = c(2^33, 1), c = c(0.5, NA), b = c("x", "w")))
+  tbl <- icebergr_append(tbl, later)
+  data <- tibble::tibble(id = 1:6, st = tibble::tibble(
+    n = c(first$st$a, later$st$n), c = c(rep(NA, 4L), later$st$c), b = c(first$st$b, later$st$b)
+  ))
+  # In a file without the field it is missing.
+  expect_filters_agree(tbl, data, rlang::exprs(
+    st$n > 1, st$n > 2^32, st$n == 5, !(st$n > 1), is.na(st$n), st$n %in% c(7, 2^33), !(st$n %in% c(7, 2^33)),
+    st$c < 1, st$c <= 0.5, st$c > 0, !(st$c > 0), st$c != 2, is.na(st$c), !is.na(st$c), is.nan(st$c),
+    st$c %in% 0.5, !(st$c %in% 0.5), st$c %in% c(0.5, NA), st$b == "x", !startsWith(st$b, "x"),
+    st$c > 0 | st$n < 6, st$b == "x" & is.na(st$c)
+  ))
+  # A field that is gone, and one that has taken its name.
+  tbl <- icebergr_update_schema(tbl, drop = "st.b", add = data.frame(b = integer()), parent = "st")
+  expect_equal(icebergr_count(icebergr_scan(tbl, filter = is.na(st$b))), 6)
+  expect_equal(icebergr_count(icebergr_scan(tbl, filter = st$b < 100L)), 0)
+  # The state before that still has it.
+  before <- icebergr_snapshots(tbl)$snapshot_id[[2L]]
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = st$b == "x", snapshot_id = before))$id, c(1L, 5L))
+})
+
 test_that("day partitions of times before 1970 are found by a filter", {
   catalog <- local_directory_catalog()
   at <- as.POSIXct(c("1969-12-30 12:00:00", "1969-12-31 23:59:59", "1970-01-01 00:00:01"), tz = "UTC") + 0.5
@@ -411,6 +438,24 @@ test_that("a filter sees the default value of a column its files lack", {
   expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = is.na(n)))), 0L)
   expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = !is.na(n)))), 3L)
   expect_equal(icebergr_count(icebergr_scan(tbl, filter = n == 7L)), 3)
+})
+
+test_that("a filter on a field with a default is refused inside a struct, where it is not seen", {
+  warehouse <- withr::local_tempdir("defaults")
+  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  seed_table(catalog, "db.t", tibble::tibble(id = 1:3, st = tibble::tibble(a = 1:3)))
+  field <- '{"id":4,"name":"n","required":false,"type":"int","initial-default":7,"write-default":7}'
+  struct <- sprintf('{"type":"struct","fields":[%s,%s]}', schema_field(3, "a", "int"), field)
+  tbl <- as_v3(warehouse, "db.t", sprintf(
+    '[%s,{"id":2,"name":"st","required":false,"type":%s}]', schema_field(1, "id", "int"), struct
+  ), 4)
+  read <- function(...) icebergr_collect(icebergr_scan(tbl, ..., select = "id"))$id
+  expect_error(read(filter = st$n == 7L), "have its default instead", class = "icebergr_error")
+  expect_error(read(filter = is.na(st$n)), "have its default instead", class = "icebergr_error")
+  expect_equal(read(filter = st$a == 2L), 2L)
+  # Nor is the column itself read, so R cannot see it either.
+  expect_error(icebergr_collect(tbl), "initial-default of nested field n is not supported", class = "icebergr_error")
 })
 
 test_that("a v3 table opens with a column of a type R has no value for", {

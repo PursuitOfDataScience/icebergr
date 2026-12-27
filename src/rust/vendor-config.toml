@@ -5,7 +5,7 @@ replace-with = "vendored-sources"
 # revision has to be the one in Cargo.toml; tools/vendor.R stops if it is not.
 [source.iceberg-rust]
 git = "https://github.com/PursuitOfDataScience/iceberg-rust"
-rev = "07e7ceec58f17140590206d7b68a1632553aa42f"
+rev = "8b009f77a8286fef478b155cfea0853c1b058725"
 replace-with = "vendored-sources"
 
 [source.vendored-sources]

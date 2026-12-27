@@ -25,6 +25,7 @@ use arrow_schema::{ArrowError, SchemaRef};
 use extendr_api::prelude::*;
 use futures::StreamExt;
 
+use crate::conditions::Conditions;
 use crate::convert::ForR;
 use crate::errors::{RError, RResult, ctx};
 use crate::read::{Batches, Room};
@@ -60,6 +61,7 @@ pub struct BlockingBatchReader {
     /// Decodes run-end encoding, and for R rewrites the types it cannot hold
     /// (uuid, fixed) into ones it can.
     for_r: Option<ForR>,
+    conditions: Option<Conditions>,
     /// How many rows may still be handed over. Counted here and not by whoever reads
     /// the stream, because not all of them are R: an append of a scan drains it in
     /// Rust, and wrote every row of a scan that was limited to five.
@@ -73,40 +75,45 @@ impl BlockingBatchReader {
         (mut stream, room): (Batches, Room),
         fallback_schema: SchemaRef,
         for_r: Option<ForR>,
+        conditions: Option<Conditions>,
         limit: Option<usize>,
     ) -> RResult<Self> {
         // Pull one batch eagerly and take the schema from it. Reconstructing the
         // schema from the Iceberg schema instead risks disagreeing with the
         // batches over field order or metadata, and a C stream whose schema does
         // not match its arrays is undefined behaviour on the consumer side.
-        match next_of(&mut stream).transpose()? {
-            Some(batch) => {
-                let batch = match &for_r {
-                    Some(conv) => conv
-                        .convert_batch(batch)
-                        .map_err(|e| ctx("could not convert the scan for R", e))?,
-                    None => batch,
-                };
-                Ok(Self {
-                    schema: batch.schema(),
-                    pending: Some(batch),
-                    stream: Some(stream),
-                    room,
-                    for_r,
-                    left: limit,
-                })
-            }
-            None => Ok(Self {
-                schema: match &for_r {
-                    Some(conv) => conv.convert_schema(&fallback_schema),
-                    None => fallback_schema,
-                },
-                pending: None,
-                stream: None,
-                room,
-                for_r,
-                left: limit,
-            }),
+        let first = next_of(&mut stream).transpose()?;
+        let mut reader = Self {
+            schema: match &for_r {
+                Some(conv) => conv.convert_schema(&fallback_schema),
+                None => fallback_schema,
+            },
+            pending: None,
+            stream: first.is_some().then_some(stream),
+            room,
+            for_r,
+            conditions,
+            left: limit,
+        };
+        if let Some(batch) = first {
+            let batch = reader.prepare(batch)?;
+            reader.schema = batch.schema();
+            reader.pending = Some(batch);
+        }
+        Ok(reader)
+    }
+
+    /// A batch as it is handed over, but for the limit.
+    fn prepare(&self, batch: RecordBatch) -> RResult<RecordBatch> {
+        let batch = match &self.for_r {
+            Some(conv) => conv
+                .convert_batch(batch)
+                .map_err(|e| ctx("could not convert the scan for R", e))?,
+            None => batch,
+        };
+        match &self.conditions {
+            Some(conditions) => conditions.apply(batch),
+            None => Ok(batch),
         }
     }
 
@@ -145,18 +152,20 @@ impl BlockingBatchReader {
     }
 
     fn read_batch(&mut self) -> Option<RResult<RecordBatch>> {
-        if let Some(batch) = self.pending.take() {
-            return Some(Ok(batch));
-        }
-        let batch = next_of(self.stream.as_mut()?)?;
-        Some(batch.and_then(|batch| {
-            match &self.for_r {
-                Some(conv) => conv
-                    .convert_batch(batch)
-                    .map_err(|e| ctx("could not convert the scan for R", e)),
-                None => Ok(batch),
+        loop {
+            let batch = match self.pending.take() {
+                Some(batch) => Ok(batch),
+                None => {
+                    let batch = next_of(self.stream.as_mut()?)?;
+                    batch.and_then(|batch| self.prepare(batch))
+                }
+            };
+            // Of many batches, conditions that R evaluates leave nothing.
+            match batch {
+                Ok(batch) if batch.num_rows() == 0 && self.conditions.is_some() => {}
+                batch => return Some(batch),
             }
-        }))
+        }
     }
 }
 
@@ -213,7 +222,7 @@ impl Iterator for BlockingBatchReader {
         // ordinary error rather than allowed to escape.
         let e = match self.guarded_next()? {
             Ok(batch) => {
-                HANDED_OVER.fetch_add(batch.get_array_memory_size(), Ordering::Relaxed);
+                handed_over(&batch);
                 return Some(Ok(batch));
             }
             Err(e) => e,
@@ -249,6 +258,10 @@ fn rs_read_as_na() -> List {
 /// How many bytes of batches were handed over since R last looked for ones that it no longer
 /// uses.
 static HANDED_OVER: AtomicUsize = AtomicUsize::new(0);
+
+pub fn handed_over(batch: &RecordBatch) {
+    HANDED_OVER.fetch_add(batch.get_array_memory_size(), Ordering::Relaxed);
+}
 
 /// How many it should be until it looks again.
 const MUCH_GARBAGE: usize = 64 << 20;

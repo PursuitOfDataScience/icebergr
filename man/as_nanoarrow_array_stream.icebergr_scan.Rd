@@ -29,6 +29,9 @@ larger than memory can be processed by a consumer that streams.
 The stream carries Iceberg's own Arrow types: a \code{uuid} column stays
 \code{fixed_size_binary(16)}, which Arrow and DuckDB read natively and nanoarrow's
 R conversion does not. \code{\link[=icebergr_collect]{icebergr_collect()}} converts it for R.
+
+If R evaluates a part of the scan's filter (see \code{unsupported} in \code{\link[=icebergr_scan]{icebergr_scan()}}), all of
+the rows are read before this returns, and are held in memory.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

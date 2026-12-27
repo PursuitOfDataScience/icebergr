@@ -507,6 +507,28 @@ test_that("any table that Spark made is read by every engine once it is compacte
   expect_engines_agree(file.path(engines(), "spark"), tables)
 })
 
+test_that("what was appended between any two states of Spark's tables can be read by itself", {
+  tables <- Sys.glob(file.path(engines(), "spark", "*", "*", "metadata", "v1.metadata.json"))
+  tables <- tables[basename(dirname(dirname(dirname(tables)))) != "copies"]
+  pairs <- 0L
+  for (table in dirname(dirname(tables))) {
+    catalog <- icebergr_catalog("directory", warehouse = file.path(engines(), "spark"))
+    name <- paste(basename(dirname(table)), basename(table), sep = ".")
+    tbl <- icebergr_table(catalog, name)
+    history <- icebergr_snapshots(tbl)$snapshot_id
+    # The ones in ORC and Avro, among others, are not read here at all.
+    readable <- function(id) !inherits(try(icebergr_collect(icebergr_scan(tbl, snapshot_id = id)), silent = TRUE), "try-error")
+    history <- Filter(readable, history)
+    for (from in history) {
+      for (to in history) {
+        expect_incremental(tbl, from, to, info = paste(name, from, to))
+        pairs <- pairs + 1L
+      }
+    }
+  }
+  expect_gt(pairs, 100L)
+})
+
 test_that("rows Spark deleted stay deleted", {
   kept <- setdiff(1:10, c(3, 6, 9))
   expect_equal(ids(spark_table("posdel")), kept)

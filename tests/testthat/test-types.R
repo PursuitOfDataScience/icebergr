@@ -390,28 +390,27 @@ test_that("a list column round trips, and a map column can be created", {
   expect_error(icebergr_append(map_tbl, rows), "key")
 })
 
-test_that("a nested field cannot be pushed down, and is told so plainly", {
+test_that("a struct can be filtered by its fields, and not as a whole", {
   catalog <- local_namespace()
   schema <- nanoarrow::na_struct(list(
     id = nanoarrow::na_int32(),
     loc = nanoarrow::na_struct(list(lat = nanoarrow::na_double()))
   ))
   tbl <- icebergr_create_table(catalog, "db.nested", schema)
-  events <- data.frame(id = 1L)
-  events$loc <- data.frame(lat = 1.5)
+  events <- data.frame(id = 1:2)
+  events$loc <- data.frame(lat = c(1.5, 0.5))
   tbl <- icebergr_append(tbl, events)
 
-  # Filtering on the struct itself used to advise filtering "on a nested field by
-  # its full path", which cannot work by any route: iceberg-rust binds the dotted
-  # path but then cannot plan the scan, and refuses to project one outright.
-  err <- tryCatch(
-    icebergr_collect(icebergr_scan(tbl, filter = loc > 1)),
-    error = conditionMessage
-  )
-  expect_match(err, "primitive columns")
-  expect_match(err, "cannot be pushed down at all")
-  # The type in the message is rendered readably too.
-  expect_match(err, "struct<lat: double>", fixed = TRUE)
+  expect_equal(icebergr_collect(icebergr_scan(tbl, filter = loc$lat > 1))$id, 1L)
+  for (where in list(quote(loc > 1), quote(is.na(loc)), quote(loc %in% 1))) {
+    err <- expect_error(
+      icebergr_scan(tbl, filter = !!where),
+      class = "icebergr_unsupported_filter"
+    )
+    # The type in the message is rendered readably too.
+    expect_match(conditionMessage(err), "`loc` has type struct<lat: double>", fixed = TRUE)
+    expect_match(conditionMessage(err), "Name one of its fields, as in `loc$field`", fixed = TRUE)
+  }
 
   # Selecting one names the real limitation rather than "not in the table".
   expect_error(

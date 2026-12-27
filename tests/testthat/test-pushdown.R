@@ -248,23 +248,14 @@ test_that("startsWith on a non-string column is refused, not turned into nonsens
   # converts to the integer 1, so the scan was planned against the meaningless
   # predicate `id STARTS WITH 1`. iceberg-rust does reject that, but only from
   # inside the statistics evaluators and only for files that carry bounds.
-  expect_error(
-    icebergr_collect(icebergr_scan(tbl, filter = startsWith(id, "1"))),
-    "startsWith"
+  err <- expect_error(
+    icebergr_scan(tbl, filter = startsWith(id, "1")),
+    class = "icebergr_unsupported_filter"
   )
-  expect_error(
-    icebergr_collect(icebergr_scan(tbl, filter = startsWith(id, "1"))),
-    "only on string columns"
-  )
-  expect_error(
-    icebergr_scan_plan(icebergr_scan(tbl, filter = startsWith(amount, "1"))),
-    "only on string columns"
-  )
+  expect_match(conditionMessage(err), "no startsWith() for a column of type int, which `id` is", fixed = TRUE)
+  expect_error(icebergr_scan(tbl, filter = startsWith(amount, "1")), "of type double")
   # The negated form goes through the same check.
-  expect_error(
-    icebergr_scan_plan(icebergr_scan(tbl, filter = !startsWith(id, "1"))),
-    "only on string columns"
-  )
+  expect_error(icebergr_scan(tbl, filter = !startsWith(id, "1")), "of type int")
 })
 
 test_that("a bound past what a long can hold is not taken for i64::MAX", {
@@ -595,4 +586,98 @@ test_that("a decimal compares against a value too small or too large for short J
   expect_equal(ids(icebergr_scan(tbl, filter = rate == 0.00000005)), 2L)
   expect_equal(ids(icebergr_scan(tbl, filter = big > 1e20)), 3L)
   expect_equal(ids(icebergr_scan(tbl, filter = big < 1e20)), 1:2)
+})
+
+test_that("a set of any length finds its rows in every type, and only the files that may have them", {
+  skip_if_not_installed("blob")
+  skip_if_not_installed("hms")
+  n <- 1500L
+  i <- seq_len(n)
+  text <- sprintf("name %05d", i)
+  data <- tibble::tibble(
+    id = i,
+    int = 7L * i, long = 2^40 + i, float = i / 8, double = i / 7, decimal = i / 100,
+    day = as.Date("2020-01-01") + i, at = as.POSIXct("2020-01-01", tz = "UTC") + 3600 * i + 0.25,
+    clock = hms::hms(i * 50), text = text,
+    uuid = sprintf("00000000-0000-4000-8000-%012d", i),
+    bytes = blob::new_blob(lapply(text, charToRaw)),
+    # In the order of their bytes, too.
+    four = blob::new_blob(lapply(i, function(i) rev(packBits(intToBits(i)))))
+  )
+  # Those of every file are neighbours, and one row in ten is missing.
+  data[-1L] <- lapply(data[-1L], function(x) replace(x, i %% 10L == 0L, x[NA_integer_]))
+  types <- c(
+    long = "long", float = "float", decimal = "decimal(9, 2)", clock = "time", uuid = "uuid",
+    bytes = "binary", four = "fixed[4]"
+  )
+  # And several row groups in each.
+  tbl <- icebergr_write(
+    local_directory_catalog(), "db.t", data[i <= 500, ],
+    types = types, properties = c("write.parquet.row-group-size-bytes" = "10000")
+  )
+  tbl <- icebergr_append(tbl, data[i > 500 & i <= 1000, ])
+  tbl <- icebergr_append(tbl, data[i > 1000, ])
+
+  sets <- list(one = 501:503, few = c(21, 33, 700:750), many = 501:1000, all = i, none = integer())
+  files <- c(one = 1L, few = 2L, many = 1L, all = 3L, none = 0L)
+  for (column in names(data)[-1L]) {
+    x <- rlang::sym(column)
+    for (which in names(sets)) {
+      set <- data[[column]][sets[[which]]]
+      set <- set[!is.na(set)]
+      want <- data$id[i %in% sets[[which]] & i %% 10L != 0L]
+      scan <- icebergr_scan(tbl, filter = !!x %in% !!set, select = "id")
+      info <- paste(column, which)
+      expect_equal(icebergr_collect(scan)$id, want, info = info)
+      expect_equal(nrow(icebergr_scan_plan(scan)), files[[which]], info = info)
+      scan <- icebergr_scan(tbl, filter = !(!!x %in% !!set), select = "id")
+      expect_equal(icebergr_collect(scan)$id, setdiff(i, want), info = info)
+      # A missing value is one that a set can have.
+      scan <- icebergr_scan(tbl, filter = !!x %in% !!c(set, set[NA_integer_]), select = "id")
+      expect_equal(icebergr_collect(scan)$id, sort(c(want, i[i %% 10L == 0L])), info = info)
+    }
+  }
+})
+
+test_that("a filter on a field of a struct finds the rows that R finds", {
+  n <- 400L
+  data <- withr::with_seed(1, tibble::tibble(
+    id = seq_len(n),
+    place = tibble::tibble(
+      lat = sample(c(-1.5, 0, 2, NA, NaN), n, TRUE), name = sample(c("a", "ab", "b", NA), n, TRUE),
+      on = sample(c(TRUE, FALSE, NA), n, TRUE), day = as.Date("2026-01-01") + sample(0:9, n, TRUE),
+      inner = tibble::tibble(k = seq_len(n), name = rep(c("x", "y"), n / 2))
+    )
+  ))
+  filters <- rlang::exprs(
+    place$lat > 0, place$lat == 0, !(place$lat > 0), is.na(place$lat), is.nan(place$lat), !is.na(place$lat),
+    place$lat %in% c(0, 2), !(place$lat %in% c(2, NA)), place$name == "a", place$name != "a",
+    startsWith(place$name, "a"), !startsWith(place$name, "a"), place$name %in% c("b", NA),
+    place$on, !place$on, place$day >= as.Date("2026-01-05"), place$inner$k > 350L, place$inner$name == "x",
+    place$inner$k <= 3L | place$lat > 1, xor(place$on, place$inner$name == "y"), .data$place$lat < 0,
+    place[["name"]] == "ab" & id > 200L
+  )
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data[1:200, ])
+  tbl <- icebergr_append(tbl, data[201:n, ])
+  expect_filters_agree(tbl, data, filters)
+  # The files say what each field has.
+  expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = place$inner$k > 350L))), 1L)
+  expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = place$inner$k > 500L))), 0L)
+
+  # Where there is no struct, none of its fields has a value. R has no way to say so, Arrow has.
+  gone <- seq_len(n) %% 3L == 0L
+  schema <- nanoarrow::infer_nanoarrow_schema(data)
+  schema$children$place <- nanoarrow::nanoarrow_schema_modify(schema$children$place, list(flags = 2L))
+  array <- nanoarrow::as_nanoarrow_array(data, schema = schema)
+  valid <- nanoarrow::as_nanoarrow_buffer(packBits(c(!gone, logical(-n %% 8L)), "raw"))
+  array$children$place <- nanoarrow::nanoarrow_array_modify(
+    array$children$place, list(buffers = list(valid), null_count = sum(gone))
+  )
+  tbl <- icebergr_append(icebergr_create_table(tbl$catalog, "db.gaps", data), array)
+  # nanoarrow has made missing values of the NaN.
+  back <- icebergr_collect(tbl)
+  expect_equal(back$id, data$id)
+  expect_equal(is.na(back$place$inner$k), gone)
+  expect_equal(back$place$name, replace(data$place$name, gone, NA))
+  expect_filters_agree(tbl, back, filters)
 })

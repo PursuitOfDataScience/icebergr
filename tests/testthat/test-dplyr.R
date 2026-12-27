@@ -57,6 +57,53 @@ test_that("every tidyselect helper chooses what it chooses on the collected data
   expect_equal(dplyr::select(icebergr_scan(newer, snapshot_id = first), where(is.double))$select, c("x", "day", "at"))
 })
 
+test_that("filter() and its relatives keep the rows that they keep of the collected data", {
+  n <- 600L
+  data <- withr::with_seed(3, tibble::tibble(
+    id = seq_len(n), x = sample(c(-2.5, 0, 1, 3, NA), n, TRUE), y = sample(c(-1, 1, 2, NA, NaN), n, TRUE),
+    g = sample(c("apple", "avocado", "banana", NA), n, TRUE), b1 = sample(c(TRUE, FALSE, NA), n, TRUE),
+    b2 = sample(c(TRUE, FALSE, NA), n, TRUE), place = tibble::tibble(lat = x * 10, tag = g)
+  ))
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data[1:300, ])
+  tbl <- icebergr_append(tbl, data[301:n, ])
+
+  # For Iceberg, and then those that R has to evaluate.
+  pushed <- rlang::exprs(
+    if_any(c(x, y), is.na), if_all(c(x, y), is.na), if_any(c(x, y), ~ .x > 1), if_all(c(x, y), ~ . >= 1),
+    if_all(c(x, y), function(v) v > 0), if_any(where(is.numeric), ~ .x > 2), if_any(starts_with("b")),
+    if_all(starts_with("b")), !if_any(c(x, y), is.na), if_all(c(x, y), ~ between(.x, -1, 1)),
+    if_any(all_of(c("x", "y")), ~ .x > 1), if_any(c(), is.na), if_all(c(), is.na), between(x, -1, 1),
+    !between(x, -1, 1), dplyr::between(place$lat, 0, 10), xor(b1, b2), xor(x > 0, y > 0),
+    grepl("^a", g), !grepl("^av", g), startsWith(place$tag, "ap"), x %in% c(1, NA), !(y %in% c(1, NA)),
+    (x > 0) %in% TRUE, !((x > 0) %in% TRUE), is.finite(y), is.infinite(x)
+  )
+  local <- rlang::exprs(
+    x > y, near(x, 1), coalesce(x, 0) > 0, case_when(x > 0 ~ TRUE, .default = FALSE), nchar(g) == 5L,
+    if_any(c(x, y), ~ abs(.x) > 2), if_all(c(x, y), ~ .x^2 > 1), grepl("an", g), grepl("^A", g, ignore.case = TRUE),
+    (x > 0) %in% FALSE, (x > 0) == (y > 0), is.na(x) | x > y, id %% 2L == 0L, if_else(b1, x > 0, y > 0),
+    place$lat > y, is.na(x > 0)
+  )
+  agree <- function(scan, verb, filters) {
+    for (filter in filters) {
+      want <- rlang::inject(verb(data, !!filter))$id
+      got <- suppressMessages(rlang::inject(verb(scan, !!filter)), classes = "icebergr_filter_in_r")
+      expect_equal(dplyr::collect(got)$id, want, info = rlang::expr_text(filter))
+    }
+  }
+  withr::local_package("dplyr", warn.conflicts = FALSE)
+  agree(tbl, dplyr::filter, pushed)
+  agree(icebergr_scan(tbl, unsupported = "local"), dplyr::filter, c(pushed, local))
+  two <- dplyr::filter(tbl, x > 0, if_any(c(b1, b2)))
+  expect_equal(dplyr::collect(two)$id, dplyr::filter(data, x > 0, if_any(c(b1, b2)))$id)
+
+  skip_if_not_installed("dplyr", "1.2.0")
+  agree(tbl, dplyr::filter_out, pushed)
+  agree(icebergr_scan(tbl, unsupported = "local"), dplyr::filter_out, c(pushed, local))
+  expect_equal(dplyr::collect(dplyr::filter_out(tbl, x > 0, b1))$id, dplyr::filter_out(data, x > 0, b1)$id)
+  expect_error(dplyr::filter_out(tbl, x > 0, .by = g), "`filter_out(.by = )` needs all the rows", fixed = TRUE)
+  expect_error(dplyr::filter_out(tbl, x = 1), "takes conditions, not named arguments")
+})
+
 test_that("a verb that needs the rows of a group says to collect them", {
   tbl <- local_fixture_table(rows = 5)
   expect_error(dplyr::slice_head(tbl, n = 2, by = event), "collect(x) |> slice_head(..., by = event)", fixed = TRUE)
@@ -105,7 +152,7 @@ test_that("a function hands a column on with {{ }}", {
   # What is printed is what the caller wrote.
   expect_output(print(both(tbl, id >= from)), "id >= from & id < 1009", fixed = TRUE)
   err <- expect_error(above(tbl, amount * 2, 1), class = "icebergr_unsupported_filter")
-  expect_match(conditionMessage(err), "neither side of `amount * 2 > cutoff`", fixed = TRUE)
+  expect_match(conditionMessage(err), "`amount * 2 > cutoff` works something out from `amount`", fixed = TRUE)
 })
 
 test_that("pull(name = ) keeps names and values together, and takes a column in any form", {

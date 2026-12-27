@@ -378,6 +378,39 @@ expect_filters_agree <- function(tbl, data, filters, key = "id") {
   }
 }
 
+# Reading after a snapshot finds the rows by which the state `to` has more than that one, if
+# there are only appends in between, and files that were put together. Else it is an error.
+expect_incremental <- function(tbl, after, to, info = NULL) {
+  history <- icebergr_snapshots(tbl)
+  between <- character()
+  at <- to
+  while (!identical(at, after) && at %in% history$snapshot_id) {
+    between <- c(between, at)
+    at <- history$parent_snapshot_id[history$snapshot_id == at]
+  }
+  did <- history$operation[history$snapshot_id %in% between]
+  if (!identical(at, after) || !all(did %in% c("append", "replace"))) {
+    testthat::expect_error(
+      icebergr_scan(tbl, snapshot_id = to, after = after),
+      class = "icebergr_not_incremental", info = info
+    )
+    return(invisible())
+  }
+  read <- function(...) icebergr_collect(icebergr_scan(tbl, ...), decimal = "character")
+  got <- read(snapshot_id = to, after = after)
+  there <- read(snapshot_id = to)
+  before <- read(snapshot_id = after)
+  # A column that has been changed since is another one.
+  columns <- lapply(c(to, after), function(id) icebergr_schema(tbl, id)[c("field_id", "name", "type")])
+  same <- do.call(paste, columns[[1]]) %in% do.call(paste, columns[[2]])
+  same <- columns[[1]]$name[same]
+  numbered <- function(x) paste(x, stats::ave(seq_along(x), x, FUN = seq_along))
+  have <- row_texts(there[same])
+  want <- have[!numbered(have) %in% numbered(row_texts(before[same]))]
+  testthat::expect_equal(names(got), names(there), info = info)
+  testthat::expect_equal(row_texts(got[same]), want, info = info)
+}
+
 # A copy of a Parquet file that a program without Iceberg wrote; tests/engines/parquet_files.py
 # made them. A file that is added belongs to its table, which may delete it.
 foreign_file <- function(name, to = paste0(name, ".parquet"), dir = withr::local_tempdir(.local_envir = env),

@@ -176,13 +176,17 @@ rs_rollback <- function(tbl, snapshot_id, any) {
   rust(.Call(wrap__rs_rollback, tbl, snapshot_id, any))
 }
 
-rs_scan_start <- function(tbl, select, filter_json, snapshot_id, branch,
+rs_appended_after <- function(tbl, snapshot_id, branch, after) {
+  rust(.Call(wrap__rs_appended_after, tbl, snapshot_id, branch, after))
+}
+
+rs_scan_start <- function(tbl, select, filter_json, snapshot_id, branch, after,
                           batch_size, case_sensitive, row_group_filtering,
-                          row_selection, concurrency, limit, for_r) {
+                          row_selection, concurrency, limit, for_r, conditions) {
   rust(.Call(
-    wrap__rs_scan_start, tbl, select, filter_json, snapshot_id, branch,
+    wrap__rs_scan_start, tbl, select, filter_json, snapshot_id, branch, after,
     batch_size, case_sensitive, row_group_filtering, row_selection, concurrency,
-    limit, for_r
+    limit, for_r, conditions
   ))
 }
 
@@ -204,9 +208,11 @@ rs_scan_prototype <- function(tbl, select, snapshot_id, branch, stream_addr) {
   rust(.Call(wrap__rs_scan_prototype, tbl, select, snapshot_id, branch, stream_addr))
 }
 
-rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sensitive, limit) {
+rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, after,
+                         case_sensitive, limit) {
   rust(.Call(
-    wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, case_sensitive, limit
+    wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, after,
+    case_sensitive, limit
   ))
 }
 

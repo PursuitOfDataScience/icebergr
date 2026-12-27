@@ -17,8 +17,9 @@ use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
     FormatVersion, ListType, MapType, NestedFieldRef, NullOrder, PrimitiveType, Schema,
-    SchemaRef as IcebergSchemaRef, SnapshotRetention, SortDirection, SortField, SortOrder,
-    StructType, TableMetadata, Transform, Type, UnboundPartitionField, UnboundPartitionSpec,
+    SchemaRef as IcebergSchemaRef, SnapshotRef, SnapshotRetention, SortDirection, SortField,
+    SortOrder, StructType, TableMetadata, Transform, Type, UnboundPartitionField,
+    UnboundPartitionSpec,
 };
 use iceberg::table::Table;
 use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
@@ -75,13 +76,7 @@ impl RTable {
     /// Catching an unknown id here, with the valid ones listed, is much kinder
     /// than letting scan planning fail on a missing manifest list.
     pub fn resolve_snapshot(&self, id: &str) -> RResult<i64> {
-        let parsed: i64 = id.trim().parse().map_err(|_| {
-            RError::new(format!(
-                "{id:?} is not a valid snapshot id. Snapshot ids are 64-bit \
-                 integers, passed as strings; see icebergr_snapshots()."
-            ))
-        })?;
-
+        let parsed = parse_snapshot_id(id)?;
         if self.metadata().snapshot_by_id(parsed).is_none() {
             let mut known: Vec<String> = self
                 .metadata()
@@ -113,6 +108,16 @@ impl RTable {
         })
     }
 
+    /// The snapshot whose state a read of `at` finds, or none if the table is empty.
+    pub fn snapshot_at(&self, at: &ReadAt) -> Option<&SnapshotRef> {
+        let metadata = self.metadata();
+        match at {
+            ReadAt::Current => metadata.current_snapshot(),
+            ReadAt::Branch(name) => metadata.snapshot_for_ref(name),
+            ReadAt::Snapshot(id) => metadata.snapshot_by_id(*id),
+        }
+    }
+
     /// The schema a read of `at` has; see `ReadAt`.
     ///
     /// Every name resolution for a read has to go through this rather than
@@ -132,6 +137,15 @@ impl RTable {
             ReadAt::Current | ReadAt::Branch(_) => Ok(metadata.current_schema().clone()),
         }
     }
+}
+
+pub fn parse_snapshot_id(id: &str) -> RResult<i64> {
+    id.trim().parse().map_err(|_| {
+        RError::new(format!(
+            "{id:?} is not a valid snapshot id. Snapshot ids are 64-bit \
+             integers, passed as strings; see icebergr_snapshots()."
+        ))
+    })
 }
 
 /// Render an Iceberg type for the `type` column of `icebergr_schema()`.
@@ -787,8 +801,28 @@ fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> R
         field_type = types,
         required = required,
         identifier = identifier,
-        doc = docs
+        doc = docs,
+        inside = inside_structs(schema.as_struct())
     ))
+}
+
+/// The fields of struct columns, at any depth: the path to the struct, and the field's own
+/// name and type. Those of a struct in a list or a map belong to no single value of a row.
+fn inside_structs(columns: &StructType) -> List {
+    fn walk(path: &str, ty: &Type, found: &mut (Vec<String>, Vec<String>, Vec<String>)) {
+        let Type::Struct(fields) = ty else { return };
+        for field in fields.fields() {
+            found.0.push(path.to_string());
+            found.1.push(field.name.clone());
+            found.2.push(type_label(&field.field_type));
+            walk(&format!("{path}.{}", field.name), &field.field_type, found);
+        }
+    }
+    let mut found = Default::default();
+    for column in columns.fields() {
+        walk(&column.name, &column.field_type, &mut found);
+    }
+    list!(parent = found.0, name = found.1, field_type = found.2)
 }
 
 /// Partition specs: the default one, or every spec the table has had.

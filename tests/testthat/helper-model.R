@@ -59,38 +59,89 @@ row_texts <- function(data) {
   if (nrow(data)) sort(do.call(paste, c(cells, sep = " | ")), method = "radix") else character()
 }
 
-# A condition on columns, given as their types by name.
+# A column for a condition, or a field of one: how it is written, its type, and its values.
+random_column <- function(types) {
+  types <- types[!grepl("list", types, fixed = TRUE)]
+  name <- names(types)[[sample.int(length(types), 1)]]
+  type <- types[[name]]
+  if (!grepl("struct", type, fixed = TRUE)) {
+    return(list(column = rlang::sym(name), type = type, values = model_values(type)))
+  }
+  field <- sample(c("a", "b"), 1)
+  list(
+    column = rlang::call2("$", rlang::sym(name), rlang::sym(field)),
+    type = c(a = "int", b = "string")[[field]], values = model_values(type)[[field]]
+  )
+}
+
+# A condition on columns, given as their types by name, that Iceberg can evaluate.
 random_condition <- function(types, depth = 2) {
   p <- stats::runif(1)
-  if (depth > 0 && p < 0.35) {
+  if (depth > 0 && p < 0.4) {
     a <- random_condition(types, depth - 1)
     b <- random_condition(types, depth - 1)
-    return(if (p < 0.12) rlang::expr(!(!!a)) else if (p < 0.24) rlang::expr(!!a & !!b) else rlang::expr(!!a | !!b))
+    return(if (p < 0.12) {
+      rlang::expr(!(!!a))
+    } else if (p < 0.22) {
+      rlang::expr(!!a & !!b)
+    } else if (p < 0.32) {
+      rlang::expr(!!a | !!b)
+    } else if (p < 0.36) {
+      rlang::expr(xor(!!a, !!b))
+    } else {
+      rlang::expr((!!a) %in% TRUE)
+    })
   }
-  types <- types[!grepl("[<]", types)]
-  name <- names(types)[[sample.int(length(types), 1)]]
-  column <- rlang::sym(name)
-  values <- model_values(types[[name]])
-  values <- values[!is.na(values)]
-  pick <- function(n = 1) values[sample.int(length(values), n)]
-  if (stats::runif(1) < 0.1) {
+  one <- random_column(types)
+  column <- one$column
+  type <- one$type
+  values <- one$values[!is.na(one$values)]
+  pick <- function(n = 1) values[sample.int(length(values), min(n, length(values)))]
+  chance <- function(p) stats::runif(1) < p
+  if (chance(0.1)) {
     return(rlang::expr(is.na(!!column)))
   }
-  if (types[[name]] == "boolean") {
+  if (type == "boolean") {
     return(if (pick()) column else rlang::expr(!(!!column)))
   }
-  if (types[[name]] %in% c("float", "double") && stats::runif(1) < 0.15) {
-    return(rlang::expr(is.nan(!!column)))
+  if (type %in% c("float", "double") && chance(0.2)) {
+    return(rlang::call2(sample(c("is.nan", "is.finite", "is.infinite"), 1), column))
   }
-  if (types[[name]] == "string" && stats::runif(1) < 0.4) {
-    return(rlang::expr(startsWith(!!column, !!sample(c("a", "ab", "\u00e9", "z z"), 1))))
+  if (type == "string" && chance(0.4)) {
+    start <- sample(c("a", "ab", "\u00e9", "z z"), 1)
+    return(if (chance(0.5)) {
+      rlang::expr(startsWith(!!column, !!start))
+    } else {
+      rlang::expr(grepl(!!paste0("^", start), !!column))
+    })
   }
-  if (stats::runif(1) < 0.25) {
-    return(rlang::expr((!!column) %in% !!pick(sample(1:3, 1))))
+  if (chance(0.25)) {
+    # With NA in the set, and NaN, now and then.
+    set <- if (chance(0.3)) sample(one$values, min(4, length(one$values))) else pick(sample(1:3, 1))
+    return(if (chance(0.7)) rlang::expr((!!column) %in% !!set) else rlang::expr((!!column) %notin% !!set))
   }
   # Text is compared as bytes in the table, and by the rules of a language in R.
-  how <- if (types[[name]] == "string") c("==", "!=") else c("==", "!=", "<", "<=", ">", ">=")
+  if (type != "string" && chance(0.15)) {
+    ends <- rep(sort(pick(2)), length.out = 2)
+    return(rlang::expr(between(!!column, !!ends[1], !!ends[2])))
+  }
+  how <- if (type == "string") c("==", "!=") else c("==", "!=", "<", "<=", ">", ">=")
   rlang::call2(sample(how, 1), column, pick())
+}
+
+# A condition that only R can evaluate.
+condition_for_r <- function(types) {
+  one <- random_column(types)
+  # A `long` is an integer64, which bit64 compares with a double in its own way.
+  numbers <- types[types %in% c("int", "float", "double", "decimal(9, 2)")]
+  other <- if (length(numbers) && one$type != "long") random_column(numbers)
+  switch(sub("[(].*$", "", one$type),
+    string = rlang::expr(nchar(!!one$column) > 1L),
+    boolean = rlang::expr(is.na(!!one$column) | !!one$column),
+    date = rlang::expr(format(!!one$column, "%d") > "15"),
+    timestamptz = rlang::expr(format(!!one$column, "%S") == "59"),
+    if (is.null(other)) rlang::expr(abs(!!one$column) > 1L) else rlang::expr(!!one$column >= !!other$column)
+  )
 }
 
 # What a row's partition is told apart by, for those transforms that R can do as well.
@@ -147,6 +198,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   by_id <- function(data) stats::setNames(data, now()$ids)
   type_of <- function() stats::setNames(types[now()$ids], now()$names)
   random_data <- function(n = sample(0:12, 1)) by_id(random_rows(type_of(), n))
+  # What dplyr has, and R from version 4.6 on.
+  between <- function(x, left, right) x >= left & x <= right
+  `%notin%` <- function(x, table) !(x %in% table)
   matches <- function(rows, where) which(rlang::eval_tidy(where, named(rows)))
   # A branch to change, as an argument has it, and as the model does.
   where_to <- function() if (!is.null(side) && chance(0.5)) side
@@ -420,11 +474,18 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       icebergr_scan(tbl, filter = !!where), heads$main[matches(heads$main, where), , drop = FALSE],
       names, rlang::expr_text(where)
     )
+    where <- rlang::expr(!!condition_for_r(type_of()) & !!where)
+    in_r <- withCallingHandlers(
+      icebergr_scan(tbl, filter = !!where, unsupported = "local"),
+      icebergr_filter_in_r = function(m) rlang::cnd_muffle(m)
+    )
+    agrees(in_r, heads$main[matches(heads$main, where), , drop = FALSE], names, rlang::expr_text(where))
     testthat::expect_equal(icebergr_count(tbl), nrow(heads$main), info = did)
     testthat::expect_setequal(as.character(names(states)), snapshots)
     if (length(states)) {
       id <- one_of(names(states))
       agrees(icebergr_scan(tbl, snapshot_id = id), states[[id]]$rows, states[[id]]$names, "an earlier state")
+      expect_incremental(tbl, after = one_of(names(states)), to = id, info = did)
     }
   }
   for (id in names(states)) {

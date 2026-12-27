@@ -292,11 +292,15 @@ icebergr_upsert <- function(tbl, data, by = NULL, update = TRUE, insert = TRUE,
 # A condition on the columns of `tbl`, captured with enquo(), as JSON for Rust.
 #' @noRd
 where_json <- function(where, tbl, call = rlang::caller_env()) {
-  schema <- read_schema(tbl)
-  filter_to_json(translate_filter(
-    where, schema$name, rlang::quo_get_env(where),
-    call = call, booleans = schema$name[schema$field_type == "boolean"]
-  ))
+  of <- filter_columns(
+    filter_schema(tbl),
+    otherwise = paste(
+      "To choose rows by anything else, name them by their keys, as in `where = id %in% ids`.",
+      "icebergr_scan(unsupported = \"local\") finds those."
+    ),
+    call = call
+  )
+  filter_to_json(translate_filter(where, of, rlang::quo_get_env(where)))
 }
 
 # The columns that tell rows apart: `by`, checked, or the table's identifier.

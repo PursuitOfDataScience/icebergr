@@ -123,7 +123,20 @@ convert_batch <- function(array, ptype) {
 #' @noRd
 next_batch <- function(stream) {
   if (rs_should_collect_garbage()) gc(full = FALSE)
-  read_batches(stream$get_next())
+  batch <- read_batches(stream$get_next())
+  if (!is.null(the$warnings_kept)) give_warnings()
+  batch
+}
+
+#' A stream that has been read to its end, with its batches in memory
+#' @noRd
+read_ahead <- function(stream) {
+  schema <- stream$get_schema()
+  batches <- list()
+  while (!is.null(batch <- next_batch(stream))) {
+    batches[[length(batches) + 1L]] <- batch
+  }
+  nanoarrow::basic_array_stream(batches, schema = schema, validate = FALSE)
 }
 
 #' All of a scan that has been started, as a tibble
@@ -175,7 +188,7 @@ warn_read_as_na <- function(call = rlang::caller_env()) {
   }
   smallest <- c(int = "-2147483648", long = "-9223372036854775808")[found$type_[keep]]
   columns <- encodeString(found$column[keep], quote = "`")
-  # A field inside a column cannot be filtered on.
+  # One in a list or a map cannot be filtered on.
   whole <- columns[!grepl(".", columns, fixed = TRUE)]
   warn(
     c(

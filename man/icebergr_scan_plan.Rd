@@ -19,6 +19,10 @@ of the delete files the task applies (\code{file_path}, \code{content},
 
 \code{record_count} is \code{NA} for a task covering part of a file, since a partial
 read has no meaningful record count from the manifest.
+
+The attribute \code{filter} is a tibble of the filter's conditions, \code{condition}, and of who
+evaluates each, \code{evaluated_by}: \code{"Iceberg"}, and \code{"R"} with \code{unsupported = "local"} in
+\code{\link[=icebergr_scan]{icebergr_scan()}}.
 }
 \description{
 Reports which data files a scan would read, without reading them, in the order in which it

@@ -360,7 +360,7 @@ as_snapshot_id <- function(x, arg = "snapshot_id", call = rlang::caller_env()) {
       abort(
         c(
           paste0("`", arg, "` is too large to be represented exactly as a number."),
-          i = "Pass it as a string instead, e.g. snapshot_id = \"7434046026776969423\".",
+          i = paste0("Pass it as a string instead, as in ", arg, " = \"7434046026776969423\"."),
           i = "icebergr_snapshots() returns ids as character for this reason."
         ),
         call = call

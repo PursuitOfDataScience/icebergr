@@ -277,6 +277,11 @@ as soon as upstream has it.
 | `dedfa4cf` | A file of a scan can be split at its row groups, for several threads to read | |
 | `bca6d4d9` | A scan can be told to read no more than so many rows of each file, and only their pages | |
 | `07e7ceec` | A file that a table has twice does not lose the rows that are deleted in only one of its entries | |
+| `bb928f81` | Evaluates `IS NULL` on a required field of a struct that is not there itself | #3775 |
+| `6eb89836` | Filters on fields inside structs | #2906 |
+| `2fd08b03` | Applies equality deletes on fields inside structs | |
+| `61df98fb` | Looks a row and a bound up in a long `IN` instead of comparing them with each value, and skips files by it whatever its length | #3739 |
+| `6181e1c2`, `8b009f77` | A scan can read only the files that given snapshots added, which is how icebergr reads what is new | selects as #2997 does |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`
@@ -416,7 +421,6 @@ Things that need a human, and cannot be done by CI:
 | `No provider set`, or `default HTTP transport is not installed` | A request was made before `http::prepare()` ran |
 | `Failed to convert between uuid und iceberg value, invalid character: found \`x\`` | Not a data problem. A metadata file whose name is not `<version>-<uuid>.metadata.json`; the stray character is the first letter of the file name. Iceberg derives the next name from the current one. Test fixtures must use `metadata_file_name()` |
 | `could not resolve host: github.com`, or `Unable to update https://github.com/PursuitOfDataScience/iceberg-rust`, while building | A build that is not offline takes `iceberg-rust` from GitHub as well as the other crates from crates.io. Behind a firewall that allows only crates.io, build from the source package, whose archive holds everything |
-| A `binary` `%in%` filter returns nothing | iceberg-rust's set predicate finds no match on a byte column. `membership()` in `predicate.rs` spells byte sets as ORed equalities; keep it |
 | `Cannot add redundant partition` | Two time transforms (year, month, day, hour) of one column. Iceberg forbids it, as Java does |
 | `struct<doubledouble>` in a schema | `iceberg::spec::Type`'s own `Display` runs a struct's child types together with no names. `table.rs::type_label()` exists for this; do not replace it with `to_string()` |
 | Hidden-file NOTE naming a dot-directory | It is in the tarball but not in `.Rbuildignore`. Local tooling state belongs in both that and `.gitignore` |

@@ -29,7 +29,7 @@ dir.create(warehouse)
 sides <- parallel::makePSOCKcluster(2L)
 invisible(parallel::clusterMap(sides, function(version, cases, warehouse) {
   setting <- strsplit(version[-1L], "=", fixed = TRUE)
-  do.call(Sys.setenv, stats::setNames(lapply(setting, `[[`, 2L), lapply(setting, `[[`, 1L)))
+  for (one in setting) do.call(Sys.setenv, stats::setNames(list(one[[2L]]), one[[1L]]))
   .libPaths(c(normalizePath(version[[1L]], mustWork = TRUE), .libPaths()))
   loadNamespace("icebergr")
   source(cases, local = globalenv())

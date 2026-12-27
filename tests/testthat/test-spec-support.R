@@ -34,7 +34,7 @@ test_that("the things this version deliberately omits are marked unsupported", {
   expect_true("Table encryption" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
   expect_true("Hadoop/filesystem catalog" %in% unsupported)
-  expect_true("Nested field pushdown" %in% unsupported)
+  expect_true("Reading a single field of a struct" %in% unsupported)
 })
 
 test_that("an upstream gap is not reported as our scope choice", {
@@ -43,7 +43,7 @@ test_that("an upstream gap is not reported as our scope choice", {
 
   # These are the matrix's whole purpose: a user deciding whether to wait for the
   # next icebergr or to reach for another engine needs to know which gap is whose.
-  expect_match(reason_for("Nested field pushdown"), "iceberg-rust")
+  expect_match(reason_for("Reading a single field of a struct"), "iceberg-rust")
   expect_match(reason_for("Table encryption"), "this version of icebergr")
   gaps <- features$reason[isFALSE_vec(features$supported)]
   gaps <- gaps[!grepl("Cargo feature", gaps)]
@@ -58,6 +58,7 @@ test_that("the core reads and writes are marked supported", {
 
   expect_true("Read table (Arrow)" %in% supported)
   expect_true("Predicate pushdown" %in% supported)
+  expect_true("Filters on fields of a struct" %in% supported)
   expect_true("Projection pushdown" %in% supported)
   expect_true("Snapshot time travel" %in% supported)
   expect_true("Append writes" %in% supported)

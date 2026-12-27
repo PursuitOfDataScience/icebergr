@@ -78,6 +78,18 @@ tables that another engine had changed; see "Bug fixes".
   use. The files that are there stay as they are, and a filter finds them by their old
   partitions. A printed table says how many files are under which partitioning, and so does
   `icebergr_partitions(tbl, all = TRUE)`.
+* **A program can read only what is new**: `icebergr_scan(tbl, after = seen)` reads the rows
+  that were appended after a snapshot, from the files that were added since. If rows were
+  deleted or replaced in the meantime, that is an error of class `icebergr_not_incremental`,
+  so that nothing is missed.
+* **R can evaluate what Iceberg cannot**: with `unsupported = "local"` in `icebergr_scan()`,
+  or `options(icebergr.unsupported = "local")`, a filter such as `day == today & a > b` skips
+  the files of other days, and R looks at the rows that are left. A message says which part
+  that is. dplyr's `filter()` follows it.
+* **A filter can name a field of a struct**, `place$lat > 45`, and files are skipped for it.
+* A filter can use `between()`, `xor()`, `is.finite()`, `is.infinite()`, `grepl("^text", x)`,
+  `%notin%` (R 4.6), dplyr's `if_any()` and `if_all()`, and `NA` in a set. dplyr's
+  `filter_out()` works too.
 * **Tags and branches**: `icebergr_create_tag()` names the snapshot that an analysis used
   and keeps it readable, `icebergr_create_branch()` makes a branch, and
   `icebergr_drop_ref()` drops either.
@@ -121,6 +133,11 @@ tables that another engine had changed; see "Bug fixes".
   1.7), and batches 2.1 times (2.0 to 2.2, worst 1.8). `ICEBERGR_WORKER_THREADS` gives it more.
 * **`limit` and `head()` read no more than they need**: only the files that have the first
   rows, and of those only the pages. A `limit` used to plan and open every file.
+* **`%in%` with a long set takes no longer than with a short one**, and skips the files that
+  have none of its values. Each row used to be compared with each value. Finding 5,000
+  integers among 2 million rows went from 3.1 to 0.10 seconds (median of 20 pairs; 30 times,
+  95% interval 29 to 30, worst pair 28), and finding 1,000 strings from 9.7 to 0.10 (93 times,
+  90 to 95, worst 89).
 * **Many small appends slow a table down far less.** Once it has 100 lists of files
   (manifests), an append puts them together, as Java's Iceberg does. The table properties
   `commit.manifest.min-count-to-merge` and `commit.manifest-merge.enabled` are followed.
@@ -218,6 +235,8 @@ tables that another engine had changed; see "Bug fixes".
   Java library**, which is most of them: "Cannot parse missing int: spec-id".
 * **A field added inside a struct made the whole column unreadable**, whether
   `icebergr_update_schema(parent =)` or another engine added it.
+* A table could not be read once another engine had deleted rows of it by a field inside a
+  struct.
 * An append to a table whose partitioning had been removed was refused, and
   several tables whose partitioning had changed could not be read at all.
 * A table can be made from any Arrow stream whose values Iceberg can hold: with a time

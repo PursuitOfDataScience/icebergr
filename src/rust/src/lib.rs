@@ -14,6 +14,7 @@ mod catalog;
 mod check;
 mod commit;
 mod compact;
+mod conditions;
 mod convert;
 mod directory;
 mod errors;

@@ -30,37 +30,37 @@ dplyr_tbl_vars <- function(x) {
 dplyr_filter <- function(.data, ..., .by = NULL, .preserve = FALSE) {
   scan <- as_lazy_scan(.data)
   refuse_groups(rlang::enquo(.by), "filter", ".by")
-  dots <- rlang::enquos(...)
+  filter_by(scan, rlang::enquos(...), "filter")
+}
+
+#' @noRd
+dplyr_filter_out <- function(.data, ..., .by = NULL, .preserve = FALSE) {
+  scan <- as_lazy_scan(.data)
+  refuse_groups(rlang::enquo(.by), "filter_out", ".by")
+  # Which leaves the rows where the conditions are NA, unlike filter() with a `!`.
+  filter_by(scan, rlang::enquos(...), "filter_out", function(all) call("!", call("%in%", all, TRUE)))
+}
+
+#' @noRd
+filter_by <- function(scan, dots, verb, which = identity, call = rlang::caller_env()) {
   if (!length(dots)) {
     return(scan)
   }
   if (any(nzchar(names(dots)))) {
-    abort("`filter()` takes conditions, not named arguments; did you mean `==`?")
+    abort(paste0("`", verb, "()` takes conditions, not named arguments; did you mean `==`?"), call = call)
   }
   if (!is.null(scan$limit)) {
-    abort(c(
-      "`filter()` after `slice_head()` cannot be pushed down: it would filter before the limit.",
-      i = "Filter first, or collect() before filtering."
-    ))
-  }
-  schema <- scan_schema(scan)
-  booleans <- schema$name[schema$field_type == "boolean"]
-  trees <- lapply(dots, function(q) {
-    translate_filter(q, schema$name, rlang::quo_get_env(q),
-      case_sensitive = scan$case_sensitive, booleans = booleans
+    abort(
+      c(
+        paste0("`", verb, "()` after `slice_head()` cannot be pushed down: it would filter before the limit."),
+        i = "Filter first, or collect() before filtering."
+      ),
+      call = call
     )
-  })
-  and <- function(a, b) list(op = "and", args = list(a, b))
-  scan$filter_tree <- Reduce(and, c(
-    if (!is.null(scan$filter_tree)) list(scan$filter_tree),
-    unname(trees)
-  ))
-  scan$filter_json <- filter_to_json(scan$filter_tree)
-  scan$filter_expr <- Reduce(function(a, b) call("&", a, b), c(
-    if (!is.null(scan$filter_expr)) list(scan$filter_expr),
-    lapply(unname(dots), rlang::quo_squash)
-  ))
-  scan
+  }
+  all <- Reduce(function(a, b) call("&", a, b), unname(dots))
+  schema <- filter_schema(scan$tbl, scan$snapshot_id, scan$branch, scan$select)
+  add_filter(scan, rlang::new_quosure(which(all), call), schema, call = call)
 }
 
 #' @noRd
@@ -153,7 +153,7 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
   vars <- scan_vars(scan)
   weight <- rlang::quo_squash(wt)
   # A weight that is worked out can name what is no column, which is then the caller's.
-  weights <- if (is.symbol(weight)) as.character(weight) else value_columns(weight, vars, env = rlang::quo_get_env(wt))
+  weights <- if (is.symbol(weight)) as.character(weight) else value_columns(weight, filter_columns(vars), rlang::quo_get_env(wt))
   needed <- unique(c(cols, weights))
   absent <- setdiff(needed, vars)
   if (length(absent)) {

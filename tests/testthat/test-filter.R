@@ -4,6 +4,27 @@
 
 columns <- c("id", "amount", "label", "day", "ts", "flag")
 
+# The same with what read_schema() says of a table's columns: their types, and the fields of
+# those that are structs.
+schema <- list(
+  name = c("id", "amount", "label", "day", "ts", "flag", "price", "code", "st", "tags"),
+  field_type = c(
+    "int", "double", "string", "date", "timestamptz", "boolean", "decimal(9, 2)", "binary",
+    "struct<a: int, B: struct<deep: string>>", "list<string>"
+  ),
+  inside = list(
+    parent = c("st", "st", "st.B"),
+    name = c("a", "B", "deep"),
+    field_type = c("int", "struct<deep: string>", "string")
+  )
+)
+
+typed <- function(expr, env = parent.frame(), ...) {
+  translate_filter(substitute(expr), schema, env, ...)
+}
+
+typed_ <- function(expr) translate_filter(expr, schema, parent.frame())
+
 tr <- function(expr, env = parent.frame()) {
   translate_filter(substitute(expr), columns, env)
 }
@@ -53,9 +74,132 @@ test_that("null and NaN tests map to unary predicates", {
 
 test_that("%in% becomes a set predicate", {
   out <- tr(id %in% c(1L, 2L, 3L))
-  expect_equal(out$op, "in")
-  expect_equal(out$col, "id")
-  expect_equal(out$values, list(1L, 2L, 3L))
+  expect_equal(out, list(op = "in", col = "id", values = 1:3, na = FALSE, nan = FALSE))
+  expect_equal(js(id %in% 1:3), '{"op":"in","col":"id","values":[1,2,3]}')
+  expect_equal(js(id %in% integer()), '{"op":"in","col":"id","values":[]}')
+  expect_equal(js(label %in% list("a", "b")), js(label %in% c("a", "b")))
+  # Once is enough for each.
+  expect_equal(js(id %in% c(2L, 1L, 2L, 1L)), js(id %in% 2:1))
+  expect_equal(js(label %in% factor(c("b", "a", "b"))), js(label %in% c("b", "a")))
+  expect_equal(js(day %in% as.Date(c("2026-01-01", "2026-01-01"))), js(day %in% as.Date("2026-01-01")))
+})
+
+test_that("functions that say what others can become those", {
+  expect_equal(tr(between(amount, 1, 2)), tr(amount >= 1 & amount <= 2))
+  expect_equal(tr(dplyr::between(amount, right = 2, left = 1)), tr(amount >= 1 & amount <= 2))
+  expect_equal(tr(!between(id, 1L, 2L)), list(op = "not", arg = tr(id >= 1L & id <= 2L)))
+  expect_equal(tr(id %notin% 1:2), tr(!(id %in% 1:2)))
+  expect_equal(tr(base::is.na(label)), tr(is.na(label)))
+  a <- tr(id == 1L)
+  b <- tr(amount > 2)
+  not <- function(x) list(op = "not", arg = x)
+  expect_equal(
+    tr(xor(id == 1L, amount > 2)),
+    list(op = "or", args = list(
+      list(op = "and", args = list(a, not(b))),
+      list(op = "and", args = list(not(a), b))
+    ))
+  )
+  expect_error(tr(between(amount, 1)), "between", class = "icebergr_unsupported_filter")
+  expect_error(tr(xor(id == 1L)), "`xor` takes 2 argument(s) here, not 1", fixed = TRUE)
+})
+
+test_that("a condition %in% TRUE is FALSE where it is NA", {
+  expect_equal(tr((amount > 2) %in% TRUE), list(op = "is_true", arg = tr(amount > 2)))
+  expect_equal(js((amount > 2) %in% TRUE), '{"op":"is_true","arg":{"op":"gt","col":"amount","value":2}}')
+  # Of a column on its own it is a set like any other.
+  expect_equal(tr(flag %in% TRUE), list(op = "in", col = "flag", values = TRUE, na = FALSE, nan = FALSE))
+})
+
+test_that("a number is finite, infinite, NaN or NA", {
+  within <- tr(amount > -Inf & amount < Inf)
+  expect_equal(typed(is.finite(amount)), list(op = "is_true", arg = within))
+  expect_equal(typed(is.infinite(amount)), typed(amount %in% c(-Inf, Inf)))
+  # What cannot be infinite is finite if it is there.
+  for (e in rlang::exprs(id, price, day, ts, flag)) {
+    name <- as.character(e)
+    expect_equal(typed_(rlang::expr(is.finite(!!e))), list(op = "is_not_null", col = name))
+    expect_equal(typed_(rlang::expr(is.infinite(!!e))), list(op = "always_false"))
+  }
+  expect_error(typed(is.finite(label)), "no is.finite() for a column of type string, which `label` is", fixed = TRUE)
+})
+
+test_that("if_any() and if_all() ask each of the columns that they choose", {
+  skip_if_not_installed("tidyselect")
+  expect_equal(tr(if_any(c(id, amount), is.na)), tr(is.na(id) | is.na(amount)))
+  expect_equal(tr(if_all(c(id, amount), base::is.na)), tr(is.na(id) & is.na(amount)))
+  want <- tr(id > 1 & amount > 1)
+  expect_equal(tr(if_all(c(id, amount), ~ .x > 1)), want)
+  expect_equal(tr(if_all(c(id, amount), ~ . > 1)), want)
+  expect_equal(tr(if_all(.fns = function(v) v > 1, .cols = c(id, amount))), want)
+  expect_equal(tr(if_all(c(id, amount), function(v) {
+    v > 1
+  })), want)
+  expect_equal(tr(dplyr::if_all(tidyselect::all_of(c("id", "amount")), ~ .x > 1)), want)
+  expect_equal(tr(if_any(c(id, amount), ~ between(.x, 1, 2))), tr(between(id, 1, 2) | between(amount, 1, 2)))
+  # A boolean column on its own, and all of them.
+  expect_equal(typed(if_any(flag)), typed(flag))
+  expect_equal(tr(if_any(tidyselect::everything(), is.na)), tr(
+    is.na(id) | is.na(amount) | is.na(label) | is.na(day) | is.na(ts) | is.na(flag)
+  ))
+  # As any() and all() have it for nothing.
+  expect_equal(tr(if_any(c(), is.na)), list(op = "always_false"))
+  expect_equal(tr(if_all(c(), is.na)), list(op = "always_true"))
+  expect_error(tr(if_any(c(id, nope), is.na)), "nope")
+  expect_error(tr(if_any(id, list(is.na, is.nan))), "name of a function, a formula or a function of one argument")
+  expect_error(tr(if_any(id, is.na, .names = "x")), "and nothing else", fixed = TRUE)
+})
+
+test_that("a pattern for the start of a text becomes a prefix predicate, and no other does", {
+  prefix <- function(x) list(op = "is_true", arg = list(op = "starts_with", col = "label", value = x))
+  expect_equal(tr(grepl("^abc", label)), prefix("abc"))
+  expect_equal(tr(grepl(x = label, pattern = "^abc")), prefix("abc"))
+  expect_equal(tr(grepl("^a\\.b\\\\", label)), prefix("a.b\\"))
+  expect_equal(tr(grepl("^a b-c", label, perl = TRUE)), prefix("a b-c"))
+  start <- "^x"
+  expect_equal(tr(grepl(start, label)), prefix("x"))
+  others <- c("abc", "^", "", "^a.c", "^a$", "^a|b", "^(a)", "^[a]", "^a+", "^\\d", "^a\\", NA)
+  for (pattern in others) {
+    expect_error(tr(grepl(pattern, label)), "only the start of a text", class = "icebergr_unsupported_filter")
+  }
+  expect_error(tr(grepl("^a", label, ignore.case = TRUE)), "`grepl` takes 2 argument(s) here, not 3", fixed = TRUE)
+  expect_error(typed(grepl("^1", id)), "no grepl() for a column of type int", fixed = TRUE)
+})
+
+test_that("a field of a struct is named by its path", {
+  expect_equal(typed(st$a > 1), list(op = "gt", col = "st.a", value = 1))
+  expect_equal(typed(2 > st[["a"]]), list(op = "lt", col = "st.a", value = 2))
+  expect_equal(typed(st$B$deep == "x")$col, "st.B.deep")
+  expect_equal(typed(.data$st$B[["deep"]] == "x")$col, "st.B.deep")
+  field <- "a"
+  expect_equal(typed(st[[field]] %in% 1:2)$col, "st.a")
+  expect_equal(typed(is.na(st$a)), list(op = "is_null", col = "st.a"))
+  expect_equal(typed(startsWith(st$B$deep, "x"))$col, "st.B.deep")
+  expect_equal(typed(ST$b$Deep == "x", case_sensitive = FALSE)$col, "st.B.deep")
+  # A list of the caller's is a value.
+  mine <- list(a = 5)
+  expect_equal(typed(st$a == mine$a)$value, 5)
+
+  err <- expect_error(typed(st$c > 1), class = "icebergr_unsupported_filter")
+  expect_match(conditionMessage(err), "`st$c` names no field of `st`", fixed = TRUE)
+  expect_match(conditionMessage(err), "Its fields are: a, B.", fixed = TRUE)
+  expect_error(typed(st$b$deep == "x"), "names no field")
+  expect_error(typed(st > 1), "Name one of its fields, as in `st$field`", fixed = TRUE)
+  expect_error(typed(is.na(st$B)), "`st.B` has type struct<deep: string>", fixed = TRUE)
+  expect_error(typed(st[[1]] > 1), "must name one field as a string")
+  expect_error(typed(tags[[1]] == "a"), "only the fields of a struct can be compared")
+  expect_error(typed(is.na(tags)), "`tags` has type list<string>", fixed = TRUE)
+  expect_error(typed(amount > st$a), "never with another column")
+})
+
+test_that("a filter that makes no sense in R either gets no list of what is supported", {
+  said <- function(code) conditionMessage(expect_error(code, class = "icebergr_unsupported_filter"))
+  expect_match(said(typed(amount * 2 > 1)), "works something out from `amount`", fixed = TRUE)
+  expect_match(said(typed(amount * 2 > 1)), "Supported: ", fixed = TRUE)
+  expect_match(said(typed(isTRUE(flag))), "`isTRUE(flag)` is one FALSE for a whole column", fixed = TRUE)
+  for (text in list(said(typed(isTRUE(flag))), said(typed(amount == c(1, 2))), said(typed(.data$nope > 1)))) {
+    expect_no_match(text, "Supported: ", fixed = TRUE)
+  }
 })
 
 test_that("startsWith becomes a prefix predicate", {
@@ -87,8 +231,27 @@ test_that("comparing against NA is an error pointing at is.na()", {
   expect_error(js(label == NA), "is.na")
 })
 
-test_that("%in% with NA is refused", {
-  expect_error(tr(id %in% c(1L, NA)), "NA")
+test_that("a set can hold NA and NaN, which are apart as match() has it", {
+  expect_equal(
+    tr(id %in% c(1L, NA)),
+    list(op = "in", col = "id", values = 1L, na = TRUE, nan = FALSE)
+  )
+  expect_equal(
+    tr(amount %in% c(1, NaN, NA)),
+    list(op = "in", col = "amount", values = 1, na = TRUE, nan = TRUE)
+  )
+  expect_equal(js(amount %in% c(NaN, 1)), '{"op":"in","col":"amount","values":[1],"nan":true}')
+  expect_equal(js(label %in% NA), '{"op":"in","col":"label","values":[],"na":true}')
+  # Each missing value of its class, in a list as well.
+  expect_equal(js(day %in% as.Date(c(NA, 1))), '{"op":"in","col":"day","values":[{"days":"1"}],"na":true}')
+  expect_equal(js(id %in% list(1L, NA)), '{"op":"in","col":"id","values":[1],"na":true}')
+})
+
+test_that("a set is a vector", {
+  other <- data.frame(id = 1:2)
+  expect_error(tr(id %in% other), "name its column: `other$id`", fixed = TRUE)
+  expect_equal(tr(id %in% other$id)$values, 1:2)
+  expect_error(tr(id %in% mean), "has to be a vector, not of class function")
 })
 
 test_that("comparing against a vector suggests %in%", {
@@ -154,11 +317,11 @@ test_that("a number is written to its last digit", {
   # As text, because as.numeric() rounds the last digit wrongly where R has no long double.
   expect_equal(number(0.1 + 0.2), "0.30000000000000004")
   expect_equal(number(1 / 3), "0.33333333333333331")
-  expect_equal(number(1e-7), "0.000000099999999999999995")
-  expect_equal(number(1e22), "10000000000000000000000")
+  expect_equal(number(1e-7), "9.9999999999999995e-08")
+  expect_equal(number(1e22), "1e+22")
   expect_equal(number(2^56 + 16), "72057594037927952")
   expect_equal(number(2^-1074), "4.9406564584124654e-324")
-  expect_equal(number(.Machine$double.xmax), sprintf("%.0f", .Machine$double.xmax))
+  expect_equal(number(.Machine$double.xmax), "1.7976931348623157e+308")
 })
 
 test_that("dates and times are counts since 1970, whatever the zone", {
@@ -256,11 +419,6 @@ test_that("a POSIXlt is read in its own zone, as strptime() returns one", {
   expect_match(js(ts > parsed), '{"instant":"1717246800000000"}', fixed = TRUE)
 })
 
-test_that("%in% with NaN points at is.nan(), not at is.na()", {
-  expect_error(tr(amount %in% c(1, NaN)), "is.nan")
-  expect_error(tr(amount %in% c(1, NA)), "is.na")
-})
-
 test_that("a filter held in a variable is told how to pass it, not to add == TRUE", {
   # `filter` is captured unevaluated, so only the variable's name arrives. The
   # advice for a bare boolean column, to write `f == TRUE`, made no sense here.
@@ -272,13 +430,10 @@ test_that("a filter held in a variable is told how to pass it, not to add == TRU
 })
 
 test_that("a boolean column on its own keeps the rows where it is TRUE", {
-  bool <- function(expr, env = parent.frame()) {
-    translate_filter(substitute(expr), columns, env, booleans = "flag")
-  }
-  expect_equal(bool(flag), list(op = "eq", col = "flag", value = TRUE))
-  expect_equal(bool(!flag), list(op = "eq", col = "flag", value = FALSE))
+  expect_equal(typed(flag), list(op = "eq", col = "flag", value = TRUE))
+  expect_equal(typed(!flag), list(op = "eq", col = "flag", value = FALSE))
   expect_equal(
-    bool(flag & id > 1),
+    typed(flag & id > 1),
     list(op = "and", args = list(
       list(op = "eq", col = "flag", value = TRUE),
       list(op = "gt", col = "id", value = 1)

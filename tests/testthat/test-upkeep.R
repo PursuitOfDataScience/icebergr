@@ -359,24 +359,28 @@ test_that("a table stays whole while several processes write to it and clean up"
   said <- in_processes(4, c(
     "catalog <- icebergr_catalog('directory', warehouse = a[[1]])",
     "end <- Sys.time() + 9",
-    "i <- 0",
+    "i <- longest <- 0",
     "while (Sys.time() < end) {",
     "  i <- i + 1",
     "  tbl <- icebergr_table(catalog, 'db.t')",
+    "  from <- Sys.time()",
     "  done <- tryCatch(suppressMessages(switch(as.character(w),",
     "    '1' = icebergr_expire_snapshots(tbl, older_than = Sys.time(), delete_files = TRUE),",
-    # No write takes as long as this.
     "    '2' = icebergr_remove_orphans(tbl, Sys.time() - 5, dry_run = FALSE, force = TRUE),",
     "    icebergr_append(tbl, data.frame(id = 1000L * w + i, side = 'p'))",
     "  )), icebergr_concurrent_commit = function(e) i <<- i - 1)",
+    "  if (w > 2) longest <- max(longest, as.numeric(Sys.time() - from, units = 'secs'))",
     "  Sys.sleep(0.05)",
     "}",
-    "cat(i)"
+    "cat(sprintf('%.0f %.3f', i, longest))"
   ), args = tbl$catalog$warehouse)
-  expect_match(said, "^[0-9]+$")
+  expect_match(said, "^[0-9]+ [0-9.]+$")
+  said <- vapply(strsplit(said, " ", fixed = TRUE), as.numeric, numeric(2))
+  # The files of a write that takes longer than that look as if nobody needed them, which is
+  # why `older_than` is three days unless it is given. A disk that others use can stop for a while.
+  skip_if(max(said[2, ]) > 4.5, "a write took as long as a file has to be there before it may go")
   tbl <- icebergr_reload(tbl)
   expect_equal(icebergr_check(tbl)$detail, character())
   rows <- icebergr_collect(icebergr_scan(tbl, filter = side == "p"))$id
-  wrote <- as.numeric(said)[3:4]
-  expect_setequal(rows, c(3000 + seq_len(wrote[[1]]), 4000 + seq_len(wrote[[2]])))
+  expect_setequal(rows, c(3000 + seq_len(said[1, 3]), 4000 + seq_len(said[1, 4])))
 })

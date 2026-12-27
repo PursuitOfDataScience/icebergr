@@ -493,6 +493,10 @@ as_stream <- function(x, call = rlang::caller_env()) {
   if (!is.null(what)) {
     refuse(what)
   }
+  if (inherits(x, "icebergr_scan")) {
+    # Rust reads it here, on R's thread, so R can evaluate conditions as it goes.
+    return(scan_stream(check_scan(x), for_r = FALSE))
+  }
   stream <- tryCatch(nanoarrow::as_nanoarrow_array_stream(x), error = identity)
   if (inherits(stream, "error")) {
     # Its own errors say why; that an object is of no class nanoarrow knows, it says by

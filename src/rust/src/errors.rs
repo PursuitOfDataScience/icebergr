@@ -36,6 +36,8 @@ pub enum Kind {
     Conflict,
     /// Nobody can say whether the change was made.
     Unknown,
+    /// More has happened to the table since a snapshot than that rows were appended.
+    NotIncremental,
     /// The catalog or storage took longer than the user allows.
     TimedOut,
     /// The user pressed Ctrl-C.
@@ -50,6 +52,7 @@ impl Kind {
             Kind::AlreadyExists => "already_exists",
             Kind::Conflict => "conflict",
             Kind::Unknown => "unknown",
+            Kind::NotIncremental => "not_incremental",
             Kind::TimedOut => "timed_out",
             Kind::Interrupted => "interrupted",
         }

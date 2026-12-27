@@ -10,6 +10,7 @@
   s3_register("dplyr::collect", "icebergr_table", function(x, ...) icebergr_collect(x, ...))
   for (cls in c("icebergr_scan", "icebergr_table")) {
     s3_register("dplyr::filter", cls, dplyr_filter)
+    s3_register("dplyr::filter_out", cls, dplyr_filter_out)
     s3_register("dplyr::select", cls, dplyr_select)
     s3_register("dplyr::slice_head", cls, dplyr_slice_head)
     s3_register("dplyr::pull", cls, dplyr_pull)
@@ -46,19 +47,19 @@ s3_register <- function(generic, class, method = NULL) {
     }
   }
 
-  # Register now if the package is already loaded, and again on any later load,
-  # since the generic's package may be attached after us.
-  setHook(
-    packageEvent(package, "onLoad"),
-    function(...) {
-      registerS3method(generic, class, get_method(method), envir = asNamespace(package))
+  register <- function(...) {
+    envir <- asNamespace(package)
+    # An older version of the package may not have the generic yet.
+    if (exists(generic, envir, inherits = FALSE)) {
+      registerS3method(generic, class, get_method(method), envir = envir)
     }
-  )
-
-  if (!isNamespaceLoaded(package)) {
-    return(invisible())
   }
 
-  registerS3method(generic, class, get_method(method), envir = asNamespace(package))
+  # Register now if the package is already loaded, and again on any later load,
+  # since the generic's package may be attached after us.
+  setHook(packageEvent(package, "onLoad"), register)
+  if (isNamespaceLoaded(package)) {
+    register()
+  }
   invisible()
 }

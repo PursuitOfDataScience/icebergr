@@ -101,7 +101,8 @@ nrow(icebergr_snapshots(readings))
 
 Here every snapshot but the current one went. For a table that people use, keep as many days
 as somebody may want to look back, with `older_than = Sys.time() - as.difftime(30, units =
-"days")` for example. A state that an analysis was made from is best kept by name:
+"days")` for example. A program that reads what is new, with `icebergr_scan(after = )`, needs
+the snapshots since it last did. A state that an analysis was made from is best kept by name:
 `icebergr_create_tag()` keeps its snapshot, and every file of it, for as long as the tag is
 there.
 
