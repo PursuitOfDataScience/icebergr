@@ -3,6 +3,7 @@
 #   Rscript bench/compare.R LIBRARY_A LIBRARY_B [case ...]
 #
 # Each version runs in a process of its own, with its library in front, on the same tables.
+# Settings can follow a library, to compare those: LIBRARY,ICEBERGR_WORKER_THREADS=8
 # The ratio is A's time over B's, so above 1 means that B is faster. The cases are in
 # cases.R; PAIRS (25) and ROWS (2e6) are environment variables.
 #
@@ -15,7 +16,7 @@
 here <- dirname(sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[[1L]]))
 args <- commandArgs(TRUE)
 if (length(args) < 2L) stop("usage: Rscript bench/compare.R LIBRARY_A LIBRARY_B [case ...]")
-libraries <- normalizePath(args[1:2], mustWork = TRUE)
+versions <- strsplit(args[1:2], ",", fixed = TRUE)
 pairs <- as.integer(Sys.getenv("PAIRS", "25"))
 warm <- 3L
 
@@ -26,13 +27,15 @@ stopifnot(all(wanted %in% names(cases)))
 warehouse <- tempfile("bench")
 dir.create(warehouse)
 sides <- parallel::makePSOCKcluster(2L)
-invisible(parallel::clusterMap(sides, function(library, cases, warehouse) {
-  .libPaths(c(library, .libPaths()))
+invisible(parallel::clusterMap(sides, function(version, cases, warehouse) {
+  setting <- strsplit(version[-1L], "=", fixed = TRUE)
+  do.call(Sys.setenv, stats::setNames(lapply(setting, `[[`, 2L), lapply(setting, `[[`, 1L)))
+  .libPaths(c(normalizePath(version[[1L]], mustWork = TRUE), .libPaths()))
   loadNamespace("icebergr")
   source(cases, local = globalenv())
   assign("warehouse", warehouse, envir = globalenv())
   NULL
-}, libraries, MoreArgs = list(cases = normalizePath(file.path(here, "cases.R")), warehouse = warehouse)))
+}, versions, MoreArgs = list(cases = normalizePath(file.path(here, "cases.R")), warehouse = warehouse)))
 
 seconds <- function(side, name) {
   parallel::clusterCall(sides[side], function(name) {

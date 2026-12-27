@@ -41,8 +41,10 @@ tables that another engine had changed; see "Bug fixes".
   address among the properties. It was saved with the catalog by `saveRDS()` and
   shown by `str()`. Use `ICEBERGR_REST_CREDENTIAL`, or `header.Authorization`
   for HTTP basic authentication.
-* Rows can come back in another order than before: files are now read oldest
-  first. Iceberg promises no order, so sort the result where it matters.
+* **Rows come back in the order in which they were appended**, and in the same order each
+  time. They used to come in the order in which the files happened to arrive. Iceberg
+  promises no order, though, and an update or a compaction moves rows, so sort the result
+  where it matters.
 
 ## New features
 
@@ -98,6 +100,15 @@ tables that another engine had changed; see "Bug fixes".
 * A batch has up to 8,192 rows and not 1,024, unless the rows are large or `batch_size`
   says so. `icebergr_scan_batches()` is 2.7 times faster with a small function (2.6 to
   2.7, worst 2.5), and calls it less often.
+* **A file is read by several threads**, and the next ones while R is busy with the first.
+  With the 2 threads that icebergr takes by itself, a collect is another 1.25 times faster
+  (1.23 to 1.27, worst 1.20), a filter that keeps every other row 1.9 times (1.8 to 1.9, worst
+  1.7), and batches 2.1 times (2.0 to 2.2, worst 1.8). `ICEBERGR_WORKER_THREADS` gives it more.
+* **`limit` and `head()` read no more than they need**: only the files that have the first
+  rows, and of those only the pages. A `limit` used to plan and open every file.
+* **Many small appends slow a table down far less.** Once it has 100 lists of files
+  (manifests), an append puts them together, as Java's Iceberg does. The table properties
+  `commit.manifest.min-count-to-merge` and `commit.manifest-merge.enabled` are followed.
 
 ## Errors that a program can handle
 

@@ -64,7 +64,7 @@ feature_matrix <- function() {
     "dplyr verbs", TRUE, "filter(), select(), slice_head(), pull(), count() and collect(), lazily, when dplyr is installed",
     "Handles survive serialisation", TRUE, "A handle restored by readRDS() or sent to a parallel worker reconnects, reading credentials from that session's environment",
     "Hadoop/filesystem catalog", FALSE, "Not implemented in iceberg-rust; the directory catalog reads and writes Spark's Hadoop layout",
-    "Row limit pushdown", FALSE, "iceberg-rust has no row limit in its scan API; limit is applied after the scan",
+    "Row limit pushdown", TRUE, "No more files are opened, nor more of their pages read, than it takes to have so many rows; with a filter, files are read until enough rows match",
     "Compaction / maintenance", FALSE, "Not in this version of icebergr: small files stay as they are until another engine compacts them",
     "Table encryption", FALSE, "Not exposed by this version of icebergr",
     "Spec v1 tables", TRUE, NA_character_,

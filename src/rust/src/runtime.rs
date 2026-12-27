@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::future::{Either, select};
-use tokio::runtime::{Builder, Runtime as TokioRuntime};
+use tokio::runtime::{Builder, Handle, Runtime as TokioRuntime};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
@@ -147,6 +147,13 @@ fn tokio_runtime() -> Result<&'static TokioRuntime, Stopped> {
     } else {
         Err(Stopped::Forked)
     }
+}
+
+/// Where to start tasks that go on while R's thread does something else, and how many of them
+/// can run at the same time.
+pub fn threads() -> Result<(Handle, usize), Stopped> {
+    let handle = tokio_runtime()?.handle();
+    Ok((handle.clone(), handle.metrics().num_workers()))
 }
 
 /// Whether the runtime recorded as started by `owner` belongs to this process.

@@ -1000,7 +1000,7 @@ fn rs_table_add_files(
         });
         let tx = holds.apply(tx)?;
         let mut append = tx
-            .fast_append()
+            .overwrite()
             // Done above, for every way to spell a path.
             .with_check_duplicate(false)
             .add_data_files(added)

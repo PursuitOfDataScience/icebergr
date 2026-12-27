@@ -127,17 +127,19 @@ included, even where Iceberg's rules differ: `NaN` matches no comparison,
 `is.na()` is `TRUE` for it, and `!(x %in% c(1, 2))` keeps the rows where `x` is
 `NA`. `?icebergr_scan` names the one exception, string ordering.
 
-## Two things that do not push down
+## The first rows
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` has no row limit
-in its scan API, so every file the predicate admits is still planned:
+`limit` is pushed down as well. The manifests say how many rows each file has, so no more
+files are planned than it takes, and of those only the pages with the first rows are read:
 
 ```{r}
 nrow(icebergr_scan_plan(icebergr_scan(tbl, limit = 1)))
 ```
 
-The rows are counted as batches arrive, which does save conversion into R, but not
-I/O. Use a predicate to reduce I/O.
+With a `filter`, only reading shows how many rows of a file match. The plan then has every
+file that the filter admits, and reading stops once there are enough rows.
+
+## What does not push down
 
 **A filter on a nested field.** Iceberg cannot push a predicate onto a field
 inside a `struct`; read the parent column and subset it in R.

@@ -21,9 +21,13 @@ of the delete files the task applies (\code{file_path}, \code{content},
 read has no meaningful record count from the manifest.
 }
 \description{
-Reports which data files a scan would read, without reading them. This is how
-pushdown is verified rather than assumed: a filtered scan should plan fewer
-files, and fewer records, than an unfiltered one.
+Reports which data files a scan would read, without reading them, in the order in which it
+would. This is how pushdown is verified rather than assumed: a filtered scan should plan
+fewer files, and fewer records, than an unfiltered one.
+}
+\details{
+With a \code{filter} and a \code{limit} these are the files that have to be read if too few rows
+match.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

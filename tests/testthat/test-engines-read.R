@@ -121,14 +121,14 @@ test_that("a table that was changed after its first rows reads the same elsewher
 
   # In format version 1 a field that is dropped has the type of its column from then on, a
   # date where the months before it were numbers. DuckDB takes a field's type from the last
-  # manifest, and reads such a table or not by the order of its manifests.
-  expect_engines_agree(catalog$warehouse, tables, skip = list(db.repartitioned_v1 = "DuckDB"))
+  # manifest, which has to be the oldest one.
+  expect_engines_agree(catalog$warehouse, tables)
 })
 
 test_that("a table whose rows were changed reads the same elsewhere", {
   skip_if_not_installed("bit64")
   catalog <- local_directory_catalog()
-  tables <- skip <- list()
+  tables <- list()
   # At random, as in test-model.R.
   first <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1"))
   for (seed in first - 1L + 1:12) {
@@ -139,10 +139,8 @@ test_that("a table whose rows were changed reads the same elsewhere", {
     tables[[name]][] <- lapply(tables[[name]], function(x) {
       if (is.data.frame(x)) sub("^[{]a: None, b: None[}]$", NA, as_engine_text(x)) else x
     })
-    # See above: a partition field that was dropped in format version 1.
-    if (any(icebergr_partitions(tbl)$transform == "void")) skip[[name]] <- "DuckDB"
   }
-  expect_engines_agree(catalog$warehouse, tables, skip = skip)
+  expect_engines_agree(catalog$warehouse, tables)
 })
 
 test_that("the table's settings are those of its Parquet files", {

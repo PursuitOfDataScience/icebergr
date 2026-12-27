@@ -15,18 +15,19 @@ use std::sync::Arc;
 use arrow_array::RecordBatchIterator;
 use arrow_schema::{Field, Schema as ArrowSchema, SchemaRef};
 use extendr_api::prelude::*;
-use futures::TryStreamExt;
+use futures::{StreamExt, TryStreamExt};
 use iceberg::arrow::{ArrowReaderOptions, schema_to_arrow_schema, type_to_arrow_type};
 use iceberg::metadata_columns::{
     RESERVED_COL_NAME_PARTITION, get_metadata_field, get_metadata_field_id, is_metadata_column_name,
 };
-use iceberg::scan::TableScan;
+use iceberg::scan::{FileScanTask, TableScan};
 use iceberg::spec::Type;
 
 use crate::arrow_bridge::{BlockingBatchReader, RReader, export_reader};
 use crate::convert::ForR;
 use crate::errors::{RError, RResult, ctx};
 use crate::predicate::build_predicate;
+use crate::read::in_order;
 use crate::runtime::block_on;
 use crate::table::{RTable, ReadAt};
 
@@ -79,29 +80,83 @@ fn configure(
         .map_err(|e| ctx("could not plan the scan", e))
 }
 
+/// The files that a scan reads, oldest first, so that rows come back in the order in which they
+/// were appended, and in the same one each time. iceberg-rust plans them in any order.
+fn plan(scan: &TableScan) -> RResult<Vec<FileScanTask>> {
+    /// The time limit is for so many files, and a table can have a million.
+    const STEP: usize = 1000;
+    let e = |e| ctx("could not plan the scan", e);
+    let mut planned = block_on(scan.plan_files()).map_err(e)?;
+    let mut files = Vec::new();
+    loop {
+        let step = planned.by_ref().take(STEP).try_collect::<Vec<_>>();
+        let step = block_on(step).map_err(e)?;
+        if step.is_empty() {
+            break;
+        }
+        files.extend(step);
+    }
+    by_age(&mut files);
+    Ok(files)
+}
+
+/// Put files in the order of the commits that added them. Those of one commit are in the order
+/// of their partitions, and then of the numbers in their names.
+pub fn by_age(files: &mut [FileScanTask]) {
+    /// What tells files of the same age apart. In format version 1 all are, and icebergr's
+    /// names begin with the time.
+    fn place(file: &FileScanTask) -> &str {
+        let path = file.data_file_path();
+        match file.partition() {
+            Some(partition) if !partition.fields().is_empty() => path,
+            _ => path.rsplit('/').next().unwrap_or(path),
+        }
+    }
+    files.sort_by(|a, b| {
+        let age = |file: &FileScanTask| file.data_sequence_number().unwrap_or(0);
+        age(a)
+            .cmp(&age(b))
+            .then_with(|| place(a).cmp(place(b)))
+            .then_with(|| a.data_file_path().cmp(b.data_file_path()))
+    });
+}
+
+/// As many of the files as it takes to have `limit` rows for certain, if no filter has a say.
+fn enough(files: &mut Vec<FileScanTask>, limit: usize) {
+    let mut rows = 0;
+    let last = files.iter().position(|file| {
+        // How many rows a delete file leaves is not known before it is read.
+        if file.deletes().is_empty() {
+            rows += file.record_count().unwrap_or(0);
+        }
+        rows >= limit as u64
+    });
+    if let Some(last) = last {
+        files.truncate(last + 1);
+    }
+}
+
 /// A setting R passes as a count, where absent means iceberg-rust's default.
 fn positive(n: Option<i32>) -> Option<usize> {
     n.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0)
 }
 
-/// How the planned files are read: batch size, pruning inside a file, and how
-/// many files are open at once.
+/// How a planned file is read: the rows in a batch, the most rows of a file, and pruning
+/// inside of it. Each is read by itself; see `read.rs` for how many are at the same time.
 pub fn reader_options(
     batch_size: usize,
+    limit: Option<usize>,
     row_group_filtering: bool,
     row_selection: bool,
-    concurrency: Option<i32>,
 ) -> ArrowReaderOptions {
-    let options = ArrowReaderOptions::builder()
+    ArrowReaderOptions::builder()
         .with_row_group_filtering_enabled(row_group_filtering)
         .with_row_selection_enabled(row_selection)
-        .with_batch_size(batch_size);
-    // The builder records in its type which settings were given, so the two
-    // cases cannot share a variable.
-    match positive(concurrency) {
-        Some(c) => options.with_data_file_concurrency_limit(c).build(),
-        None => options.build(),
-    }
+        .with_batch_size(batch_size)
+        // One row at least, so that a scan of none still says what columns it has.
+        .with_file_limit_opt(limit.map(|limit| limit.max(1)))
+        .with_data_file_concurrency_limit(1)
+        .build()
 }
 
 /// How many rows a batch has when nobody says.
@@ -230,17 +285,22 @@ fn rs_scan_start(
     )?;
     // A double, because R's integers stop at 2^31. R has checked that it is a count.
     let limit = limit.into_option().map(|n| n as usize);
-    let batch_size = positive(batch_size.into_option()).unwrap_or_else(|| {
-        let first = limit.filter(|_| filter_json.is_none());
-        usual_batch_size(&tbl, &at, first)
-    });
-    let options = reader_options(batch_size, row_group_filtering, row_selection, concurrency);
+    // The first rows will do, if there is no filter that some of them do not match.
+    let first = limit.filter(|_| filter_json.is_none());
+    let batch_size =
+        positive(batch_size.into_option()).unwrap_or_else(|| usual_batch_size(&tbl, &at, first));
+    let options = reader_options(batch_size, limit, row_group_filtering, row_selection);
 
-    let stream =
-        block_on(scan.to_arrow(options)).map_err(|e| ctx("could not start the scan", e))?;
+    let mut files = plan(&scan)?;
+    if let Some(limit) = first {
+        enough(&mut files, limit);
+    }
+    let reader = tbl.table.reader_builder().with_options(options).build();
+    let batches = in_order(reader, files, positive(concurrency), first.is_some())
+        .map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, &at)?;
     let converter = ForR::new(tbl.schema_at(&at)?.as_ref(), for_r);
-    let reader = BlockingBatchReader::new(stream, fallback, Some(converter), limit)?;
+    let reader = BlockingBatchReader::new(batches, fallback, Some(converter), limit)?;
     Ok(ExternalPtr::new(RReader::new(reader)))
 }
 
@@ -277,22 +337,24 @@ fn rs_scan_plan(
     snapshot_id: Nullable<String>,
     branch: Nullable<String>,
     case_sensitive: bool,
+    limit: Nullable<f64>,
 ) -> RResult<List> {
     let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
+    let filter_json = filter_json.into_option();
     let scan = configure(
         &tbl,
         &select.into_option(),
-        &filter_json.into_option(),
+        &filter_json,
         &at,
         case_sensitive,
         None,
     )?;
+    let mut files = plan(&scan)?;
+    if let (NotNull(limit), None) = (limit, &filter_json) {
+        enough(&mut files, limit as usize);
+    }
     let schema = tbl.schema_at(&at)?;
 
-    // Drained into the output columns as it arrives, rather than collected into
-    // a Vec<FileScanTask> first: a task carries its schema, its predicate and
-    // its delete-file list, and holding every one of them alongside the columns
-    // was the avoidable half of the peak.
     let mut paths: Vec<String> = Vec::new();
     let mut records: Vec<Rfloat> = Vec::new();
     let mut sizes: Vec<f64> = Vec::new();
@@ -307,57 +369,52 @@ fn rs_scan_plan(
     let mut del_type: Vec<String> = Vec::new();
     let mut del_records: Vec<Rfloat> = Vec::new();
 
-    block_on(async {
-        let mut stream = scan.plan_files().await?;
-        while let Some(task) = stream.try_next().await? {
-            let row = paths.len() as i32 + 1;
-            // Only populated when the whole file is being read; a split task
-            // legitimately has no record count, and NA says so honestly rather
-            // than pretending it is zero.
-            records.push(match task.record_count() {
+    for task in files {
+        let row = paths.len() as i32 + 1;
+        // Only populated when the whole file is being read; a split task
+        // legitimately has no record count, and NA says so honestly rather
+        // than pretending it is zero.
+        records.push(match task.record_count() {
+            Some(n) => Rfloat::from(n as f64),
+            None => Rfloat::na(),
+        });
+        sizes.push(task.file_size_in_bytes() as f64);
+        starts.push(task.start() as f64);
+        lengths.push(task.length() as f64);
+        formats.push(task.data_file_format().to_string().to_ascii_lowercase());
+        match (task.partition_spec(), task.partition()) {
+            (Some(spec), Some(values)) if !spec.is_unpartitioned() => {
+                spec_ids.push(Rint::from(spec.spec_id()));
+                partitions.push(Rstr::from(spec.partition_to_path(values, schema.clone())));
+            }
+            (Some(spec), _) => {
+                spec_ids.push(Rint::from(spec.spec_id()));
+                partitions.push(Rstr::na());
+            }
+            _ => {
+                spec_ids.push(Rint::na());
+                partitions.push(Rstr::na());
+            }
+        }
+        delete_counts.push(task.deletes().len() as i32);
+        for d in task.deletes() {
+            del_row.push(row);
+            del_path.push(d.file_path().to_string());
+            del_type.push(
+                match d.file_type() {
+                    iceberg::spec::DataContentType::Data => "data",
+                    iceberg::spec::DataContentType::PositionDeletes => "position_deletes",
+                    iceberg::spec::DataContentType::EqualityDeletes => "equality_deletes",
+                }
+                .to_string(),
+            );
+            del_records.push(match d.record_count() {
                 Some(n) => Rfloat::from(n as f64),
                 None => Rfloat::na(),
             });
-            sizes.push(task.file_size_in_bytes() as f64);
-            starts.push(task.start() as f64);
-            lengths.push(task.length() as f64);
-            formats.push(task.data_file_format().to_string().to_ascii_lowercase());
-            match (task.partition_spec(), task.partition()) {
-                (Some(spec), Some(values)) if !spec.is_unpartitioned() => {
-                    spec_ids.push(Rint::from(spec.spec_id()));
-                    partitions.push(Rstr::from(spec.partition_to_path(values, schema.clone())));
-                }
-                (Some(spec), _) => {
-                    spec_ids.push(Rint::from(spec.spec_id()));
-                    partitions.push(Rstr::na());
-                }
-                _ => {
-                    spec_ids.push(Rint::na());
-                    partitions.push(Rstr::na());
-                }
-            }
-            delete_counts.push(task.deletes().len() as i32);
-            for d in task.deletes() {
-                del_row.push(row);
-                del_path.push(d.file_path().to_string());
-                del_type.push(
-                    match d.file_type() {
-                        iceberg::spec::DataContentType::Data => "data",
-                        iceberg::spec::DataContentType::PositionDeletes => "position_deletes",
-                        iceberg::spec::DataContentType::EqualityDeletes => "equality_deletes",
-                    }
-                    .to_string(),
-                );
-                del_records.push(match d.record_count() {
-                    Some(n) => Rfloat::from(n as f64),
-                    None => Rfloat::na(),
-                });
-            }
-            paths.push(task.data_file_path().to_string());
         }
-        Ok::<_, iceberg::Error>(())
-    })
-    .map_err(|e| ctx("could not plan the scan", e))?;
+        paths.push(task.data_file_path().to_string());
+    }
 
     Ok(list!(
         tasks = list!(

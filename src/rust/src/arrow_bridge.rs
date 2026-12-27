@@ -24,10 +24,10 @@ use arrow_array::{
 use arrow_schema::{ArrowError, SchemaRef};
 use extendr_api::prelude::*;
 use futures::StreamExt;
-use iceberg::scan::ArrowRecordBatchStream;
 
 use crate::convert::ForR;
 use crate::errors::{RError, RResult, ctx};
+use crate::read::{Batches, Room};
 use crate::runtime::wait;
 
 /// Parse a pointer address supplied by R.
@@ -49,14 +49,14 @@ fn parse_addr(addr: &str) -> RResult<usize> {
 /// `RecordBatchReader` that the C stream interface requires.
 ///
 /// Each call to `next` blocks the calling thread -- R's thread -- until the
-/// next batch is ready. That keeps memory bounded to one batch at a time
-/// instead of collecting the whole scan up front, which matters for tables
-/// larger than memory.
+/// next batch is ready. The tasks that decode the batches are ahead by as many as there is
+/// room for, and not by the whole scan, which matters for tables larger than memory.
 pub struct BlockingBatchReader {
     schema: SchemaRef,
     /// The batch consumed by `new` while establishing the schema.
     pending: Option<RecordBatch>,
-    stream: Option<ArrowRecordBatchStream>,
+    stream: Option<Batches>,
+    room: Room,
     /// Decodes run-end encoding, and for R rewrites the types it cannot hold
     /// (uuid, fixed) into ones it can.
     for_r: Option<ForR>,
@@ -70,19 +70,17 @@ impl BlockingBatchReader {
     /// `fallback_schema` is used only when the scan yields no batches at all,
     /// in which case there is nothing to read a schema from.
     pub fn new(
-        stream: ArrowRecordBatchStream,
+        (mut stream, room): (Batches, Room),
         fallback_schema: SchemaRef,
         for_r: Option<ForR>,
         limit: Option<usize>,
     ) -> RResult<Self> {
-        let mut stream = stream;
-
         // Pull one batch eagerly and take the schema from it. Reconstructing the
         // schema from the Iceberg schema instead risks disagreeing with the
         // batches over field order or metadata, and a C stream whose schema does
         // not match its arrays is undefined behaviour on the consumer side.
-        match wait(stream.next()).map_err(|e| ctx("scan failed", e))? {
-            Some(Ok(batch)) => {
+        match next_of(&mut stream).transpose()? {
+            Some(batch) => {
                 let batch = match &for_r {
                     Some(conv) => conv
                         .convert_batch(batch)
@@ -93,11 +91,11 @@ impl BlockingBatchReader {
                     schema: batch.schema(),
                     pending: Some(batch),
                     stream: Some(stream),
+                    room,
                     for_r,
                     left: limit,
                 })
             }
-            Some(Err(e)) => Err(ctx("scan failed", e)),
             None => Ok(Self {
                 schema: match &for_r {
                     Some(conv) => conv.convert_schema(&fallback_schema),
@@ -105,6 +103,7 @@ impl BlockingBatchReader {
                 },
                 pending: None,
                 stream: None,
+                room,
                 for_r,
                 left: limit,
             }),
@@ -149,17 +148,27 @@ impl BlockingBatchReader {
         if let Some(batch) = self.pending.take() {
             return Some(Ok(batch));
         }
-        let stream = self.stream.as_mut()?;
-        match wait(stream.next()) {
-            Ok(Some(Ok(batch))) => Some(match &self.for_r {
+        let batch = next_of(self.stream.as_mut()?)?;
+        Some(batch.and_then(|batch| {
+            match &self.for_r {
                 Some(conv) => conv
                     .convert_batch(batch)
                     .map_err(|e| ctx("could not convert the scan for R", e)),
                 None => Ok(batch),
-            }),
-            Ok(Some(Err(e))) => Some(Err(ctx("scan failed", e))),
-            Ok(None) => None,
-            Err(e) => Some(Err(ctx("scan failed", e))),
+            }
+        }))
+    }
+}
+
+/// The next batch. The time limit is for each sign that the scan is getting on.
+fn next_of(stream: &mut Batches) -> Option<RResult<RecordBatch>> {
+    loop {
+        match wait(stream.next()) {
+            Ok(Some(Ok(Some(batch)))) => return Some(Ok(batch)),
+            Ok(Some(Ok(None))) => {}
+            Ok(Some(Err(e))) => return Some(Err(ctx("scan failed", e))),
+            Ok(None) => return None,
+            Err(e) => return Some(Err(ctx("scan failed", e))),
         }
     }
 }
@@ -255,7 +264,7 @@ fn rs_should_collect_garbage() -> bool {
 }
 
 /// Recover whatever text a panic payload carries, for the error message.
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
     } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -313,6 +322,7 @@ const PART_BYTES: usize = 256 << 20;
 #[extendr]
 fn rs_reader_collect(reader: ExternalPtr<RReader>, stream_addr: &str) -> RResult<List> {
     let mut reader = reader.take()?;
+    reader.room.unlimited();
     let schema = reader.schema.clone();
     let mut columns: Vec<Vec<ArrayRef>> = vec![Vec::new(); schema.fields().len()];
     let mut rows = 0;

@@ -33,9 +33,11 @@
 #'   the two happen to be ordered. A name that matches no column exactly and more
 #'   than one case-insensitively is ambiguous, and is an error rather than a
 #'   silent choice between them.
-#' @param concurrency How many manifests and data files to read at once, or
-#'   `NULL` for `iceberg-rust`'s default (the number of CPU cores). A tuning
-#'   knob for large scans on fast storage; it affects speed, not results.
+#' @param concurrency How many manifests and data files to read at the same time, or `NULL`
+#'   for the default: a manifest for each CPU core, and eight files. More of them help where
+#'   a request takes long and there are many small files. It affects speed, not results.
+#'   How many threads decode what has been read is for `ICEBERGR_WORKER_THREADS` to say; see
+#'   `vignette("catalog-configuration", package = "icebergr")`.
 #'
 #' @return An `icebergr_scan` object. Materialise it with [icebergr_collect()],
 #'   process it batch by batch with [icebergr_scan_batches()], or hand it to
@@ -50,11 +52,10 @@
 #' per-file statistics, so entire files and row groups are skipped before any
 #' bytes are read. Inspect the effect with [icebergr_scan_plan()].
 #'
-#' `limit` is **not** pushed down: `iceberg-rust` has no row limit in its scan
-#' API, so the same files are planned and rows are counted as batches arrive.
-#' It bounds how much is decoded and converted, not how much is planned. Whatever
-#' reads the scan gets that many rows, another table's [icebergr_append()] and an
-#' Arrow stream included.
+#' `limit` is pushed down as well: no more files are opened than it takes to have so many
+#' rows, and of each only the pages with its first rows are read. With a `filter`, files are
+#' read until enough rows have matched. Whatever reads the scan gets that many rows, another
+#' table's [icebergr_append()] and an Arrow stream included.
 #'
 #' Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
 #' `is.na()`, `is.nan()` and `startsWith()`, and a boolean column on its own
@@ -419,9 +420,9 @@ scan_prototype <- function(scan) {
 #' If the dplyr package is installed, `dplyr::collect()` also works on these
 #' objects.
 #'
-#' Rows arrive in the order the files are read, which is not a promise: Iceberg
-#' tables have no row order, and an append or a compaction can change it. Sort
-#' the result where the order matters.
+#' Rows come back in the order in which they were appended, and the same snapshot returns
+#' them in the same order each time. Iceberg promises no order, though, and a compaction or
+#' an update moves rows, so sort the result where the order matters.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
@@ -578,9 +579,12 @@ icebergr_scan_batches <- function(x, fun, ..., as = c("tibble", "arrow"),
 
 #' Inspect the file plan for a scan
 #'
-#' Reports which data files a scan would read, without reading them. This is how
-#' pushdown is verified rather than assumed: a filtered scan should plan fewer
-#' files, and fewer records, than an unfiltered one.
+#' Reports which data files a scan would read, without reading them, in the order in which it
+#' would. This is how pushdown is verified rather than assumed: a filtered scan should plan
+#' fewer files, and fewer records, than an unfiltered one.
+#'
+#' With a `filter` and a `limit` these are the files that have to be read if too few rows
+#' match.
 #'
 #' @param scan An `icebergr_scan` from [icebergr_scan()].
 #'
@@ -612,7 +616,8 @@ icebergr_scan_plan <- function(scan) {
     filter_json = scan$filter_json,
     snapshot_id = scan$snapshot_id,
     branch = scan$branch,
-    case_sensitive = scan$case_sensitive
+    case_sensitive = scan$case_sensitive,
+    limit = if (is.null(scan$limit)) NULL else as.numeric(scan$limit)
   )
   tasks <- as_result_tbl(raw$tasks)
   deletes <- tibble::as_tibble(raw$deletes)
@@ -645,7 +650,8 @@ print.icebergr_scan <- function(x, ...) {
     cat("  snapshot: ", x$snapshot_id, "\n", sep = "")
   }
   if (!is.null(x$limit)) {
-    cat("  limit:    ", x$limit, " (applied after the scan, not pushed down)\n", sep = "")
+    how <- if (is.null(x$filter_expr)) "pushed down" else "reads on until so many rows match"
+    cat("  limit:    ", x$limit, " (", how, ")\n", sep = "")
   }
   cat("  Use icebergr_collect() to read it.\n")
   invisible(x)

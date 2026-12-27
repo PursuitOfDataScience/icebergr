@@ -306,10 +306,10 @@ impl Output {
                 .map_err(|e| ctx("the table has an invalid write property", e))?,
             file_io: table.file_io().clone(),
             location: Recording::new(metadata, written.clone())?,
-            // A fresh uuid each time keeps file names from colliding.
+            // A fresh uuid each time keeps file names from colliding, and it begins with the time.
             names: DefaultFileNameGenerator::new(
-                "icebergr".to_string(),
-                Some(uuid::Uuid::new_v4().to_string()),
+                format!("icebergr-{}", uuid::Uuid::now_v7()),
+                None,
                 DataFileFormat::Parquet,
             ),
         })
@@ -574,8 +574,11 @@ fn rs_table_append(
         Some(&written),
         |mut tx| {
             tx = joining.apply(tx)?;
+            // Not a "fast" append, which never combines the manifests that many of them leave.
             let mut append = tx
-                .fast_append()
+                .overwrite()
+                // No other file has these names.
+                .with_check_duplicate(false)
                 .add_data_files(data_files)
                 .set_snapshot_properties(settings.properties);
             if let Some(branch) = settings.branch {

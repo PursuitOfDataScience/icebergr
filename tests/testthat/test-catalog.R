@@ -439,9 +439,12 @@ test_that("a scan prints whether the filter was pushed down", {
   scan <- icebergr_scan(tbl, filter = id > 1L, limit = 2)
   printed <- paste(capture.output(print(scan)), collapse = "\n")
 
-  expect_match(printed, "pushed down")
-  # limit is not pushdown, and saying so avoids a performance trap.
-  expect_match(printed, "not pushed down")
+  expect_match(printed, "id > 1L (pushed down)", fixed = TRUE)
+  # With a filter it takes reading to know how many rows match.
+  expect_match(printed, "limit: +2 [(]reads on until")
+
+  first <- paste(capture.output(print(icebergr_scan(tbl, limit = 2))), collapse = "\n")
+  expect_match(first, "limit: +2 [(]pushed down[)]")
 })
 
 test_that("a property value reaches iceberg-rust spelled the way it parses", {

@@ -16,7 +16,7 @@ reserved_table_properties <- c(
 # Settings of other engines: how they read, delete, distribute and stage, and what they put
 # into files that icebergr does not write.
 others_table_properties <- paste0(
-  "^(read[.]|engine[.]|commit[.]manifest|write[.](avro|orc|delete|update|merge|upsert|spark|wap",
+  "^(read[.]|engine[.]|write[.](avro|orc|delete|update|merge|upsert|spark|wap",
   "|distribution-mode|parquet[.]bloom-filter|metadata[.]metrics[.]max-inferred))"
 )
 

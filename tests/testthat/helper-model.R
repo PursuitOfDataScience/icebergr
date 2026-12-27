@@ -273,7 +273,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       new <- setdiff(names(model_types), c(schema$names, "i", "l", "s"))
       new <- new[sample.int(length(new), min(length(new), 1))]
       used <- c(icebergr_partitions(tbl)$source_name, icebergr_sort_order(tbl)$source_name)
-      free <- setdiff(schema$names, used)
+      # A column that a condition can be about stays.
+      plain <- schema$names[!grepl("[<]", types[schema$ids])]
+      free <- setdiff(schema$names, c(used, if (length(plain) == 1) plain))
       change <- sample(c("add", "drop", "rename", "widen"), 1)
       did <<- paste0(did, " (", change, ")")
       if (change == "add" && length(new)) {

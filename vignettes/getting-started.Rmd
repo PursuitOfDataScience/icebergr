@@ -139,11 +139,9 @@ icebergr_scan_plan(icebergr_scan(tbl, filter = id > 1000))[, c("record_count")]
 
 Fewer files, and fewer records, than the table holds.
 
-### One caveat about `limit`
-
-`limit` is **not** pushdown. `iceberg-rust` has no row limit in its scan API, so
-the same files are planned and rows are counted as batches arrive. It bounds how
-much is decoded, not how much is planned. `print()` says so:
+A `limit` opens no more files than it takes to have so many rows. With a `filter` nobody
+knows how many rows match before they are read, so files are read until there are enough of
+them, and `print()` says so:
 
 ```{r}
 icebergr_scan(tbl, filter = id > 1000, limit = 10)

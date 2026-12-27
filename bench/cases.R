@@ -49,6 +49,18 @@ cases <- list(
   "collect one row in two" = reads("db.mixed", mixed, function(tbl) {
     icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, filter = y < 0.5))
   }),
+  "collect text" = reads("db.mixed", mixed, function(tbl) {
+    icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, select = c("few", "many")))
+  }),
+  "collect eight files" = list(
+    make = function(catalog) {
+      if (icebergr::icebergr_table_exists(catalog, "db.files")) return()
+      tbl <- icebergr::icebergr_write(catalog, "db.files", mixed(rows %/% 8L))
+      for (i in 2:8) tbl <- icebergr::icebergr_append(tbl, mixed(rows %/% 8L))
+    },
+    open = function(catalog) icebergr::icebergr_table(catalog, "db.files"),
+    run = function(tbl) icebergr::icebergr_collect(tbl)
+  ),
   "head, 20 times" = reads("db.mixed", mixed, function(tbl) {
     for (i in 1:20) icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, limit = 6))
   }),

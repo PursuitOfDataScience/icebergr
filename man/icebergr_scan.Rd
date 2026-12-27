@@ -55,9 +55,11 @@ the two happen to be ordered. A name that matches no column exactly and more
 than one case-insensitively is ambiguous, and is an error rather than a
 silent choice between them.}
 
-\item{concurrency}{How many manifests and data files to read at once, or
-\code{NULL} for \code{iceberg-rust}'s default (the number of CPU cores). A tuning
-knob for large scans on fast storage; it affects speed, not results.}
+\item{concurrency}{How many manifests and data files to read at the same time, or \code{NULL}
+for the default: a manifest for each CPU core, and eight files. More of them help where
+a request takes long and there are many small files. It affects speed, not results.
+How many threads decode what has been read is for \code{ICEBERGR_WORKER_THREADS} to say; see
+\code{vignette("catalog-configuration", package = "icebergr")}.}
 }
 \value{
 An \code{icebergr_scan} object. Materialise it with \code{\link[=icebergr_collect]{icebergr_collect()}},
@@ -78,11 +80,10 @@ performance argument for Iceberg over reading raw Parquet: manifests carry
 per-file statistics, so entire files and row groups are skipped before any
 bytes are read. Inspect the effect with \code{\link[=icebergr_scan_plan]{icebergr_scan_plan()}}.
 
-\code{limit} is \strong{not} pushed down: \code{iceberg-rust} has no row limit in its scan
-API, so the same files are planned and rows are counted as batches arrive.
-It bounds how much is decoded and converted, not how much is planned. Whatever
-reads the scan gets that many rows, another table's \code{\link[=icebergr_append]{icebergr_append()}} and an
-Arrow stream included.
+\code{limit} is pushed down as well: no more files are opened than it takes to have so many
+rows, and of each only the pages with its first rows are read. With a \code{filter}, files are
+read until enough rows have matched. Whatever reads the scan gets that many rows, another
+table's \code{\link[=icebergr_append]{icebergr_append()}} and an Arrow stream included.
 
 Filters may use \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>}, \code{>=}, \code{&}, \code{|}, \code{!}, \code{\%in\%},
 \code{is.na()}, \code{is.nan()} and \code{startsWith()}, and a boolean column on its own

@@ -200,8 +200,10 @@ rs_scan_prototype <- function(tbl, select, snapshot_id, branch, stream_addr) {
   rust(.Call(wrap__rs_scan_prototype, tbl, select, snapshot_id, branch, stream_addr))
 }
 
-rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sensitive) {
-  rust(.Call(wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, case_sensitive))
+rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sensitive, limit) {
+  rust(.Call(
+    wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, case_sensitive, limit
+  ))
 }
 
 rs_table_append <- function(tbl, stream_addr, new_columns_addr, settings) {

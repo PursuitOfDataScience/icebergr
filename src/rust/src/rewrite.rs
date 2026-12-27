@@ -197,7 +197,7 @@ impl FileReader {
             Some(name) => ReadAt::Branch(name.clone()),
             None => ReadAt::Current,
         };
-        let options = reader_options(usual_batch_size(tbl, &at, None), true, true, Some(1));
+        let options = reader_options(usual_batch_size(tbl, &at, None), None, true, true);
         Self(tbl.table.reader_builder().with_options(options).build())
     }
 
