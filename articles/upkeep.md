@@ -110,7 +110,7 @@ snapshots go:
 ``` r
 
 readings <- icebergr_expire_snapshots(readings, older_than = Sys.time(), delete_files = TRUE)
-#> Expired 48 snapshots and deleted 144 files (402.7 kB) that only they needed.
+#> Expired 48 snapshots and deleted 144 files (402.3 kB) that only they needed.
 nrow(icebergr_snapshots(readings))
 #> [1] 1
 ```
@@ -118,7 +118,9 @@ nrow(icebergr_snapshots(readings))
 Here every snapshot but the current one went. For a table that people
 use, keep as many days as somebody may want to look back, with
 `older_than = Sys.time() - as.difftime(30, units = "days")` for example.
-A state that an analysis was made from is best kept by name:
+A program that reads what is new, with `icebergr_scan(after = )`, needs
+the snapshots since it last did. A state that an analysis was made from
+is best kept by name:
 [`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
 keeps its snapshot, and every file of it, for as long as the tag is
 there.
@@ -131,7 +133,7 @@ no snapshot.
 ``` r
 
 left <- icebergr_remove_orphans(readings, older_than = Sys.time())
-#> No snapshot needs 1 file (17.4 kB) from before 2026-12-27 16:56 UTC.
+#> No snapshot needs 1 file (17.4 kB) from before 2026-12-27 19:11 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 basename(left$file_path)
 #> [1] "00000-0-5d6e2c1f-0b7a-4e57-9f0e-2f1c8a3b9d10-00001.parquet"
@@ -193,8 +195,8 @@ readings <- look_after(readings)
 #> Nothing to compact in 2 files.
 #> ℹ Files from 402.7 MB to 966.4 MB have the right size, and a few smaller ones are not worth the work.
 #> No snapshot was to expire, so no file was deleted.
-#> No file from before 2026-12-24 16:56 UTC is left over: a snapshot needs each of them.
-#> ℹ 33 files (466.1 kB) that came later stay: a write that is under way may need them.
+#> No file from before 2026-12-24 19:11 UTC is left over: a snapshot needs each of them.
+#> ℹ 33 files (466.3 kB) that came later stay: a write that is under way may need them.
 ```
 
 | Commits to the table       | Run it             | Look back |

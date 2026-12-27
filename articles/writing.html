@@ -482,16 +482,16 @@ warehouse:</p>
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">features</span></span>
 <span><span class="va">features</span><span class="op">[</span><span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="cn">TRUE</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"supported"</span>, <span class="st">"reason"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 8 × 3</span></span></span>
-<span><span class="co">#&gt;   feature                   supported reason                                    </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                     </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          FALSE     Requires the optional 'glue' Cargo feature</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)       FALSE     Requires the optional 's3' Cargo feature,…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage      FALSE     Requires the optional 'gcs' Cargo feature…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   FALSE     Requires the optional 'azure' Cargo featu…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     FALSE     iceberg-rust cannot plan a scan filtered …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog FALSE     Not implemented in iceberg-rust; the dire…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption          FALSE     Not exposed by this version of icebergr   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Spec v3 tables            <span style="color: #BB0000;">NA</span>        Read, with deletion vectors applied by ic…</span></span></code></pre></div>
+<span><span class="co">#&gt;   feature                            supported reason                           </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                              <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                            </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog                   FALSE     Requires the optional 'glue' Car…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)                FALSE     Requires the optional 's3' Cargo…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage               FALSE     Requires the optional 'gcs' Carg…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage            FALSE     Requires the optional 'azure' Ca…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Reading a single field of a struct FALSE     iceberg-rust reads a struct colu…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog          FALSE     Not implemented in iceberg-rust;…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption                   FALSE     Not exposed by this version of i…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Spec v3 tables                     <span style="color: #BB0000;">NA</span>        Read, with deletion vectors appl…</span></span></code></pre></div>
 <p>That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more
 than a broad one that commits something subtly wrong, and the format is

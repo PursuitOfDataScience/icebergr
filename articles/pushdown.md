@@ -102,11 +102,22 @@ R.
 
 ### Which predicates push down
 
-`filter` is an R expression, translated into an Iceberg predicate. What
-is translatable is a closed list of `==`, `!=`, `<`, `<=`, `>`, `>=`,
-`&`, `|`, `!`, `%in%`, [`is.na()`](https://rdrr.io/r/base/NA.html),
-[`is.nan()`](https://rdrr.io/r/base/is.finite.html) and
-[`startsWith()`](https://rdrr.io/r/base/startsWith.html):
+`filter` is an R expression, translated into an Iceberg predicate. These
+have a translation:
+
+- comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=` and `between()`
+- sets of any length: `%in%`, and `%notin%` in R 4.6
+- missing and special values:
+  [`is.na()`](https://rdrr.io/r/base/NA.html),
+  [`is.nan()`](https://rdrr.io/r/base/is.finite.html),
+  [`is.finite()`](https://rdrr.io/r/base/is.finite.html) and
+  [`is.infinite()`](https://rdrr.io/r/base/is.finite.html)
+- the start of a text:
+  [`startsWith()`](https://rdrr.io/r/base/startsWith.html) and
+  `grepl("^text", x)`
+- conditions together: `&`, `|`, `!`,
+  [`xor()`](https://rdrr.io/r/base/Logic.html), and dplyr’s `if_any()`
+  and `if_all()`
 
 ``` r
 
@@ -144,10 +155,10 @@ icebergr_collect(
 #> 3   957.
 ```
 
-Anything outside that list belongs in R, after collecting. There is no
-partial credit: an expression the translator does not recognise is an
-error rather than a silently unpushed filter, because a filter that
-quietly stopped pruning would look like nothing more than a slow scan.
+A field of a struct is written as in R, `place$lat > 45`, and files are
+skipped for it as for any other column.
+[`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md)
+has an example.
 
 What is pushed down keeps the rows R’s own evaluation would, `NA` and
 `NaN` included, even where Iceberg’s rules differ: `NaN` matches no
@@ -155,6 +166,43 @@ comparison, [`is.na()`](https://rdrr.io/r/base/NA.html) is `TRUE` for
 it, and `!(x %in% c(1, 2))` keeps the rows where `x` is `NA`.
 [`?icebergr_scan`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 names the one exception, string ordering.
+
+### What Iceberg cannot evaluate
+
+Any other condition is an error, because a filter that quietly stopped
+pruning would look like nothing more than a slow scan:
+
+``` r
+
+icebergr_scan(tbl, filter = id > 1000 & nchar(event) > 6)
+#> Error in `icebergr_scan()`:
+#> ! Cannot push this filter down to Iceberg: `nchar(event) > 6` works something out from `event`, and Iceberg compares a column as it is with a value.
+#> ℹ Supported: comparing a column with a value, &, |, !, xor(), %in%, between(), is.na(), is.nan(), is.finite(), is.infinite(), startsWith(), grepl("^text", x), if_any(), if_all().
+#> ℹ To let R evaluate what Iceberg cannot, use `unsupported = "local"` in icebergr_scan(), or set options(icebergr.unsupported = "local").
+```
+
+`unsupported = "local"` has R evaluate it, on the rows that are read.
+What Iceberg can evaluate of the filter is still pushed down, so here
+one of the two files is skipped, and R sees the rows of the other one,
+one batch after another:
+
+``` r
+
+long <- icebergr_scan(tbl, filter = id > 1000 & nchar(event) > 6, unsupported = "local")
+#> A part of the filter is evaluated in R, on the rows that Iceberg's part leaves:
+#> • `nchar(event) > 6`
+nrow(icebergr_scan_plan(long))
+#> [1] 1
+icebergr_count(long)
+#> [1] 100
+```
+
+A message says what is left to R. Two columns can be compared so, as in
+`a > b`, and any function of R can be used that says for each row by
+itself whether it stays. One that needs all of the rows, such as
+`amount > mean(amount)`, is an error in either way: work out the mean
+first, and compare with that. `options(icebergr.unsupported = "local")`
+makes it the default for a session.
 
 ### The first rows
 
@@ -171,11 +219,6 @@ nrow(icebergr_scan_plan(icebergr_scan(tbl, limit = 1)))
 With a `filter`, only reading shows how many rows of a file match. The
 plan then has every file that the filter admits, and reading stops once
 there are enough rows.
-
-### What does not push down
-
-**A filter on a nested field.** Iceberg cannot push a predicate onto a
-field inside a `struct`; read the parent column and subset it in R.
 
 ### Naming what you mean: pronouns and injection
 

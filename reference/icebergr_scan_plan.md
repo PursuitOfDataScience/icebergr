@@ -30,6 +30,11 @@ tibbles of the delete files the task applies (`file_path`, `content`,
 `record_count` is `NA` for a task covering part of a file, since a
 partial read has no meaningful record count from the manifest.
 
+The attribute `filter` is a tibble of the filter's conditions,
+`condition`, and of who evaluates each, `evaluated_by`: `"Iceberg"`, and
+`"R"` with `unsupported = "local"` in
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md).
+
 ## Details
 
 With a `filter` and a `limit` these are the files that have to be read

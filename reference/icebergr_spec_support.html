@@ -100,14 +100,14 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu">icebergr_spec_support</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">support</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_spec_support&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+07e7cee</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+8b009f7</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   arrow (Rust):   60.3.0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   spec versions:  v1, v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   catalogs:       rest, memory, directory</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   storage:        local</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   cargo features: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (56):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (57):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Read table (Arrow)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Arrow stream out</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Predicate pushdown</span>
@@ -149,6 +149,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Decimal predicates</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Nanosecond timestamps</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Time of day (hms)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Filters on fields of a struct</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Table properties (read)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Table properties (write)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Add and drop columns</span>
@@ -177,8 +178,8 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>         the r-universe binaries include</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Azure Data Lake Storage - Requires the optional 'azure' Cargo feature,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         which the r-universe binaries include</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         projected on a nested field; read the parent column and filter in R</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     - Reading a single field of a struct - iceberg-rust reads a struct column</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         as a whole; select it and take the field in R</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         directory catalog reads and writes Spark's Hadoop layout</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Table encryption - Not exposed by this version of icebergr</span>

@@ -18,7 +18,9 @@ icebergr_scan(
   ref = NULL,
   batch_size = NULL,
   case_sensitive = TRUE,
-  concurrency = NULL
+  concurrency = NULL,
+  after = NULL,
+  unsupported = getOption("icebergr.unsupported", "error")
 )
 ```
 
@@ -92,6 +94,20 @@ icebergr_scan(
   been read is for `ICEBERGR_WORKER_THREADS` to say; see
   [`vignette("catalog-configuration", package = "icebergr")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md).
 
+- after:
+
+  Read only the rows that were appended after this snapshot, a character
+  id as for `snapshot_id`. `NULL` reads all of them. See *Reading only
+  what is new*.
+
+- unsupported:
+
+  What to do with a condition of `filter` that Iceberg cannot evaluate,
+  such as `nchar(name) > 3`: `"error"`, or `"local"` to have R evaluate
+  it on the rows that are read. See *Conditions that R evaluates*.
+  `options(icebergr.unsupported = "local")` changes the default for a
+  session.
+
 ## Value
 
 An `icebergr_scan` object. Materialise it with
@@ -121,18 +137,25 @@ Whatever reads the scan gets that many rows, another table's
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
 and an Arrow stream included.
 
-Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`, `%in%`,
+Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`,
+[`xor()`](https://rdrr.io/r/base/Logic.html), `%in%`, `between()`,
 [`is.na()`](https://rdrr.io/r/base/NA.html),
-[`is.nan()`](https://rdrr.io/r/base/is.finite.html) and
-[`startsWith()`](https://rdrr.io/r/base/startsWith.html), and a boolean
-column on its own (`filter = active` or `!active`). A bare name is read
-as a column when the table has a column of that name, and otherwise
-evaluated in the calling environment, so `filter = year == target` works
-with a local `target`. That holds wherever the name appears: an Iceberg
-predicate compares a column with a value, so a filter naming a column on
-both sides, such as `a > b`, is refused rather than reading `b` from the
-calling environment. Anything more elaborate should be applied in R
-after collecting.
+[`is.nan()`](https://rdrr.io/r/base/is.finite.html),
+[`is.finite()`](https://rdrr.io/r/base/is.finite.html),
+[`is.infinite()`](https://rdrr.io/r/base/is.finite.html),
+[`startsWith()`](https://rdrr.io/r/base/startsWith.html),
+`grepl("^text", x)`, dplyr's `if_any()` and `if_all()`, and a boolean
+column on its own (`filter = active` or `!active`). A field of a struct
+is a column to a filter, written as in R: `place$lat > 45`. A set may
+have any number of values.
+
+A bare name is read as a column when the table has a column of that
+name, and otherwise evaluated in the calling environment, so
+`filter = year == target` works with a local `target`. That holds
+wherever the name appears: Iceberg compares a column with a value, so a
+filter with a column on both sides, such as `a > b`, is an error and
+does not read `b` from the calling environment. So is anything else that
+has no translation, unless `unsupported` leaves it to R.
 
 The rlang pronouns make the choice explicit: `.data$year` is always the
 column and `.env$year` always the local variable, so a variable may
@@ -146,16 +169,57 @@ A filter keeps the rows R's own evaluation of it would keep, `NA` and
 `NaN` included, although Iceberg's rules for them differ: no comparison
 matches a `NaN`, [`is.na()`](https://rdrr.io/r/base/NA.html) is `TRUE`
 for one, `x == 0` matches `-0` as well as `0`, and `!(x %in% c(1, 2))`
-keeps the rows where `x` is `NA`, since `%in%` is never `NA` in R. A
-value that the column's type cannot hold is compared as R does it:
-`id < 2.5` and `id < Inf` work on an `int` column, and `id == 2.5`
-matches nothing. The exception is an ordering comparison between
-strings, which follows Iceberg's byte order; that agrees with R only in
-the C locale.
+keeps the rows where `x` is `NA`, since `%in%` is never `NA` in R;
+`x %in% c(1, NA)` finds them. A value that the column's type cannot hold
+is compared as R does it: `id < 2.5` and `id < Inf` work on an `int`
+column, and `id == 2.5` matches nothing. The exception is an ordering
+comparison between strings, which follows Iceberg's byte order; that
+agrees with R only in the C locale.
 
-[`startsWith()`](https://rdrr.io/r/base/startsWith.html) is pushed down
-only against a `string` column, since Iceberg defines a prefix
-comparison for no other type.
+## Conditions that R evaluates
+
+With `unsupported = "local"`, R evaluates what Iceberg cannot. The sides
+of a `&` are looked at one by one, so `day == today & nchar(name) > 3`
+still skips the files of all other days, and R sees only the rows of
+today. A message of class `icebergr_filter_in_r` says which conditions
+are left to R, and the plan of
+[`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md)
+has them in its attribute `filter`.
+
+R is given one batch of rows after another, so a condition may not
+depend on other rows: `x > mean(x)` and `!duplicated(id)` are errors. It
+sees the columns as
+[`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
+returns them, with decimals as doubles, and keeps the rows for which it
+is `TRUE`. `limit` counts the rows that are left. A mistake is an error
+either way, such as a column that the table does not have, or a
+comparison with `NA`.
+
+An Arrow stream of such a scan is held in memory, since whoever reads it
+may do so where R cannot run.
+
+## Reading only what is new
+
+`after` is for a program that follows a table as it grows. It keeps the
+id of the snapshot that it has read, `summary(tbl)$snapshot_id`, and
+gives it as `after` the next time. Only the files that were added since
+are read.
+
+Everything that adds rows and takes none away counts as an append,
+[`icebergr_add_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_add_files.md)
+and an upsert of new keys included. A compaction in between changes no
+rows and is passed over. If rows were deleted or replaced in between,
+the new rows are not all that has changed. That is an error of class
+`icebergr_not_incremental`, which names the snapshot that did it, and so
+is an `after` that did not lead to the state that is read, because of a
+rollback for example. Then read the whole table once, and go on from
+there.
+
+`snapshot_id`, `as_of` and `ref` say up to which state to read. The
+columns are those of that state. `after` itself may have been expired,
+but not the snapshot that came after it, so let
+[`icebergr_expire_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_expire_snapshots.md)
+keep more than the time between two reads.
 
 ## Metadata columns
 
@@ -241,14 +305,38 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1     1 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…
-#> 2     2 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…
-#> 3     3 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…
+#> 2     2 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…
+#> 3     3 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…
+
+# What Iceberg cannot evaluate, left to R
+icebergr_collect(icebergr_scan(tbl,
+  filter = id > 1000 & nchar(event) > 6, select = c("id", "event"), unsupported = "local"
+))
+#> A part of the filter is evaluated in R, on the rows that Iceberg's part leaves:
+#> • `nchar(event) > 6`
+#> # A tibble: 5 × 2
+#>      id event   
+#>   <int> <chr>   
+#> 1  1001 purchase
+#> 2  1003 purchase
+#> 3  1005 purchase
+#> 4  1007 purchase
+#> 5  1009 purchase
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)
 nrow(icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]])))
 #> [1] 10
 nrow(icebergr_collect(icebergr_scan(tbl, as_of = history$timestamp[[1]])))
+#> [1] 10
+
+# Only what has come since, or everything if more than that has changed
+seen <- history$snapshot_id[[1]]
+new <- tryCatch(
+  icebergr_scan(tbl, after = seen),
+  icebergr_not_incremental = function(e) icebergr_scan(tbl)
+)
+nrow(icebergr_collect(new))
 #> [1] 10
 ```

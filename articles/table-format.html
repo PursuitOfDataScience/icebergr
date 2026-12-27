@@ -178,8 +178,8 @@ spec come from the table metadata:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1859933932372561700 append              200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 5248632804006751118 append              200</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 2256402066617189951 append              200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 6795064325692096738 append              200</span></span></code></pre></div>
 <p>And the manifests are what makes a scan plan possible without opening
 any data file, since <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> reads bounds out
 of the manifest rather than out of Parquet:</p>
@@ -269,15 +269,15 @@ upstream:</p>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span></span>
 <span><span class="op">]</span>, <span class="fl">8</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 7 × 2</span></span></span>
-<span><span class="co">#&gt;   feature                   reason                                              </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                               </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          Requires the optional 'glue' Cargo feature          </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)       Requires the optional 's3' Cargo feature, which the…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption          Not exposed by this version of icebergr</span></span></code></pre></div>
+<span><span class="co">#&gt;   feature                            reason                                     </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                              <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                      </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog                   Requires the optional 'glue' Cargo feature </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)                Requires the optional 's3' Cargo feature, …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage               Requires the optional 'gcs' Cargo feature,…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage            Requires the optional 'azure' Cargo featur…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Reading a single field of a struct iceberg-rust reads a struct column as a wh…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Hadoop/filesystem catalog          Not implemented in iceberg-rust; the direc…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Table encryption                   Not exposed by this version of icebergr</span></span></code></pre></div>
 <p>Reading a table another engine wrote with features this package does
 not implement still works, as long as the scan does not need them. That
 is the property the format was designed to have.</p>

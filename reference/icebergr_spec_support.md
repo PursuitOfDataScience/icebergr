@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+07e7cee
+#>   iceberg-rust:   0.11.0+8b009f7
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (56):
+#>   Supported (57):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -108,6 +108,7 @@ support
 #>     + Decimal predicates
 #>     + Nanosecond timestamps
 #>     + Time of day (hms)
+#>     + Filters on fields of a struct
 #>     + Table properties (read)
 #>     + Table properties (write)
 #>     + Add and drop columns
@@ -136,8 +137,8 @@ support
 #>         the r-universe binaries include
 #>     - Azure Data Lake Storage - Requires the optional 'azure' Cargo feature,
 #>         which the r-universe binaries include
-#>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or
-#>         projected on a nested field; read the parent column and filter in R
+#>     - Reading a single field of a struct - iceberg-rust reads a struct column
+#>         as a whole; select it and take the field in R
 #>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the
 #>         directory catalog reads and writes Spark's Hadoop layout
 #>     - Table encryption - Not exposed by this version of icebergr

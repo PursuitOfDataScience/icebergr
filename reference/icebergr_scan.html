@@ -60,7 +60,9 @@ icebergr_collect() or as.data.frame() to materialise it."><meta property="og:ima
 <span>  ref <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  batch_size <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  case_sensitive <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  concurrency <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  concurrency <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  after <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  unsupported <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"icebergr.unsupported"</span>, <span class="st">"error"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -129,6 +131,18 @@ a request takes long and there are many small files. It affects speed, not resul
 How many threads decode what has been read is for <code>ICEBERGR_WORKER_THREADS</code> to say; see
 <code><a href="../articles/catalog-configuration.html">vignette("catalog-configuration", package = "icebergr")</a></code>.</p></dd>
 
+
+<dt id="arg-after">after<a class="anchor" aria-label="anchor" href="#arg-after"></a></dt>
+<dd><p>Read only the rows that were appended after this snapshot, a character id as
+for <code>snapshot_id</code>. <code>NULL</code> reads all of them. See <em>Reading only what is new</em>.</p></dd>
+
+
+<dt id="arg-unsupported">unsupported<a class="anchor" aria-label="anchor" href="#arg-unsupported"></a></dt>
+<dd><p>What to do with a condition of <code>filter</code> that Iceberg cannot evaluate,
+such as <code>nchar(name) &gt; 3</code>: <code>"error"</code>, or <code>"local"</code> to have R evaluate it on the rows that
+are read. See <em>Conditions that R evaluates</em>. <code>options(icebergr.unsupported = "local")</code>
+changes the default for a session.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -151,15 +165,17 @@ bytes are read. Inspect the effect with <code><a href="icebergr_scan_plan.html">
 rows, and of each only the pages with its first rows are read. With a <code>filter</code>, files are
 read until enough rows have matched. Whatever reads the scan gets that many rows, another
 table's <code><a href="icebergr_append.html">icebergr_append()</a></code> and an Arrow stream included.</p>
-<p>Filters may use <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>, <code>|</code>, <code>!</code>, <code>%in%</code>,
-<code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code> and <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>, and a boolean column on its own
-(<code>filter = active</code> or <code>!active</code>). A bare name is read as a column when the
-table has a column of that name, and otherwise evaluated in the calling
-environment, so <code>filter = year == target</code> works with a local <code>target</code>. That
-holds wherever the name appears: an Iceberg predicate compares a column with a
-value, so a filter naming a column on both sides, such as <code>a &gt; b</code>, is refused
-rather than reading <code>b</code> from the calling environment. Anything more elaborate
-should be applied in R after collecting.</p>
+<p>Filters may use <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>, <code>|</code>, <code>!</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, <code>%in%</code>,
+<code>between()</code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>, <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>,
+<code>grepl("^text", x)</code>, dplyr's <code>if_any()</code> and <code>if_all()</code>, and a boolean column on its own
+(<code>filter = active</code> or <code>!active</code>). A field of a struct is a column to a filter, written as in
+R: <code>place$lat &gt; 45</code>. A set may have any number of values.</p>
+<p>A bare name is read as a column when the table has a column of that name, and otherwise
+evaluated in the calling environment, so <code>filter = year == target</code> works with a local
+<code>target</code>. That holds wherever the name appears: Iceberg compares a column with a value, so a
+filter with a column on both sides, such as <code>a &gt; b</code>, is an error and does not read <code>b</code> from
+the calling environment. So is anything else that has no translation, unless <code>unsupported</code>
+leaves it to R.</p>
 <p>The rlang pronouns make the choice explicit: <code>.data$year</code> is always the
 column and <code>.env$year</code> always the local variable, so a variable may share a
 column's name. <code>!!</code> injects a value or a whole expression built elsewhere,
@@ -170,12 +186,45 @@ is always injection; write a double negation as <code>!(!x)</code>.</p>
 included, although Iceberg's rules for them differ: no comparison matches a
 <code>NaN</code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code> is <code>TRUE</code> for one, <code>x == 0</code> matches <code>-0</code> as well as <code>0</code>, and
 <code>!(x %in% c(1, 2))</code> keeps the rows where <code>x</code> is <code>NA</code>, since <code>%in%</code> is never
-<code>NA</code> in R. A value that the column's type cannot hold is compared as R does it:
-<code>id &lt; 2.5</code> and <code>id &lt; Inf</code> work on an <code>int</code> column, and <code>id == 2.5</code> matches
-nothing. The exception is an ordering comparison between strings, which
-follows Iceberg's byte order; that agrees with R only in the C locale.</p>
-<p><code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code> is pushed down only against a <code>string</code> column, since Iceberg
-defines a prefix comparison for no other type.</p>
+<code>NA</code> in R; <code>x %in% c(1, NA)</code> finds them. A value that the column's type cannot
+hold is compared as R does it: <code>id &lt; 2.5</code> and <code>id &lt; Inf</code> work on an <code>int</code>
+column, and <code>id == 2.5</code> matches nothing. The exception is an ordering
+comparison between strings, which follows Iceberg's byte order; that agrees
+with R only in the C locale.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="conditions-that-r-evaluates">Conditions that R evaluates<a class="anchor" aria-label="anchor" href="#conditions-that-r-evaluates"></a></h2>
+
+
+<p>With <code>unsupported = "local"</code>, R evaluates what Iceberg cannot. The sides of a <code>&amp;</code> are looked
+at one by one, so <code>day == today &amp; nchar(name) &gt; 3</code> still skips the files of all other days,
+and R sees only the rows of today. A message of class <code>icebergr_filter_in_r</code> says which
+conditions are left to R, and the plan of <code><a href="icebergr_scan_plan.html">icebergr_scan_plan()</a></code> has them in its attribute
+<code>filter</code>.</p>
+<p>R is given one batch of rows after another, so a condition may not depend on other rows:
+<code>x &gt; mean(x)</code> and <code>!duplicated(id)</code> are errors. It sees the columns as <code><a href="icebergr_collect.html">icebergr_collect()</a></code>
+returns them, with decimals as doubles, and keeps the rows for which it is <code>TRUE</code>. <code>limit</code>
+counts the rows that are left. A mistake is an error either way, such as a column that the
+table does not have, or a comparison with <code>NA</code>.</p>
+<p>An Arrow stream of such a scan is held in memory, since whoever reads it may do so where R
+cannot run.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="reading-only-what-is-new">Reading only what is new<a class="anchor" aria-label="anchor" href="#reading-only-what-is-new"></a></h2>
+
+
+<p><code>after</code> is for a program that follows a table as it grows. It keeps the id of the snapshot
+that it has read, <code>summary(tbl)$snapshot_id</code>, and gives it as <code>after</code> the next time. Only
+the files that were added since are read.</p>
+<p>Everything that adds rows and takes none away counts as an append, <code><a href="icebergr_add_files.html">icebergr_add_files()</a></code>
+and an upsert of new keys included. A compaction in between changes no rows and is passed
+over. If rows were deleted or replaced in between, the new rows are not all that has
+changed. That is an error of class <code>icebergr_not_incremental</code>, which names the snapshot that
+did it, and so is an <code>after</code> that did not lead to the state that is read, because of a
+rollback for example. Then read the whole table once, and go on from there.</p>
+<p><code>snapshot_id</code>, <code>as_of</code> and <code>ref</code> say up to which state to read. The columns are those of
+that state. <code>after</code> itself may have been expired, but not the snapshot that came after it, so
+let <code><a href="icebergr_expire_snapshots.html">icebergr_expire_snapshots()</a></code> keep more than the time between two reads.</p>
     </div>
     <div class="section level2">
     <h2 id="metadata-columns">Metadata columns<a class="anchor" aria-label="anchor" href="#metadata-columns"></a></h2>
@@ -263,15 +312,39 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpY8yegL/icebergr-warehouse28f81d6b9867/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmprHNTM6/icebergr-warehouse2c1d6e86b247/db/events/data/icebergr-…</span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># What Iceberg cannot evaluate, left to R</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>,</span></span>
+<span class="r-in"><span>  filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span> <span class="op">&amp;</span> <span class="fu"><a href="https://rdrr.io/r/base/nchar.html" class="external-link">nchar</a></span><span class="op">(</span><span class="va">event</span><span class="op">)</span> <span class="op">&gt;</span> <span class="fl">6</span>, select <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"id"</span>, <span class="st">"event"</span><span class="op">)</span>, unsupported <span class="op">=</span> <span class="st">"local"</span></span></span>
+<span class="r-in"><span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> A part of the filter is evaluated in R, on the rows that Iceberg's part leaves:</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #00BBBB;">•</span> `nchar(event) &gt; 6`</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 5 × 2</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      id event   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 purchase</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>003 purchase</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>005 purchase</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">4</span>  <span style="text-decoration: underline;">1</span>007 purchase</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">5</span>  <span style="text-decoration: underline;">1</span>009 purchase</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 10</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>, as_of <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">timestamp</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 10</span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># Only what has come since, or everything if more than that has changed</span></span></span>
+<span class="r-in"><span><span class="va">seen</span> <span class="op">&lt;-</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span></span>
+<span class="r-in"><span><span class="va">new</span> <span class="op">&lt;-</span> <span class="kw"><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>  <span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>, after <span class="op">=</span> <span class="va">seen</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  icebergr_not_incremental <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">e</span><span class="op">)</span> <span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">new</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 10</span>
 </code></pre></div>
     </div>

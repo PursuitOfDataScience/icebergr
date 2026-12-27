@@ -44,6 +44,10 @@ nanoarrow's R conversion does not.
 [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
 converts it for R.
 
+If R evaluates a part of the scan's filter (see `unsupported` in
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)),
+all of the rows are read before this returns, and are held in memory.
+
 ## Examples
 
 ``` r

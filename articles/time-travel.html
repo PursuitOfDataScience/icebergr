@@ -89,8 +89,8 @@ cooperation from whoever wrote it.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         parent_snapshot_id operation added_records deleted_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1166165056370059881 <span style="color: #BB0000;">NA</span>                 append              200               0</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 5996505139211426688 11661650563700598… append              200               0</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1856280840689137297 <span style="color: #BB0000;">NA</span>                 append              200               0</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 6943092016605706226 18562808406891372… append              200               0</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: total_records &lt;dbl&gt;</span></span></span></code></pre></div>
 <p>The example table was built with two appends, so there are two
 snapshots and the second’s parent is the first.
@@ -161,12 +161,41 @@ the right split: an explicit id is a request for a specific state, while
 a time is a request for the state this table was in.</p>
 </div>
 <div class="section level3">
+<h3 id="reading-only-what-is-new">Reading only what is new<a class="anchor" aria-label="anchor" href="#reading-only-what-is-new"></a>
+</h3>
+<p>A program that follows a table as it grows need not read all of it
+each time. It keeps the id of the last snapshot that it has read, and
+asks for what was appended <code>after</code> that:</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">new</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, after <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="va">new</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 1</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">new</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 200</span></span></code></pre></div>
+<p>Only the files that were added since are read. The next time, it goes
+on from the snapshot that is the current one now:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">seen</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, after <span class="op">=</span> <span class="va">seen</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 0</span></span></code></pre></div>
+<p>A compaction in between changes no rows, and is passed over. If rows
+were deleted or replaced in between, the new ones are not all that has
+changed. That is an error of class
+<code>icebergr_not_incremental</code>, for which a program reads the
+whole table once:</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">new</span> <span class="op">&lt;-</span> <span class="kw"><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch</a></span><span class="op">(</span></span>
+<span>  <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, after <span class="op">=</span> <span class="va">seen</span><span class="op">)</span>,</span>
+<span>  icebergr_not_incremental <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">e</span><span class="op">)</span> <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level3">
 <h3 id="the-schema-travels-too">The schema travels too<a class="anchor" aria-label="anchor" href="#the-schema-travels-too"></a>
 </h3>
 <p>Iceberg records a schema per snapshot, so a column that has since
 been renamed or dropped is still nameable as of the snapshot that had
 it:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span></span>
 <span>  <span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span><span class="op">$</span><span class="va">name</span>,</span>
 <span>  <span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">$</span><span class="va">name</span></span>
@@ -188,7 +217,7 @@ schema. A column another engine has just added with
 </h3>
 <p>A table handle is bound to a snapshot. Another session’s commit does
 not change what your handle reads:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">current</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="va">tbl2</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_reload.html">icebergr_reload</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl2</span><span class="op">)</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="va">current</span><span class="op">)</span><span class="op">)</span></span>
@@ -210,19 +239,19 @@ commits land on them, and tags, which name one snapshot for good. Every
 table with a snapshot has a <code>main</code> branch. A tag is how an
 analysis says which data it used, and it keeps them from being
 expired:</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_tag.html">icebergr_create_tag</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="st">"paper-v1"</span>, keep_for <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/difftime.html" class="external-link">as.difftime</a></span><span class="op">(</span><span class="fl">3650</span>, units <span class="op">=</span> <span class="st">"days"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_refs.html">icebergr_refs</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
 <span><span class="co">#&gt;   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main     branch 5996505139211426688                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> paper-v1 tag    5996505139211426688                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main     branch 6943092016605706226                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> paper-v1 tag    6943092016605706226                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span></span></code></pre></div>
 <p>Any reference reads by name, whoever made it, and <code>as_of</code>
 with a reference follows that branch’s own history rather than the
 table’s log:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, ref <span class="op">=</span> <span class="st">"paper-v1"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 400</span></span></code></pre></div>
 <p><code><a href="../reference/icebergr_create_tag.html">icebergr_create_branch()</a></code> makes a branch. Every function
@@ -239,14 +268,14 @@ leaves the snapshots.</p>
 <p><code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> makes an earlier snapshot the
 table’s current one, for everybody who reads the table. After a bad
 load, that is the repair:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">back</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_rollback.html">icebergr_rollback</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="va">first</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">back</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 200</span></span></code></pre></div>
 <p>It deletes nothing, so the way forward is open too. The snapshot that
 was left did not lead to where the table is now, which
 <code>any = TRUE</code> allows:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_rollback.html">icebergr_rollback</a></span><span class="op">(</span><span class="va">back</span>, <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">2</span><span class="op">]</span><span class="op">]</span>, any <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 400</span></span></code></pre></div>
@@ -261,17 +290,17 @@ opened, that change would be undone unseen, so it is an error.
 appended to every hour accumulates thousands.
 <code><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots()</a></code> removes them by age, keeping a
 minimum number, or by id:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">first</span> <span class="op">&lt;-</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
 <span><span class="va">trimmed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_ids <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">trimmed</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span></span>
-<span><span class="co">#&gt; [1] "5996505139211426688"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "6943092016605706226"</span></span></code></pre></div>
 <p>Time travel to an expired snapshot stops working:</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">trimmed</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 1166165056370059881 is not in this table's history.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 5996505139211426688.</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 1856280840689137297 is not in this table's history.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 6943092016605706226.</span></span></code></pre></div>
 <p>The current snapshot and every branch and tag head are never
 expired.</p>
 <p>By itself this changes metadata only.
@@ -280,12 +309,12 @@ expired snapshots needed, which is what gives space back, and cannot be
 undone. <code><a href="../articles/upkeep.html">vignette("upkeep")</a></code> has more on that. What an expiry
 without it has left, <code><a href="../reference/icebergr_remove_orphans.html">icebergr_remove_orphans()</a></code> finds
 later:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">found</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_remove_orphans.html">icebergr_remove_orphans</a></span><span class="op">(</span><span class="va">trimmed</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span></span>
-<span><span class="co">#&gt; No snapshot needs 1 file (1.6 kB) from before 2026-12-27 16:56 UTC.</span></span>
+<span><span class="co">#&gt; No snapshot needs 1 file (1.6 kB) from before 2026-12-27 19:11 UTC.</span></span>
 <span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Nothing was deleted. `dry_run = FALSE` deletes them.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">found</span><span class="op">$</span><span class="va">file_path</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] "snap-1166165056370059881-0-01a2b86e-a83c-720a-90f8-23be51ba4634.avro"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "snap-1856280840689137297-0-01a2b8e9-fcc0-7029-adf0-226fb2382bdd.avro"</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 class="unnumbered" id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>

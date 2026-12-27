@@ -179,11 +179,26 @@ in R.</p>
 <h3 id="which-predicates-push-down">Which predicates push down<a class="anchor" aria-label="anchor" href="#which-predicates-push-down"></a>
 </h3>
 <p><code>filter</code> is an R expression, translated into an Iceberg
-predicate. What is translatable is a closed list of <code>==</code>,
-<code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>,
-<code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>,
-<code>|</code>, <code>!</code>, <code>%in%</code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>,
-<code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code> and <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>:</p>
+predicate. These have a translation:</p>
+<ul>
+<li>comparisons: <code>==</code>, <code>!=</code>, <code>&lt;</code>,
+<code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> and
+<code>between()</code>
+</li>
+<li>sets of any length: <code>%in%</code>, and <code>%notin%</code> in R
+4.6</li>
+<li>missing and special values: <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>,
+<code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code> and
+<code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>
+</li>
+<li>the start of a text: <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code> and
+<code>grepl("^text", x)</code>
+</li>
+<li>conditions together: <code>&amp;</code>, <code>|</code>,
+<code>!</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, and dplyr’s <code>if_any()</code>
+and <code>if_all()</code>
+</li>
+</ul>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span></span>
 <span>  <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>,</span>
@@ -213,11 +228,9 @@ works without any quoting ceremony:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>   952.</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>   955.</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>   957.</span></span></code></pre></div>
-<p>Anything outside that list belongs in R, after collecting. There is
-no partial credit: an expression the translator does not recognise is an
-error rather than a silently unpushed filter, because a filter that
-quietly stopped pruning would look like nothing more than a slow
-scan.</p>
+<p>A field of a struct is written as in R,
+<code>place$lat &gt; 45</code>, and files are skipped for it as for any
+other column. <code><a href="../articles/types.html">vignette("types")</a></code> has an example.</p>
 <p>What is pushed down keeps the rows R’s own evaluation would,
 <code>NA</code> and <code>NaN</code> included, even where Iceberg’s
 rules differ: <code>NaN</code> matches no comparison,
@@ -227,24 +240,48 @@ rules differ: <code>NaN</code> matches no comparison,
 string ordering.</p>
 </div>
 <div class="section level3">
+<h3 id="what-iceberg-cannot-evaluate">What Iceberg cannot evaluate<a class="anchor" aria-label="anchor" href="#what-iceberg-cannot-evaluate"></a>
+</h3>
+<p>Any other condition is an error, because a filter that quietly
+stopped pruning would look like nothing more than a slow scan:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span> <span class="op">&amp;</span> <span class="fu"><a href="https://rdrr.io/r/base/nchar.html" class="external-link">nchar</a></span><span class="op">(</span><span class="va">event</span><span class="op">)</span> <span class="op">&gt;</span> <span class="fl">6</span><span class="op">)</span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Cannot push this filter down to Iceberg: `nchar(event) &gt; 6` works something out from `event`, and Iceberg compares a column as it is with a value.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Supported: comparing a column with a value, &amp;, |, !, xor(), %in%, between(), is.na(), is.nan(), is.finite(), is.infinite(), startsWith(), grepl("^text", x), if_any(), if_all().</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> To let R evaluate what Iceberg cannot, use `unsupported = "local"` in icebergr_scan(), or set options(icebergr.unsupported = "local").</span></span></code></pre></div>
+<p><code>unsupported = "local"</code> has R evaluate it, on the rows
+that are read. What Iceberg can evaluate of the filter is still pushed
+down, so here one of the two files is skipped, and R sees the rows of
+the other one, one batch after another:</p>
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">long</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span> <span class="op">&amp;</span> <span class="fu"><a href="https://rdrr.io/r/base/nchar.html" class="external-link">nchar</a></span><span class="op">(</span><span class="va">event</span><span class="op">)</span> <span class="op">&gt;</span> <span class="fl">6</span>, unsupported <span class="op">=</span> <span class="st">"local"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; A part of the filter is evaluated in R, on the rows that Iceberg's part leaves:</span></span>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> `nchar(event) &gt; 6`</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="va">long</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 1</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">long</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 100</span></span></code></pre></div>
+<p>A message says what is left to R. Two columns can be compared so, as
+in <code>a &gt; b</code>, and any function of R can be used that says
+for each row by itself whether it stays. One that needs all of the rows,
+such as <code>amount &gt; mean(amount)</code>, is an error in either
+way: work out the mean first, and compare with that.
+<code>options(icebergr.unsupported = "local")</code> makes it the
+default for a session.</p>
+</div>
+<div class="section level3">
 <h3 id="the-first-rows">The first rows<a class="anchor" aria-label="anchor" href="#the-first-rows"></a>
 </h3>
 <p><code>limit</code> is pushed down as well. The manifests say how many
 rows each file has, so no more files are planned than it takes, and of
 those only the pages with the first rows are read:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, limit <span class="op">=</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
 <p>With a <code>filter</code>, only reading shows how many rows of a
 file match. The plan then has every file that the filter admits, and
 reading stops once there are enough rows.</p>
-</div>
-<div class="section level3">
-<h3 id="what-does-not-push-down">What does not push down<a class="anchor" aria-label="anchor" href="#what-does-not-push-down"></a>
-</h3>
-<p><strong>A filter on a nested field.</strong> Iceberg cannot push a
-predicate onto a field inside a <code>struct</code>; read the parent
-column and subset it in R.</p>
 </div>
 <div class="section level3">
 <h3 id="naming-what-you-mean-pronouns-and-injection">Naming what you mean: pronouns and injection<a class="anchor" aria-label="anchor" href="#naming-what-you-mean-pronouns-and-injection"></a>
@@ -255,7 +292,7 @@ column’s name, the rlang pronouns say which is meant, exactly as in
 dplyr: <code>.data$id</code> is always the column and
 <code>.env$id</code> always the variable. <code>!!</code> injects a
 value, or a whole condition built elsewhere:</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">id</span> <span class="op">&lt;-</span> <span class="fl">1195</span></span>
 <span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">.data</span><span class="op">$</span><span class="va">id</span> <span class="op">&gt;</span> <span class="va">.env</span><span class="op">$</span><span class="va">id</span>, select <span class="op">=</span> <span class="st">"id"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 1</span></span></span>
@@ -292,7 +329,7 @@ equivalent <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></
 <code>_pos</code>, its position there, <code>_spec_id</code> and
 <code>_partition</code>. They make a plan’s pruning visible row by
 row:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">rows</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1195</span>, select <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"id"</span>, <span class="st">"_pos"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">rows</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 2</span></span></span>
@@ -312,7 +349,7 @@ row:</p>
 taking the first hit. A table holding both <code>id</code> and
 <code>ID</code> resolves each to itself; a name that matches two columns
 and neither exactly is an error rather than a silent choice.</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>,</span>
 <span>  select <span class="op">=</span> <span class="st">"ID"</span>, case_sensitive <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  limit <span class="op">=</span> <span class="fl">2</span></span>
@@ -328,7 +365,7 @@ and neither exactly is an error rather than a silent choice.</p>
 </h3>
 <p><code>file_size_in_bytes</code> is what the manifest recorded, so a
 plan gives an I/O estimate before any read:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">all_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 9875</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">hot_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
@@ -340,7 +377,7 @@ purpose <span class="citation">(Behm et al. 2022)</span>.</p>
 <p>The statistics behind that pruning are in
 <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code>, one row per data file with each column’s
 bounds and null counts, read from the manifests:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">files</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_files.html">icebergr_files</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="va">files</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span>, <span class="st">"file_size_in_bytes"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>

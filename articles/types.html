@@ -366,14 +366,15 @@ natural R shape for it:</p>
 repetition and definition levels <span class="citation">(Melnik et al.
 2010)</span>, which is how Parquet stores a repeated or optional field
 one column at a time.</p>
-<p><strong>Iceberg cannot push a filter or a projection <em>onto</em> a
-nested field.</strong> Read the parent column and subset in R:</p>
+<p>A filter can name a field of a struct as R does, and Iceberg skips
+files for it. A field is not read without the others of its column, so
+<code>select</code> takes the whole struct:</p>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/subset.html" class="external-link">subset</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">nest_tbl</span><span class="op">)</span>, <span class="va">geo</span><span class="op">$</span><span class="va">lat</span> <span class="op">&gt;</span> <span class="fl">41</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 2</span></span></span>
-<span><span class="co">#&gt;      id geo$lat  $lon</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     1    41.8 -<span style="color: #BB0000;">87.6</span></span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">nest_tbl</span>, filter <span class="op">=</span> <span class="va">geo</span><span class="op">$</span><span class="va">lat</span> <span class="op">&gt;</span> <span class="fl">41</span>, select <span class="op">=</span> <span class="st">"geo"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 1</span></span></span>
+<span><span class="co">#&gt;   geo$lat  $lon</span></span>
+<span><span class="co">#&gt;     <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>    41.8 -<span style="color: #BB0000;">87.6</span></span></span></code></pre></div>
 <p>A <code>map</code> is a list of data frames in R, one for each row,
 with the columns <code>key</code> and <code>value</code>. A data frame
 cannot say that a list column is a map, so create the table from an

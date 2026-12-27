@@ -74,6 +74,9 @@ of the delete files the task applies (<code>file_path</code>, <code>content</cod
 <code>record_count</code>).</p>
 <p><code>record_count</code> is <code>NA</code> for a task covering part of a file, since a partial
 read has no meaningful record count from the manifest.</p>
+<p>The attribute <code>filter</code> is a tibble of the filter's conditions, <code>condition</code>, and of who
+evaluates each, <code>evaluated_by</code>: <code>"Iceberg"</code>, and <code>"R"</code> with <code>unsupported = "local"</code> in
+<code><a href="icebergr_scan.html">icebergr_scan()</a></code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>

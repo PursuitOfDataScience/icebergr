@@ -295,16 +295,17 @@ That nesting survives a columnar layout at all because of Dremel’s
 repetition and definition levels (Melnik et al. 2010), which is how
 Parquet stores a repeated or optional field one column at a time.
 
-**Iceberg cannot push a filter or a projection *onto* a nested field.**
-Read the parent column and subset in R:
+A filter can name a field of a struct as R does, and Iceberg skips files
+for it. A field is not read without the others of its column, so
+`select` takes the whole struct:
 
 ``` r
 
-subset(icebergr_collect(nest_tbl), geo$lat > 41)
-#> # A tibble: 1 × 2
-#>      id geo$lat  $lon
-#>   <int>   <dbl> <dbl>
-#> 1     1    41.8 -87.6
+icebergr_collect(icebergr_scan(nest_tbl, filter = geo$lat > 41, select = "geo"))
+#> # A tibble: 1 × 1
+#>   geo$lat  $lon
+#>     <dbl> <dbl>
+#> 1    41.8 -87.6
 ```
 
 A `map` is a list of data frames in R, one for each row, with the

@@ -60,6 +60,8 @@ about an argument, found before anything was done, is a plain one.</p>
 dropped and created again, and this change was not made. Reload the table and
 try again.</p></li>
 <li><p><code>icebergr_commit_unknown</code>: nobody can say whether the change was made; see below.</p></li>
+<li><p><code>icebergr_not_incremental</code>: more has happened to a table since a snapshot than that rows
+were appended, so <code>icebergr_scan(after = )</code> cannot read what is new.</p></li>
 <li><p><code>icebergr_timeout</code>: the catalog or the storage took longer than
 <code>ICEBERGR_TIMEOUT_SECONDS</code>, which is 300 unless it is set.</p></li>
 <li><p><code>icebergr_http_error</code>: a server refused a request. The condition has the <code>status</code>
@@ -67,7 +69,8 @@ as a number, and the server's <code>headers</code> and whole <code>response</cod
 any credential that is recognised in them.</p></li>
 <li><p><code>icebergr_dead_handle</code>: a handle that came back from <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> or from another
 process, and that cannot be opened again by itself.</p></li>
-<li><p><code>icebergr_unsupported_filter</code>: a filter that cannot be pushed down.</p></li>
+<li><p><code>icebergr_unsupported_filter</code>: a filter that cannot be pushed down, or a condition that
+R cannot evaluate a batch of rows at a time.</p></li>
 <li><p><code>icebergr_ambiguous_column</code>: a name that fits two columns.</p></li>
 </ul><p>Pressing Ctrl-C raises an ordinary interrupt.</p>
     </div>

@@ -20,6 +20,10 @@ Every class here comes with `icebergr_error`, which catches them all.
 - `icebergr_commit_unknown`: nobody can say whether the change was made;
   see below.
 
+- `icebergr_not_incremental`: more has happened to a table since a
+  snapshot than that rows were appended, so `icebergr_scan(after = )`
+  cannot read what is new.
+
 - `icebergr_timeout`: the catalog or the storage took longer than
   `ICEBERGR_TIMEOUT_SECONDS`, which is 300 unless it is set.
 
@@ -31,7 +35,8 @@ Every class here comes with `icebergr_error`, which catches them all.
   [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) or from another
   process, and that cannot be opened again by itself.
 
-- `icebergr_unsupported_filter`: a filter that cannot be pushed down.
+- `icebergr_unsupported_filter`: a filter that cannot be pushed down, or
+  a condition that R cannot evaluate a batch of rows at a time.
 
 - `icebergr_ambiguous_column`: a name that fits two columns.
 

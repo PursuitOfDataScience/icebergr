@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2d601cffdac7/db/events
+#>   location: <tempdir>/icebergr-warehouse30853f4c9010/db/events
 #>   format:   v2
-#>   snapshot: 6264844687896911692
+#>   snapshot: 8144393536900553778
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -180,9 +180,9 @@ always know whether a filter was pushed down:
 
 icebergr_collect(icebergr_scan(tbl, filter = sqrt(amount) > 10))
 #> Error in `icebergr_scan()`:
-#> ! Cannot push this filter down to Iceberg: neither side of `sqrt(amount) > 10` names a column of the table. Columns are: id, event, amount, day, recorded_at.
-#> ℹ Supported: ==, !=, <, <=, >, >=, &, |, !, %in%, is.na(), is.nan(), startsWith(), a boolean column on its own, and the .data and .env pronouns.
-#> ℹ Anything else can be applied in R after icebergr_collect().
+#> ! Cannot push this filter down to Iceberg: `sqrt(amount) > 10` works something out from `amount`, and Iceberg compares a column as it is with a value.
+#> ℹ Supported: comparing a column with a value, &, |, !, xor(), %in%, between(), is.na(), is.nan(), is.finite(), is.infinite(), startsWith(), grepl("^text", x), if_any(), if_all().
+#> ℹ To let R evaluate what Iceberg cannot, use `unsupported = "local"` in icebergr_scan(), or set options(icebergr.unsupported = "local").
 ```
 
 #### Verifying that pushdown happened
@@ -239,8 +239,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 3271118293089955877 append              200           200
-#> 2 6264844687896911692 append              200           400
+#> 1 1538695774236881562 append              200           200
+#> 2 8144393536900553778 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -401,15 +401,15 @@ features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
 #> # A tibble: 7 × 2
-#>   feature                   reason                                              
-#>   <chr>                     <chr>                                               
-#> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
-#> 2 Object storage (S3)       Requires the optional 's3' Cargo feature, which the…
-#> 3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…
-#> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
-#> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
-#> 6 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
-#> 7 Table encryption          Not exposed by this version of icebergr
+#>   feature                            reason                                     
+#>   <chr>                              <chr>                                      
+#> 1 AWS Glue catalog                   Requires the optional 'glue' Cargo feature 
+#> 2 Object storage (S3)                Requires the optional 's3' Cargo feature, …
+#> 3 Google Cloud Storage               Requires the optional 'gcs' Cargo feature,…
+#> 4 Azure Data Lake Storage            Requires the optional 'azure' Cargo featur…
+#> 5 Reading a single field of a struct iceberg-rust reads a struct column as a wh…
+#> 6 Hadoop/filesystem catalog          Not implemented in iceberg-rust; the direc…
+#> 7 Table encryption                   Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this
