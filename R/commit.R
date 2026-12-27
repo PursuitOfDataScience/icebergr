@@ -26,6 +26,16 @@ committed <- function(tbl, commit, call = rlang::caller_env()) {
   out
 }
 
+# How many times more to try what another writer's commit was in the way of: as often as
+# the table asks for, which iceberg-rust does within a commit too.
+#' @noRd
+commit_retries <- function(tbl) {
+  properties <- rs_table_properties(tbl$ptr)
+  times <- properties$value[match("commit.retry.num-retries", properties$name)]
+  times <- suppressWarnings(as.integer(times))
+  if (is.na(times)) 4L else max(times, 0L)
+}
+
 # The local metadata directory and version of a handle's metadata file, or NULL
 # when it is not a local `<...>/metadata/<file>` the checks below can list.
 #' @noRd

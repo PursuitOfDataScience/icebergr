@@ -304,21 +304,27 @@ expect_all_changes_land <- function(catalog, name, open, args) {
   said <- in_processes(4, c(
     open,
     paste0("tbl <- icebergr_table(catalog, '", name, "')"),
+    "latest <- function(tbl) with(icebergr_refs(tbl), snapshot_id[name == 'main'])",
+    "row <- function(tbl, id) {",
+    "  values <- lapply(stats::setNames(nm = icebergr_schema(tbl)$name), function(x) NA_integer_)",
+    "  values$id <- id",
+    "  as.data.frame(values)",
+    "}",
     "for (i in 1:2) {",
     "  mine <- function(what) paste0(what, w, '_', i)",
-    "  row <- lapply(stats::setNames(nm = icebergr_schema(tbl)$name), function(x) NA_integer_)",
-    "  row$id <- 10L * w + i",
-    "  tbl <- icebergr_append(tbl, as.data.frame(row))",
+    "  more <- cbind(row(tbl, 100L * w + i), stats::setNames(data.frame(1L), mine('e')))",
+    "  tbl <- icebergr_append(tbl, more, evolve = TRUE)",
+    "  old <- latest(tbl)",
     "  tbl <- icebergr_update_properties(tbl, set = stats::setNames('yes', mine('p')))",
     "  tbl <- icebergr_update_schema(tbl, add = stats::setNames(data.frame(integer()), mine('c')))",
     "  tbl <- icebergr_update_sort_order(tbl, if (i == 1) 'id' else mine('c'))",
     "  tbl <- icebergr_update_partitions(tbl, add = paste0('bucket(', 10 * w + i, ', id)'))",
-    "  tbl <- icebergr_create_tag(tbl, mine('t'))",
-    "  more <- as.data.frame(c(row, stats::setNames(list(1L), mine('e'))))",
-    "  more[setdiff(icebergr_schema(tbl)$name, names(more))] <- NA_integer_",
-    "  more$id <- 100L * w + i",
-    "  tbl <- icebergr_append(tbl, more, evolve = TRUE)",
-    "  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)",
+    "  tbl <- icebergr_append(tbl, row(tbl, 10L * w + i))",
+    # Each process tags and expires only snapshots of its own. One that another process
+    # has just expired cannot be tagged, and a tag that comes a moment before the
+    # expiration goes with the snapshot, since a REST server has no check for that.
+    "  tbl <- icebergr_create_tag(tbl, mine('t'), snapshot_id = latest(tbl))",
+    "  tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = old)",
     "}"
   ), args = args)
   testthat::expect_equal(said, rep("", 4L))
@@ -335,6 +341,8 @@ expect_all_changes_land <- function(catalog, name, open, args) {
   }
   testthat::expect_setequal(icebergr_partitions(tbl)$transform, sprintf("bucket[%d]", outer(10L * 1:4, 1:2, `+`)))
   testthat::expect_true(all(paste0("t", each) %in% icebergr_refs(tbl)$name))
+  # The first one and two for each round, of which one was expired.
+  testthat::expect_equal(nrow(icebergr_snapshots(tbl)), 1L + 2L * 4L)
 }
 
 # Each of `filters` finds the rows of `tbl` that R finds in `data`, told apart by `key`.

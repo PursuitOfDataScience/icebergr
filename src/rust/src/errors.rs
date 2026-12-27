@@ -555,6 +555,11 @@ const ADVICE: &[(&str, &str)] = &[
          that.",
     ),
     (
+        "to unknown snapshot",
+        "Another writer has expired the snapshot since the table was opened. icebergr_reload() has \
+         the table as it is now.",
+    ),
+    (
         "index overflow decoding byte array",
         "A column holds more than 2 GB of text or bytes in one batch. Give icebergr_scan() a \
          smaller `batch_size`.",

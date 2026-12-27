@@ -709,7 +709,11 @@ icebergr_append <- function(tbl,
     ), call = call)
   }
   call <- environment()
-  out <- if (is.null(new) || !from_r) append() else again_if_columns_change(append)
+  out <- if (is.null(new) || !from_r) {
+    append()
+  } else {
+    again_if_columns_change(append, times = 1L + commit_retries(tbl))
+  }
   if (is.null(out)) {
     # Rust says so, and not nrow(data), which only a data frame has: an Arrow stream
     # carrying no batches used to be a silent no-op.
@@ -726,7 +730,7 @@ icebergr_append <- function(tbl,
 # writing: the files have the new columns under numbers that are taken. A data frame is still
 # here to be written once more, which a stream is not.
 #' @noRd
-again_if_columns_change <- function(append, times = 5L) {
+again_if_columns_change <- function(append, times) {
   for (i in seq_len(times)) {
     out <- tryCatch(append(), icebergr_concurrent_commit = function(e) e)
     if (!inherits(out, "condition")) {

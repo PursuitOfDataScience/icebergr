@@ -37,7 +37,7 @@ routine maintenance every Iceberg table needs once it is written to
 regularly.
 }
 \details{
-Three things to know:
+Four things to know:
 \itemize{
 \item Only metadata changes. The data and manifest files of expired snapshots
 stay on disk; deleting the ones no remaining snapshot needs is orphan-file
@@ -46,6 +46,9 @@ cleanup, a separate step.
 expired; naming one in \code{snapshot_ids} is an error.
 \item Naming \code{snapshot_ids} alone expires exactly those. Age-based expiry runs
 only when \code{older_than} says so, or when nothing is named at all.
+\item A tag or branch that another writer puts on an old snapshot in the very
+moment in which it is expired can be lost with it if the catalog is a REST
+server, since Iceberg's protocol has no check for that.
 }
 
 A table with \code{gc.enabled = false} refuses, as it does in every engine.
