@@ -108,8 +108,9 @@ first to include what others have changed since it was opened.
 
 - `"left behind"`:
 
-  A temporary file of a write that was cut off. Nothing needs it, and it
-  can be deleted.
+  A temporary file of a write that was cut off. Nothing needs it, and
+  [`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
+  deletes it.
 
 ## See also
 
@@ -134,5 +135,5 @@ problems <- icebergr_check(tbl)
 problems$detail
 #> [1] "It has 10 rows of the table."
 setdiff(icebergr_snapshots(tbl)$snapshot_id, unlist(problems$snapshots))
-#> [1] "138235501449786177"
+#> [1] "3308448953043276433"
 ```

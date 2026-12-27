@@ -96,6 +96,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <strong><code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> goes back to an earlier snapshot.</strong> It deletes nothing, so that can be undone as well.</li>
 <li>
+<strong>Files that nothing needs any more can be deleted.</strong> <code>icebergr_expire_snapshots(delete_files = TRUE)</code> deletes those that only the expired snapshots needed, and <code><a href="../reference/icebergr_remove_orphans.html">icebergr_remove_orphans()</a></code> what failed writes and earlier expiries have left behind. It only lists them unless <code>dry_run = FALSE</code>. Until now nothing that icebergr did to a table gave space back.</li>
+<li>
 <code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
 <li>
 <code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>.</li>

@@ -66,7 +66,7 @@ support
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (54):
+#>   Supported (55):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -114,6 +114,7 @@ support
 #>     + Rename, retype or reorder columns
 #>     + Partition evolution
 #>     + Snapshot expiry
+#>     + Orphan file removal
 #>     + Format version upgrade
 #>     + Sort order replacement
 #>     + dplyr verbs
@@ -126,7 +127,7 @@ support
 #>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
 #>         0.11; writing to one is not supported
 #> 
-#>   Not supported (9):
+#>   Not supported (8):
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
 #>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
 #>         r-universe binaries include
@@ -136,9 +137,6 @@ support
 #>         which the r-universe binaries include
 #>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or
 #>         projected on a nested field; read the parent column and filter in R
-#>     - Orphan file removal - Not in this version of icebergr: deleting files no
-#>         snapshot references needs every retained manifest read and a margin for
-#>         writes in flight
 #>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the
 #>         directory catalog reads and writes Spark's Hadoop layout
 #>     - Compaction / maintenance - Not in this version of icebergr: small files

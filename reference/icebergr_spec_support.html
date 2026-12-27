@@ -106,7 +106,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>   storage:        local</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   cargo features: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (54):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (55):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Read table (Arrow)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Arrow stream out</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Predicate pushdown</span>
@@ -154,6 +154,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Rename, retype or reorder columns</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Partition evolution</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Snapshot expiry</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Orphan file removal</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Format version upgrade</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Sort order replacement</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + dplyr verbs</span>
@@ -166,7 +167,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         0.11; writing to one is not supported</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (9):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (8):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         r-universe binaries include</span>
@@ -176,9 +177,6 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>         which the r-universe binaries include</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         projected on a nested field; read the parent column and filter in R</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Orphan file removal - Not in this version of icebergr: deleting files no</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         snapshot references needs every retained manifest read and a margin for</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         writes in flight</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         directory catalog reads and writes Spark's Hadoop layout</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Compaction / maintenance - Not in this version of icebergr: small files</span>

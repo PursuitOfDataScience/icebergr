@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 6
 #>   snapshot_id         parent_snapshot_id operation added_records deleted_records
 #>   <chr>               <chr>              <chr>             <dbl>           <dbl>
-#> 1 1438721689500638606 NA                 append              200               0
-#> 2 6581929104489767109 14387216895006386… append              200               0
+#> 1 3590654535832348180 NA                 append              200               0
+#> 2 2347544951587568165 35906545358323481… append              200               0
 #> # ℹ 1 more variable: total_records <dbl>
 ```
 
@@ -170,8 +170,8 @@ icebergr_refs(tbl)
 #> # A tibble: 2 × 6
 #>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr>    <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main     branch 6581929104489767109                    NA                  NA
-#> 2 paper-v1 tag    6581929104489767109                    NA                  NA
+#> 1 main     branch 2347544951587568165                    NA                  NA
+#> 2 paper-v1 tag    2347544951587568165                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -236,45 +236,34 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "6581929104489767109"
+#> [1] "2347544951587568165"
 ```
 
-It rewrites metadata only: the files only expired snapshots referenced
-stay on disk, and time travel to an expired snapshot stops working.
+Time travel to an expired snapshot stops working:
 
 ``` r
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 1438721689500638606 is not in this table's history.
-#> ℹ Available: 6581929104489767109.
+#> ! Snapshot 3590654535832348180 is not in this table's history.
+#> ℹ Available: 2347544951587568165.
 ```
 
 The current snapshot and every branch and tag head are never expired.
 
-### What is not here
-
-Removing the files that expired snapshots leave behind is not in this
-version:
+By itself this changes metadata only. `delete_files = TRUE` also deletes
+the files that only the expired snapshots needed, which is what gives
+space back, and cannot be undone. What an expiry without it has left,
+[`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
+finds later:
 
 ``` r
 
-features <- icebergr_spec_support()$features
-features[
-  grepl("snapshot|orphan|branch|rollback", features$feature, ignore.case = TRUE),
-  c("feature", "supported", "reason")
-]
-#> # A tibble: 8 × 3
-#>   feature                  supported reason                                     
-#>   <chr>                    <lgl>     <chr>                                      
-#> 1 Snapshot time travel     TRUE      NA                                         
-#> 2 Branch and tag reads     TRUE      icebergr_scan(ref =) and icebergr_refs()   
-#> 3 Manage branches and tags TRUE      icebergr_create_tag(), icebergr_create_bra…
-#> 4 Rollback                 TRUE      icebergr_rollback() makes an earlier snaps…
-#> 5 Snapshot history         TRUE      NA                                         
-#> 6 Writes to a branch       TRUE      branch = in every function that changes ro…
-#> 7 Snapshot expiry          TRUE      Rewrites metadata only; the expired snapsh…
-#> 8 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
+found <- icebergr_remove_orphans(trimmed, older_than = Sys.time() + 1)
+#> No snapshot needs 1 file (1.6 kB) from before 2026-12-27 15:30 UTC.
+#> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
+basename(found$file_path)
+#> [1] "snap-3590654535832348180-0-01a2b81f-8fdd-7403-a5e8-9d911f3c5e57.avro"
 ```
 
 ## References

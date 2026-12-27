@@ -90,8 +90,8 @@ history[, c("snapshot_id", "operation", "added_records", "deleted_records", "tot
 #> # A tibble: 2 × 5
 #>   snapshot_id         operation added_records deleted_records total_records
 #>   <chr>               <chr>             <dbl>           <dbl>         <dbl>
-#> 1 4662403831923022075 append               10               0            10
-#> 2 737005112176768234  append               10               0            20
+#> 1 4346536403410916655 append               10               0            10
+#> 2 2026621177498720073 append               10               0            20
 
 # Read the table as it was at its first snapshot.
 icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]]))

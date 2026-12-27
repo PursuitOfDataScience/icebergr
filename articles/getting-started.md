@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2e7118099393/db/events
+#>   location: <tempdir>/icebergr-warehouse2d333d5c7e91/db/events
 #>   format:   v2
-#>   snapshot: 1252264065860900114
+#>   snapshot: 668557848248219120
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -239,8 +239,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 5895204798633941485 append              200           200
-#> 2 1252264065860900114 append              200           400
+#> 1 4604401691565798976 append              200           200
+#> 2 668557848248219120  append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -401,7 +401,7 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 9 × 2
+#> # A tibble: 8 × 2
 #>   feature                   reason                                              
 #>   <chr>                     <chr>                                               
 #> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
@@ -409,10 +409,9 @@ features[unsupported, c("feature", "reason")]
 #> 3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…
 #> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
 #> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
-#> 6 Orphan file removal       Not in this version of icebergr: deleting files no …
-#> 7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
-#> 8 Compaction / maintenance  Not in this version of icebergr: small files stay a…
-#> 9 Table encryption          Not exposed by this version of icebergr
+#> 6 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
+#> 7 Compaction / maintenance  Not in this version of icebergr: small files stay a…
+#> 8 Table encryption          Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this

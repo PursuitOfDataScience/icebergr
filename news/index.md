@@ -118,6 +118,13 @@ see “Bug fixes”.
 - **[`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
   goes back to an earlier snapshot.** It deletes nothing, so that can be
   undone as well.
+- **Files that nothing needs any more can be deleted.**
+  `icebergr_expire_snapshots(delete_files = TRUE)` deletes those that
+  only the expired snapshots needed, and
+  [`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
+  what failed writes and earlier expiries have left behind. It only
+  lists them unless `dry_run = FALSE`. Until now nothing that icebergr
+  did to a table gave space back.
 - `evolve = TRUE` adds the columns and the rows in one commit, so that
   nobody sees the columns without the rows, and a failed append leaves
   the columns as they were.

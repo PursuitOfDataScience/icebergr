@@ -12,7 +12,8 @@ icebergr_expire_snapshots(
   tbl,
   older_than = NULL,
   retain_last = NULL,
-  snapshot_ids = NULL
+  snapshot_ids = NULL,
+  delete_files = FALSE
 )
 ```
 
@@ -41,18 +42,35 @@ icebergr_expire_snapshots(
   Character ids of particular snapshots to expire, from
   [`icebergr_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_snapshots.md).
 
+- delete_files:
+
+  Whether to delete the files that only the expired snapshots needed.
+  This is what frees space, and it cannot be undone. With `FALSE`, the
+  default, only metadata changes, and
+  [`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
+  can delete the files later.
+
 ## Value
 
 An updated `icebergr_table` handle. The handle passed in is unchanged,
 so reassign it.
 
+With `delete_files`, a message of class `icebergr_files_deleted` says
+what was deleted, and its condition has the numbers as `snapshots`,
+`files` and `bytes`. A file that could not be deleted is a warning of
+class `icebergr_files_left`, since the snapshots are expired by then.
+
 ## Details
 
-Four things to know:
+Some things to know:
 
-- Only metadata changes. The data and manifest files of expired
-  snapshots stay on disk; deleting the ones no remaining snapshot needs
-  is orphan-file cleanup, a separate step.
+- With `delete_files`, a file goes only if no remaining snapshot, branch
+  or tag needs it. A read of an expired snapshot that is still under
+  way, here or on another computer, fails then. Files that
+  [`icebergr_add_files()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_add_files.md)
+  made part of the table are deleted like all others. Do not use it for
+  a table that is registered in two catalogs, of which each has its own
+  snapshots.
 
 - The current snapshot and the head of every branch and tag are never
   expired; naming one in `snapshot_ids` is an error.
@@ -66,6 +84,11 @@ Four things to know:
 
 A table with `gc.enabled = false` refuses, as it does in every engine.
 
+## See also
+
+[`icebergr_remove_orphans()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_remove_orphans.md)
+for files that are left over from anything else.
+
 ## Examples
 
 ``` r
@@ -78,4 +101,9 @@ nrow(history)
 tbl <- icebergr_expire_snapshots(tbl, snapshot_ids = history$snapshot_id[[1]])
 nrow(icebergr_snapshots(tbl))
 #> [1] 1
+
+# Keep the last month, and free the space that everything before it took.
+month_ago <- Sys.time() - as.difftime(30, units = "days")
+tbl <- icebergr_expire_snapshots(tbl, older_than = month_ago, delete_files = TRUE)
+#> No snapshot was to expire, so no file was deleted.
 ```

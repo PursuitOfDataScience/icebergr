@@ -442,15 +442,18 @@ names a state to keep.
 [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md)
 has both.
 
-**Snapshot expiry** keeps the metadata from growing with every commit.
-It only rewrites metadata: the expired snapshots’ files stay on disk,
-and time travel to them stops working.
+**Snapshot expiry** keeps the metadata from growing with every commit,
+and with `delete_files = TRUE` gives back the space of rows that were
+deleted or replaced. Time travel to the expired snapshots stops working.
 
 ``` r
 
 nrow(icebergr_snapshots(orders))
 #> [1] 9
-orders <- icebergr_expire_snapshots(orders, retain_last = 1, older_than = Sys.time() + 60)
+orders <- icebergr_expire_snapshots(orders,
+  retain_last = 1, older_than = Sys.time() + 60, delete_files = TRUE
+)
+#> Expired 8 snapshots and deleted 25 files (65.4 kB) that only they needed.
 nrow(icebergr_snapshots(orders))
 #> [1] 1
 ```
@@ -496,16 +499,19 @@ warehouse:
 ``` r
 
 features <- icebergr_spec_support()$features
-features[
-  grepl("compaction|orphan|v3", features$feature, ignore.case = TRUE),
-  c("feature", "supported", "reason")
-]
-#> # A tibble: 3 × 3
-#>   feature                  supported reason                                     
-#>   <chr>                    <lgl>     <chr>                                      
-#> 1 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
-#> 2 Compaction / maintenance FALSE     Not in this version of icebergr: small fil…
-#> 3 Spec v3 tables           NA        Read, with deletion vectors applied by ice…
+features[!features$supported %in% TRUE, c("feature", "supported", "reason")]
+#> # A tibble: 9 × 3
+#>   feature                   supported reason                                    
+#>   <chr>                     <lgl>     <chr>                                     
+#> 1 AWS Glue catalog          FALSE     Requires the optional 'glue' Cargo feature
+#> 2 Object storage (S3)       FALSE     Requires the optional 's3' Cargo feature,…
+#> 3 Google Cloud Storage      FALSE     Requires the optional 'gcs' Cargo feature…
+#> 4 Azure Data Lake Storage   FALSE     Requires the optional 'azure' Cargo featu…
+#> 5 Nested field pushdown     FALSE     iceberg-rust cannot plan a scan filtered …
+#> 6 Hadoop/filesystem catalog FALSE     Not implemented in iceberg-rust; the dire…
+#> 7 Compaction / maintenance  FALSE     Not in this version of icebergr: small fi…
+#> 8 Table encryption          FALSE     Not exposed by this version of icebergr   
+#> 9 Spec v3 tables            NA        Read, with deletion vectors applied by ic…
 ```
 
 That split, refusing loudly here while reading whatever anyone else
