@@ -52,6 +52,16 @@ test_that("a table in S3 is written, filtered, maintained and removed", {
   got <- icebergr_collect(icebergr_scan(tbl, filter = g == "b" & x > 100, select = "id"))
   expect_equal(sort(unique(got$id)), data$id[data$g %in% "b" & data$x > 100])
 
+  # Half of the rows go, some of the others change, and each partition gets one more.
+  data <- data[data$id > 500, ]
+  tbl <- suppressMessages(icebergr_overwrite(tbl, data, where = TRUE))
+  tbl <- suppressMessages(icebergr_delete(tbl, g == "a" & x > 100))
+  more <- data.frame(id = c(502L, 0L), g = "b", x = -1)
+  tbl <- suppressMessages(icebergr_upsert(tbl, more, by = "id"))
+  want <- rbind(data[!(data$g %in% "a" & data$x > 100 | data$id == 502), ], more)
+  got <- icebergr_collect(icebergr_table(on$open(), on$table))
+  expect_equal(as.data.frame(got[order(got$id), ]), want[order(want$id), ], ignore_attr = "row.names")
+
   tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
   tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1)
   expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
@@ -92,6 +102,14 @@ test_that("a Glue table changes its columns and partitions, and goes back to an 
   # Its rows were refused, so it is not there.
   expect_error(icebergr_write(on$open(), paste0(on$database, ".u"), data.frame(day = as.Date(Inf))), "infinite")
   expect_false(icebergr_table_exists(on$open(), paste0(on$database, ".u")))
+})
+
+test_that("a Glue table and a data frame that the same is done to stay the same", {
+  skip_if_not_installed("bit64")
+  on <- glue_server()
+  # See helper-model.R.
+  seed <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1"))
+  play_with_a_table(on$open(), on$table, seed, steps = 20)
 })
 
 test_that("a change to a Glue table whose answer was lost is not taken for a failure", {

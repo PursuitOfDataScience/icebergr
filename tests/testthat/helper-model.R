@@ -1,0 +1,401 @@
+# A model of a table: a data frame that everything is done to which is done to the table, in
+# plain R. test-model.R makes changes at random and compares the two after each of them.
+#
+# The columns of the model are named by their field ids, so that it does not matter what they
+# are called by now, or which of them there are.
+
+# A few values of each type, so that filters and keys often meet one that is there.
+model_values <- function(type) {
+  switch(sub("[(<].*$", "", type),
+    int = ,
+    long = c(-3:12, NA),
+    float = ,
+    double = c(-1.5, -0, 0, 0.5, 2, 1e10, Inf, -Inf, NaN, NA),
+    decimal = c(0, 1.25, -3.5, 1000, 12345.67, NA),
+    boolean = c(TRUE, FALSE, NA),
+    string = c("", "a", "ab", "abc", "b", "\u00e9t\u00e9", "z z/=%", NA),
+    date = as.Date("2025-12-30") + c(0:3, 33, -21000, NA),
+    timestamptz = as.POSIXct("2025-12-31 23:59:59", tz = "UTC") + c(0, 0.25, 1, 3600, 4e6, -3e9, NA),
+    list = list(1:2, integer(), NULL, NA_integer_, 5L),
+    struct = data.frame(a = c(1L, NA, 2L), b = c("p", "q", NA))
+  )
+}
+
+model_types <- c(
+  i = "int", n = "long", x = "double", f = "float", m = "decimal(9, 2)", g = "string", b = "boolean",
+  d = "date", t = "timestamptz", l = "list<int>", s = "struct<a: int, b: string>"
+)
+
+# Rows of a column, a vector or a data frame, by number. NA is a row without a value.
+rows_of <- function(x, i) if (is.data.frame(x)) x[i, , drop = FALSE] else x[i]
+
+as_frame <- function(columns, n) structure(columns, class = "data.frame", row.names = .set_row_names(n))
+
+random_rows <- function(types, n) {
+  as_frame(lapply(types, function(type) {
+    values <- model_values(type)
+    rows_of(values, sample.int(NROW(values), n, replace = TRUE))
+  }), n)
+}
+
+stack_rows <- function(a, b) {
+  both <- function(x, y) if (is.data.frame(x)) stack_rows(x, y) else c(x, y)
+  as_frame(Map(both, a, b), nrow(a) + nrow(b))
+}
+
+# The columns `ids` of some rows. One that they do not have is NA.
+columns_of <- function(rows, ids, types) {
+  as_frame(lapply(stats::setNames(nm = ids), function(id) {
+    if (id %in% names(rows)) rows[[id]] else rows_of(model_values(types[[id]]), rep(NA_integer_, nrow(rows)))
+  }), nrow(rows))
+}
+
+# Each row as one text, in an order of its own.
+row_texts <- function(data) {
+  cells <- lapply(unname(as.list(data)), function(x) {
+    text <- as_engine_text(x)
+    ifelse(is.na(text), "NA", text)
+  })
+  if (nrow(data)) sort(do.call(paste, c(cells, sep = " | ")), method = "radix") else character()
+}
+
+# A condition on columns, given as their types by name.
+random_condition <- function(types, depth = 2) {
+  p <- stats::runif(1)
+  if (depth > 0 && p < 0.35) {
+    a <- random_condition(types, depth - 1)
+    b <- random_condition(types, depth - 1)
+    return(if (p < 0.12) rlang::expr(!(!!a)) else if (p < 0.24) rlang::expr(!!a & !!b) else rlang::expr(!!a | !!b))
+  }
+  types <- types[!grepl("[<]", types)]
+  name <- names(types)[[sample.int(length(types), 1)]]
+  column <- rlang::sym(name)
+  values <- model_values(types[[name]])
+  values <- values[!is.na(values)]
+  pick <- function(n = 1) values[sample.int(length(values), n)]
+  if (stats::runif(1) < 0.1) {
+    return(rlang::expr(is.na(!!column)))
+  }
+  if (types[[name]] == "boolean") {
+    return(if (pick()) column else rlang::expr(!(!!column)))
+  }
+  if (types[[name]] %in% c("float", "double") && stats::runif(1) < 0.15) {
+    return(rlang::expr(is.nan(!!column)))
+  }
+  if (types[[name]] == "string" && stats::runif(1) < 0.4) {
+    return(rlang::expr(startsWith(!!column, !!sample(c("a", "ab", "\u00e9", "z z"), 1))))
+  }
+  if (stats::runif(1) < 0.25) {
+    return(rlang::expr((!!column) %in% !!pick(sample(1:3, 1))))
+  }
+  # Text is compared as bytes in the table, and by the rules of a language in R.
+  how <- if (types[[name]] == "string") c("==", "!=") else c("==", "!=", "<", "<=", ">", ">=")
+  rlang::call2(sample(how, 1), column, pick())
+}
+
+# What a row's partition is told apart by, for those transforms that R can do as well.
+partition_text <- function(field, x) {
+  width <- as.numeric(gsub("[^0-9]", "", field$transform))
+  value <- switch(sub("\\[.*$", "", field$transform),
+    identity = x,
+    truncate = if (is.character(x)) substr(x, 1, width) else floor(x / width),
+    year = format(x, "%Y", tz = "UTC"),
+    month = format(x, "%Y-%m", tz = "UTC"),
+    day = format(x, "%Y-%m-%d", tz = "UTC"),
+    void = rep(NA, length(x))
+  )
+  if (!is.null(value)) ifelse(is.na(value) & !is.nan(value), "NA", as_engine_text(value))
+}
+
+# Change a table and its model `steps` times, and compare them each time. What was done is said
+# if they differ. Returns the table and its rows, for another engine to read.
+play_with_a_table <- function(catalog, name, seed, steps) {
+  withr::local_seed(seed)
+  did <- paste("seed", seed)
+  chance <- function(p) stats::runif(1) < p
+  one_of <- function(x) x[[sample.int(length(x), 1)]]
+
+  columns <- model_types[c("i", sample(setdiff(names(model_types), "i"), sample(2:6, 1)))]
+  version <- sample(1:2, 1)
+  fields <- function(columns) {
+    time <- sprintf("%s(%s)", sample(c("year", "month", "day"), 1), names(columns)[columns %in% c("date", "timestamptz")][1])
+    text <- sprintf(c("truncate(2, %s)", "%s"), names(columns)[columns == "string"][1])
+    other <- names(columns)[columns %in% c("boolean", "decimal(9, 2)", "double", "long", "date")]
+    all <- c("i", "bucket(3, i)", "truncate(5, i)", time, text, other)
+    all[!grepl("NA", all) & !grepl("(", all, fixed = TRUE) | grepl("(", all, fixed = TRUE) & !grepl("NA)", all, fixed = TRUE)]
+  }
+  tryCatch(icebergr_create_namespace(catalog, sub("[.].*$", "", name)), icebergr_already_exists = identity)
+  # Made for rows with every value, since a list with nothing in it has no type.
+  tbl <- icebergr_create_table(catalog, name, random_rows(columns, 100),
+    types = columns[c("i", intersect(names(columns), c("n", "f", "m")))], format_version = version,
+    partition_by = if (chance(0.6)) sample(fields(columns), sample(1:2, 1)),
+    sort_by = if (chance(0.3)) "i"
+  )
+  now <- function() {
+    schema <- icebergr_schema(tbl)
+    list(ids = as.character(schema$field_id), names = schema$name)
+  }
+  at <- now()
+  types <- stats::setNames(unname(columns), at$ids)
+  heads <- list(main = columns_of(as_frame(list(), 0), at$ids, types))
+  states <- list()
+  side <- NULL
+
+  named <- function(rows) stats::setNames(rows, now()$names)
+  by_id <- function(data) stats::setNames(data, now()$ids)
+  type_of <- function() stats::setNames(types[now()$ids], now()$names)
+  random_data <- function(n = sample(0:12, 1)) by_id(random_rows(type_of(), n))
+  matches <- function(rows, where) which(rlang::eval_tidy(where, named(rows)))
+  # A branch to change, as an argument has it, and as the model does.
+  where_to <- function() if (!is.null(side) && chance(0.5)) side
+  of <- function(branch) if (is.null(branch)) "main" else branch
+  # What the change says that it did, and the table after it.
+  counts <- NULL
+  quietly <- function(code) {
+    counts <<- NULL
+    withCallingHandlers(code,
+      icebergr_rows_changed = function(m) {
+        counts <<- m
+        rlang::cnd_muffle(m)
+      },
+      icebergr_no_rows = function(w) rlang::cnd_muffle(w)
+    )
+  }
+  says <- function(...) {
+    want <- list(...)
+    if (is.null(counts)) counts <<- stats::setNames(rep(list(0), length(want)), names(want))
+    testthat::expect_equal(unclass(counts)[names(want)], want, info = did)
+  }
+
+  do <- list(
+    append = function() {
+      branch <- where_to()
+      data <- random_data()
+      tbl <<- quietly(icebergr_append(tbl, named(data), branch = branch))
+      heads[[of(branch)]] <<- stack_rows(heads[[of(branch)]], data)
+    },
+    delete = function() {
+      branch <- where_to()
+      where <- if (chance(0.05)) TRUE else random_condition(type_of())
+      did <<- paste0(did, " (", rlang::expr_text(where), ")")
+      rows <- heads[[of(branch)]]
+      gone <- if (isTRUE(where)) seq_len(nrow(rows)) else matches(rows, where)
+      tbl <<- quietly(icebergr_delete(tbl, !!where, branch = branch))
+      says(deleted = as.numeric(length(gone)))
+      heads[[of(branch)]] <<- rows[setdiff(seq_len(nrow(rows)), gone), , drop = FALSE]
+    },
+    overwrite = function() {
+      branch <- where_to()
+      rows <- heads[[of(branch)]]
+      data <- random_data()
+      where <- if (chance(0.8)) random_condition(type_of())
+      did <<- paste0(did, " (", rlang::expr_text(where), ")")
+      gone <- if (is.null(where)) seq_len(nrow(rows)) else matches(rows, where)
+      tbl <<- quietly(icebergr_overwrite(tbl, named(data), where = !!where, branch = branch))
+      says(deleted = as.numeric(length(gone)), added = as.numeric(nrow(data)))
+      heads[[of(branch)]] <<- stack_rows(rows[setdiff(seq_len(nrow(rows)), gone), , drop = FALSE], data)
+    },
+    dynamic = function() {
+      branch <- where_to()
+      rows <- heads[[of(branch)]]
+      data <- random_data(sample(1:4, 1))
+      partitions <- icebergr_partitions(tbl)
+      fields <- split(partitions, seq_len(nrow(partitions)))
+      part <- function(rows) {
+        lapply(fields, function(field) partition_text(field, rows[[as.character(field$source_id)]]))
+      }
+      if (all(partitions$transform == "void") || any(lengths(part(data)) == 0)) {
+        return(did <<- paste(did, "(not here)"))
+      }
+      tbl <<- tryCatch(
+        quietly(icebergr_overwrite(tbl, named(data), partitions = "dynamic", branch = branch)),
+        icebergr_error = function(e) {
+          testthat::expect_match(conditionMessage(e), "before it was partitioned as it is now", info = did)
+          did <<- paste(did, "(refused)")
+          NULL
+        }
+      ) %||% return(tbl)
+      stays <- !do.call(paste, c(part(rows), sep = "\r")) %in% do.call(paste, c(part(data), sep = "\r"))
+      says(deleted = as.numeric(sum(!stays)), added = as.numeric(nrow(data)))
+      heads[[of(branch)]] <<- stack_rows(rows[stays, , drop = FALSE], data)
+    },
+    upsert = function() {
+      branch <- where_to()
+      rows <- heads[[of(branch)]]
+      schema <- now()
+      ids <- schema$ids[!grepl("<", types[schema$ids])]
+      by <- if (chance(0.5) && "1" %in% ids) "1" else sample(ids, min(length(ids), sample(1:2, 1)))
+      # Some rows that are there, as they are and with another value in one column.
+      known <- rows[sample.int(nrow(rows), min(nrow(rows), sample(0:6, 1))), , drop = FALSE]
+      other <- one_of(schema$ids)
+      changed <- known[seq_len(nrow(known)) %% 2 == 0, , drop = FALSE]
+      changed[[other]] <- random_data(nrow(changed))[[other]]
+      data <- stack_rows(stack_rows(random_data(), changed), known)
+      key <- function(rows) do.call(paste, c(unname(lapply(rows[by], as_engine_text)), sep = "\r"))
+      complete <- Reduce(`&`, lapply(data[by], function(x) !is.na(x)))
+      data <- data[complete, , drop = FALSE]
+      data <- data[!duplicated(key(data)), , drop = FALSE]
+      update <- chance(0.8)
+      insert <- !update || chance(0.8)
+      # Columns that the data does not say anything about.
+      silent <- setdiff(schema$ids, by)
+      silent <- silent[stats::runif(length(silent)) < if (chance(0.4)) 0.4 else 0]
+      given <- data[setdiff(schema$ids, silent)]
+      column <- function(ids) schema$names[match(ids, schema$ids)]
+      did <<- paste0(
+        did, " (by ", paste(column(by), collapse = ", "), if (!update) ", no update", if (!insert) ", no insert",
+        if (length(silent)) paste0(", without ", paste(column(silent), collapse = ", ")), ")"
+      )
+      upserted <- tryCatch(
+        quietly(icebergr_upsert(tbl, stats::setNames(given, column(names(given))),
+          by = column(by), update = update, insert = insert, branch = branch
+        )),
+        icebergr_error = function(e) {
+          testthat::expect_match(conditionMessage(e), "the table has more than one row with", ignore.case = TRUE, info = did)
+          testthat::expect_true(any(duplicated(key(rows)) & key(rows) %in% key(data)), info = did)
+          NULL
+        }
+      )
+      if (is.null(upserted) || !nrow(data)) {
+        return()
+      }
+      tbl <<- upserted
+      there <- key(data) %in% key(rows)
+      says(added = as.numeric(if (insert) sum(!there) else 0))
+      testthat::expect_equal(counts$updated + counts$unchanged, if (update) sum(there) else 0, info = did)
+      testthat::expect_equal(counts$left_out, if (!update) sum(there) else if (!insert) sum(!there) else 0, info = did)
+      if (length(silent)) data[silent] <- rows_of(rows[silent], match(key(data), key(rows)))
+      if (update) rows <- rows[!key(rows) %in% key(data), , drop = FALSE]
+      heads[[of(branch)]] <<- stack_rows(rows, data[if (update && insert) TRUE else there == update, , drop = FALSE])
+    },
+    columns = function() {
+      schema <- now()
+      new <- setdiff(names(model_types), c(schema$names, "i", "l", "s"))
+      new <- new[sample.int(length(new), min(length(new), 1))]
+      used <- c(icebergr_partitions(tbl)$source_name, icebergr_sort_order(tbl)$source_name)
+      free <- setdiff(schema$names, used)
+      change <- sample(c("add", "drop", "rename", "widen"), 1)
+      did <<- paste0(did, " (", change, ")")
+      if (change == "add" && length(new)) {
+        tbl <<- tryCatch(
+          icebergr_update_schema(tbl, add = random_rows(model_types[new], 1), types = model_types[intersect(new, c("n", "f", "m"))]),
+          icebergr_error = function(e) {
+            # The column of that name was renamed, and what it partitioned was not.
+            testthat::expect_match(conditionMessage(e), "is the name of a partition field", info = did)
+            tbl
+          }
+        )
+        for (id in setdiff(now()$ids, schema$ids)) types[[id]] <<- model_types[[new]]
+      } else if (change == "drop" && length(free) && length(schema$names) > 2) {
+        tbl <<- icebergr_update_schema(tbl, drop = one_of(free))
+      } else if (change == "rename") {
+        old <- one_of(schema$names)
+        tbl <<- icebergr_update_schema(tbl, rename = stats::setNames(old, paste0("c", nrow(icebergr_snapshots(tbl)), "_", old)))
+      } else if (change == "widen") {
+        can <- schema$ids[types[schema$ids] %in% c("int", "float")]
+        if (length(can)) {
+          id <- one_of(can)
+          to <- c(int = "long", float = "double")[[types[[id]]]]
+          tbl <<- icebergr_update_schema(tbl, types = stats::setNames(to, schema$names[schema$ids == id]))
+          types[[id]] <<- to
+        }
+      }
+      heads <<- lapply(heads, columns_of, now()$ids, types)
+    },
+    partitions = function() {
+      there <- icebergr_partitions(tbl)
+      there <- there$name[there$transform != "void"]
+      add <- setdiff(fields(type_of()[names(type_of()) %in% names(model_types)]), if (!"i" %in% now()$names) c("i", "bucket(3, i)", "truncate(5, i)"))
+      add <- if (length(add) && chance(0.7)) sample(add, 1)
+      drop <- if (length(there) && chance(0.6)) sample(there, 1)
+      did <<- paste0(did, " (add ", add, ", drop ", drop, ")")
+      tbl <<- tryCatch(icebergr_update_partitions(tbl, add = add, drop = drop), icebergr_error = function(e) {
+        # The same field again, or one that another is told apart from by its name.
+        testthat::expect_match(conditionMessage(e), "already|more than one", info = did)
+        tbl
+      })
+    },
+    rollback = function() {
+      if (length(states)) {
+        id <- one_of(names(states))
+        tbl <<- icebergr_rollback(tbl, id, any = TRUE)
+        heads$main <<- columns_of(states[[id]]$rows, now()$ids, types)
+      }
+    },
+    branch = function() {
+      if (is.null(side) && length(states)) {
+        side <<- "side"
+        tbl <<- icebergr_create_branch(tbl, side)
+        heads[[side]] <<- heads$main
+      } else if (!is.null(side)) {
+        published <- tryCatch(icebergr_fast_forward(tbl, "main", to = side), icebergr_concurrent_commit = function(e) NULL)
+        did <<- paste(did, if (is.null(published)) "(dropped)" else "(published)")
+        if (!is.null(published)) {
+          tbl <<- published
+          heads$main <<- heads[[side]]
+        }
+        tbl <<- icebergr_drop_ref(tbl, side)
+        heads[[side]] <<- NULL
+        side <<- NULL
+      }
+    },
+    expire = function() {
+      tbl <<- icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1, retain_last = 2)
+      states <<- states[icebergr_snapshots(tbl)$snapshot_id]
+    },
+    upgrade = function() {
+      if (version == 1) tbl <<- icebergr_upgrade_format(tbl, 2)
+      version <<- 2
+    }
+  )
+  often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.3, upgrade = 0.3)
+
+  agrees <- function(scan, rows, names, what) {
+    got <- icebergr_collect(scan)
+    testthat::expect_equal(names(got), names, info = paste(did, what))
+    testthat::expect_equal(row_texts(got), row_texts(rows), info = paste(did, what))
+  }
+  for (step in seq_len(steps)) {
+    what <- sample(names(often), 1, prob = often)
+    did <- paste0(did, "\n", what)
+    do[[what]]()
+    history <- icebergr_snapshots(tbl)
+    snapshots <- history$snapshot_id
+    before <- history$total_records[match(history$parent_snapshot_id, snapshots)]
+    before[is.na(history$parent_snapshot_id)] <- 0
+    known <- !is.na(before)
+    testthat::expect_equal(
+      with(history, total_records - added_records + deleted_records)[known], before[known],
+      info = did
+    )
+    names <- now()$names
+    for (head in names(heads)) {
+      agrees(icebergr_scan(tbl, ref = if (head != "main") head), heads[[head]], names, head)
+      snapshot <- with(icebergr_refs(tbl), snapshot_id[name == head])
+      if (length(snapshot) && is.null(states[[snapshot]])) {
+        states[[snapshot]] <- list(rows = heads[[head]], names = names)
+      }
+    }
+    where <- random_condition(type_of())
+    agrees(
+      icebergr_scan(tbl, filter = !!where), heads$main[matches(heads$main, where), , drop = FALSE],
+      names, rlang::expr_text(where)
+    )
+    testthat::expect_equal(icebergr_count(tbl), nrow(heads$main), info = did)
+    testthat::expect_setequal(as.character(names(states)), snapshots)
+    if (length(states)) {
+      id <- one_of(names(states))
+      agrees(icebergr_scan(tbl, snapshot_id = id), states[[id]]$rows, states[[id]]$names, "an earlier state")
+    }
+  }
+  for (id in names(states)) {
+    agrees(icebergr_scan(tbl, snapshot_id = id), states[[id]]$rows, states[[id]]$names, "an earlier state at the end")
+  }
+  testthat::expect_equal(summary(tbl)$total_records %|NA|% 0, nrow(heads$main), info = did)
+  testthat::expect_equal(icebergr_check(tbl)$problem, character(), info = did)
+  agrees(icebergr_scan(icebergr_table(catalog, name)), heads$main, now()$names, "opened again")
+  invisible(list(tbl = tbl, rows = named(heads$main), did = did))
+}
+
+`%||%` <- function(x, y) if (is.null(x)) y else x
+`%|NA|%` <- function(x, y) if (is.na(x)) y else x

@@ -24,6 +24,11 @@ as_engine_text <- function(x) {
       if (is.null(v)) {
         return(NA_character_)
       }
+      if (is.data.frame(v) && identical(names(v), c("key", "value"))) {
+        # A map.
+        pairs <- paste0(as_engine_text(v$key), ": ", as_engine_text(v$value))
+        return(paste0("{", paste(pairs, collapse = ", "), "}"))
+      }
       v <- as_engine_text(v)
       paste0("[", paste(ifelse(is.na(v), "None", v), collapse = ", "), "]")
     }, ""))

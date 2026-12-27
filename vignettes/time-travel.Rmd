@@ -32,13 +32,13 @@ tbl <- icebergr_example_table(rows = 200)
 history <- icebergr_snapshots(tbl)
 history[, c(
   "snapshot_id", "parent_snapshot_id", "operation", "added_records",
-  "total_records"
+  "deleted_records", "total_records"
 )]
 ```
 
 The example table was built with two appends, so there are two snapshots and the
-second's parent is the first. `total_records` is cumulative; `added_records` is
-what that commit contributed.
+second's parent is the first. `total_records` is cumulative; `added_records` and
+`deleted_records` are what that commit did.
 
 **Snapshot ids are `character`, not numeric.** Iceberg assigns them as random
 64-bit integers and an R double carries only 53 bits of mantissa, so a numeric
@@ -158,8 +158,10 @@ that branch's own history rather than the table's log:
 icebergr_count(icebergr_scan(tbl, ref = "paper-v1"))
 ```
 
-`icebergr_create_branch()` makes a branch. With `replace = TRUE` either function moves
-a name that is there to another snapshot. `icebergr_drop_ref()` drops the name and
+`icebergr_create_branch()` makes a branch. Every function that writes rows can do so on
+one, with `branch`, and `icebergr_fast_forward()` makes what is there the table's
+current state; `vignette("writing")` has an example. With `replace = TRUE` a tag or a
+branch that is there moves to another snapshot. `icebergr_drop_ref()` drops the name and
 leaves the snapshots.
 
 ## Going back

@@ -172,7 +172,7 @@ test_that("namespaces inside namespaces hold tables", {
 test_that("a handle to a table that was dropped and created again writes nothing", {
   on <- rest_server()
   name <- on$table("t")
-  old <- icebergr_write(on$catalog, name, data.frame(a = 1L, b = 11L))
+  old <- icebergr_create_branch(icebergr_write(on$catalog, name, data.frame(a = 1L, b = 11L)), "old")
   old <- icebergr_append(old, data.frame(a = 4L, b = 14L))
   icebergr_drop_table(on$catalog, name)
   new <- icebergr_write(on$catalog, name, data.frame(b = 12L, a = 2L))
@@ -228,4 +228,13 @@ test_that("the properties of a namespace are set, changed and removed", {
     "absent",
     class = "icebergr_not_found"
   )
+})
+
+test_that("a table and a data frame that the same is done to stay the same", {
+  skip_if_not_installed("bit64")
+  on <- rest_server()
+  # See helper-model.R.
+  for (seed in as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1")) + 0:1) {
+    play_with_a_table(on$catalog, on$table(paste0("played", seed)), seed, steps = 20)
+  }
 })

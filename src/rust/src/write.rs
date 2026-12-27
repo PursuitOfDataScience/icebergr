@@ -1,8 +1,8 @@
-//! Appends.
+//! Writing data files, and appending them.
 //!
-//! `fast_append` adds new data files and a new snapshot without rewriting
-//! anything that already exists. Overwrites, row-level deletes and MERGE are
-//! absent from iceberg-rust's transaction API, so they are absent here too.
+//! An append adds new data files and a new snapshot without rewriting anything that already
+//! exists. What changes rows that are there is in `rewrite.rs`, which writes its files with
+//! what is here.
 //!
 //! Incoming batches are realigned onto the table's own Arrow schema before being
 //! written; see `align.rs`.
@@ -18,15 +18,18 @@
 
 use std::collections::{HashMap, HashSet};
 
+use arrow::ffi_stream::RecordBatchStreamReader;
 use arrow_array::cast::AsArray;
 use arrow_array::{Array, ArrayRef, RecordBatch, RecordBatchReader, UInt64Array};
 use arrow_schema::{ArrowError, DataType};
 use extendr_api::prelude::*;
 use iceberg::arrow::RecordBatchPartitionSplitter;
+use iceberg::io::FileIO;
 use iceberg::spec::{
-    DataFile, DataFileFormat, PartitionKey, PartitionSpecRef, SchemaRef, SortOrderRef, Struct,
-    TableMetadata, TableProperties,
+    DataFile, DataFileFormat, NestedFieldRef, PartitionKey, PartitionSpec, PartitionSpecRef,
+    Schema, SchemaRef, SortOrder, SortOrderRef, Struct, TableMetadata, TableProperties,
 };
+use iceberg::table::Table;
 use iceberg::transaction::ApplyTransactionAction;
 use iceberg::writer::base_writer::data_file_writer::DataFileWriterBuilder;
 use iceberg::writer::file_writer::ParquetWriterBuilder;
@@ -38,6 +41,7 @@ use iceberg::writer::file_writer::rolling_writer::RollingFileWriterBuilder;
 use iceberg::writer::partitioning::PartitioningWriter;
 use iceberg::writer::partitioning::fanout_writer::FanoutWriter;
 use iceberg::writer::{IcebergWriter, IcebergWriterBuilder};
+use serde::Deserialize;
 
 use crate::align::Aligner;
 use crate::arrow_bridge::import_reader;
@@ -45,6 +49,7 @@ use crate::commit::{Written, commit, same_table};
 use crate::errors::{RError, RResult, ctx};
 use crate::evolve::{join, with_new_columns};
 use crate::maintain::{action, new_columns};
+use crate::refs::writable_branch;
 use crate::runtime::{block_on, check_interrupt};
 use crate::sort::sort_batch;
 use crate::storage::{Backend, backend_for};
@@ -118,19 +123,45 @@ fn parquet_writer(
         .map_err(|e| ctx("the table has an invalid write property", e))
 }
 
+/// The names of data files, as the table's properties have it.
+#[derive(Clone)]
+enum Layout {
+    ByPartition(DefaultLocationGenerator),
+    ObjectStorage(ObjectStorageLocationGenerator),
+}
+
 /// A location generator that remembers every location it hands out.
 ///
 /// This is how a failed append finds the files it wrote: the writer reports its
 /// data files only when it closes, which a failure part way never reaches.
 #[derive(Clone)]
-struct Recording<L: LocationGenerator> {
-    inner: L,
+pub struct Recording {
+    layout: Layout,
     written: Written,
 }
 
-impl<L: LocationGenerator> LocationGenerator for Recording<L> {
+impl Recording {
+    fn new(metadata: &TableMetadata, written: Written) -> RResult<Self> {
+        let object_storage = metadata
+            .properties()
+            .get("write.object-storage.enabled")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let layout = if object_storage {
+            ObjectStorageLocationGenerator::new(metadata).map(Layout::ObjectStorage)
+        } else {
+            DefaultLocationGenerator::new(metadata).map(Layout::ByPartition)
+        };
+        let layout = layout.map_err(|e| ctx("could not determine where to write data files", e))?;
+        Ok(Self { layout, written })
+    }
+}
+
+impl LocationGenerator for Recording {
     fn generate_location(&self, partition_key: Option<&PartitionKey>, file_name: &str) -> String {
-        let mut location = self.inner.generate_location(partition_key, file_name);
+        let mut location = match &self.layout {
+            Layout::ByPartition(layout) => layout.generate_location(partition_key, file_name),
+            Layout::ObjectStorage(layout) => layout.generate_location(partition_key, file_name),
+        };
         if cfg!(windows)
             && let Some(key) = partition_key
             && matches!(backend_for(&location), Ok(Backend::Local))
@@ -175,58 +206,25 @@ fn derives_next_metadata_location(catalog_kind: &str) -> bool {
     matches!(catalog_kind, "memory" | "glue")
 }
 
-/// The writer an append feeds: one data-file writer for an unpartitioned
-/// table, or one per partition behind a fanout for a partitioned one.
-///
-/// Exactly one exists per append, so the size difference between the two
-/// variants clippy warns about costs one allocation's worth of stack, once.
-#[allow(clippy::large_enum_variant)]
-enum Sink<B: IcebergWriterBuilder> {
-    Plain(B::R),
-    Partitioned {
-        splitter: RecordBatchPartitionSplitter,
-        writer: FanoutWriter<B>,
-        open: HashSet<String>,
-        limit: usize,
-    },
+/// How R wants something to be written, whatever it is; see `write_settings()` in R/write.R.
+#[derive(Deserialize)]
+pub struct Settings {
+    pub catalog_kind: String,
+    pub compression: Option<String>,
+    /// For the summary of the snapshot.
+    pub properties: HashMap<String, String>,
+    pub max_partitions: usize,
+    pub lossy: bool,
+    /// The data is a data frame, so all of it is here at once.
+    pub from_r: bool,
+    /// The branch to change, instead of the table's current state.
+    pub branch: Option<String>,
 }
 
-/// Append the rows of a stream.
-///
-/// `new_columns_addr` is the schema of columns that the data has and the table did not when it
-/// was opened. They join it in the same commit. The other columns are those of `tbl`, as in
-/// any append: what another writer has added since is missing in these rows. Nothing is
-/// committed, and nothing returned, if there are no rows.
-#[extendr]
-#[allow(clippy::too_many_arguments)]
-fn rs_table_append(
-    tbl: ExternalPtr<RTable>,
-    stream_addr: &str,
-    new_columns_addr: Nullable<String>,
-    compression: Nullable<String>,
-    property_keys: Vec<String>,
-    property_values: Vec<String>,
-    catalog_kind: &str,
-    max_partitions: i32,
-    lossy: bool,
-    from_r: bool,
-) -> RResult<Nullable<ExternalPtr<RTable>>> {
-    if property_keys.len() != property_values.len() {
-        return Err("internal error: snapshot property keys and values differ in length".into());
-    }
-
-    let table = &tbl.table;
-    let metadata = table.metadata();
-    let mut iceberg_schema = metadata.current_schema().clone();
-    let new = match new_columns_addr {
-        NotNull(addr) => new_columns(&addr, "{}", metadata.format_version())?,
-        Null => Vec::new(),
-    };
-    if !new.is_empty() {
-        let now = same_table(&tbl, "could not append")?;
-        iceberg_schema = with_new_columns(&iceberg_schema, &new, now.metadata())?.into();
-    }
-    let table_name = table.identifier().name().to_string();
+/// Refuse a table that icebergr could read and not write, before anything is written.
+pub fn check_writable(tbl: &RTable, settings: &Settings, what: &str) -> RResult<()> {
+    let metadata = tbl.metadata();
+    let table_name = tbl.table.identifier().name();
 
     // A table whose default file format another engine set to ORC or Avro
     // expects its files in that format; writing Parquet into it anyway would be
@@ -237,8 +235,10 @@ fn rs_table_append(
         .map_err(|e| ctx("the table has an invalid write property", e))?;
     if !format.eq_ignore_ascii_case("parquet") {
         return Err(RError::new(format!(
-            "cannot append to {table_name:?}: its write.format.default is {format:?}, and \
-             icebergr writes only Parquet."
+            "cannot {what} {table_name:?}: its write.format.default is {format:?}, and \
+             icebergr writes only Parquet.\n\
+             A table can have files in several formats. To have new ones in Parquet:\n  \
+             tbl <- icebergr_update_properties(tbl, set = c(write.format.default = \"parquet\"))"
         )));
     }
 
@@ -248,15 +248,15 @@ fn rs_table_append(
     // are already on disk. So a table registered from a metadata file that does
     // not follow the convention reads perfectly well and then fails its first
     // append with an error that names neither the file nor the convention.
-    if derives_next_metadata_location(catalog_kind)
-        && let Some(location) = table.metadata_location()
+    if derives_next_metadata_location(&settings.catalog_kind)
+        && let Some(location) = tbl.table.metadata_location()
         && let Some(why) = uncommittable_because(location)
     {
         // Split for the message only, on either separator, so that the file
         // name is quoted on its own whichever way the path is written.
         let (dir, file) = location.rsplit_once(['/', '\\']).unwrap_or(("", location));
         return Err(RError::new(format!(
-            "cannot append to {table_name:?}: its metadata file is {file:?} in {dir:?}, \
+            "cannot {what} {table_name:?}: its metadata file is {file:?} in {dir:?}, \
              and {why}.\n\
              Iceberg writes the next metadata file beside the current one and \
              derives its name from the current name, so a commit needs \
@@ -267,88 +267,319 @@ fn rs_table_append(
         )));
     }
 
-    let mut aligner = Aligner::new(iceberg_schema.clone(), lossy, from_r)?;
-    let mut reader = import_reader(stream_addr)?;
-    aligner.check_columns(reader.schema().as_ref())?;
-    if new.is_empty() {
-        same_table(&tbl, "could not append")?;
+    match &settings.branch {
+        Some(branch) => writable_branch(metadata, branch).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
+type DataWriterBuilder =
+    DataFileWriterBuilder<ParquetWriterBuilder, Recording, DefaultFileNameGenerator>;
+
+/// How the data files of a table are written: where they go, and what its `write.*`
+/// properties ask for.
+#[derive(Clone)]
+pub struct Output {
+    schema: SchemaRef,
+    parquet: ParquetWriterBuilder,
+    target_file_size: usize,
+    file_io: FileIO,
+    location: Recording,
+    names: DefaultFileNameGenerator,
+}
+
+impl Output {
+    /// `schema` is that of the rows, and `written` hears of every file.
+    pub fn new(
+        table: &Table,
+        schema: SchemaRef,
+        settings: &Settings,
+        written: &Written,
+    ) -> RResult<Self> {
+        let metadata = table.metadata();
+        Ok(Self {
+            parquet: parquet_writer(metadata, schema.clone(), settings.compression.clone())?,
+            schema,
+            target_file_size: metadata
+                .table_properties()
+                .write_target_file_size_bytes()
+                .map_err(|e| ctx("the table has an invalid write property", e))?,
+            file_io: table.file_io().clone(),
+            location: Recording::new(metadata, written.clone())?,
+            // A fresh uuid each time keeps file names from colliding.
+            names: DefaultFileNameGenerator::new(
+                "icebergr".to_string(),
+                Some(uuid::Uuid::new_v4().to_string()),
+                DataFileFormat::Parquet,
+            ),
+        })
     }
 
-    let parquet = parquet_writer(metadata, iceberg_schema.clone(), compression.into_option())?;
-    let target_file_size = metadata
-        .table_properties()
-        .write_target_file_size_bytes()
-        .map_err(|e| ctx("the table has an invalid write property", e))?;
-
-    let written = Written::new(table.file_io().clone());
-    let object_storage = metadata
-        .properties()
-        .get("write.object-storage.enabled")
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-    // A fresh uuid per append keeps file names from colliding across appends.
-    let file_name_generator = DefaultFileNameGenerator::new(
-        "icebergr".to_string(),
-        Some(uuid::Uuid::new_v4().to_string()),
-        DataFileFormat::Parquet,
-    );
-    let where_err = |e| ctx("could not determine where to write data files", e);
-
-    let into = Into {
-        schema: iceberg_schema.clone(),
-        spec: metadata.default_partition_spec().clone(),
-        order: (from_r && !metadata.default_sort_order().is_unsorted())
-            .then(|| metadata.default_sort_order().clone()),
-        max_partitions: max_partitions.max(1) as usize,
-    };
-
-    // Generic over the location generator, so each branch below names its own
-    // concrete type once.
-    macro_rules! run {
-        ($location:expr) => {{
-            let location = Recording {
-                inner: $location,
-                written: written.clone(),
-            };
-            let rolling = RollingFileWriterBuilder::new(
-                parquet,
-                target_file_size,
-                table.file_io().clone(),
-                location,
-                file_name_generator,
-            );
-            let builder = DataFileWriterBuilder::new(rolling);
-            write_all(&mut reader, builder, &into, &mut aligner)
-        }};
+    pub fn schema(&self) -> &SchemaRef {
+        &self.schema
     }
-    let data_files: RResult<Option<Vec<DataFile>>> = if object_storage {
-        run!(ObjectStorageLocationGenerator::new(metadata).map_err(where_err)?)
-    } else {
-        run!(DefaultLocationGenerator::new(metadata).map_err(where_err)?)
-    };
 
-    let data_files = match data_files {
-        Ok(Some(files)) => files,
+    /// A writer whose files say that they are in `order`: engines may take their word for it.
+    fn builder(&self, order: Option<&SortOrder>) -> iceberg::Result<DataWriterBuilder> {
+        let builder = DataFileWriterBuilder::new(RollingFileWriterBuilder::new(
+            self.parquet.clone(),
+            self.target_file_size,
+            self.file_io.clone(),
+            self.location.clone(),
+            self.names.clone(),
+        ));
+        match order {
+            Some(order) => builder.with_sort_order(order),
+            None => Ok(builder),
+        }
+    }
+
+    /// Files for rows that are all in one partition.
+    pub async fn partition(
+        &self,
+        spec: &PartitionSpec,
+        values: Struct,
+        order: Option<&SortOrder>,
+    ) -> iceberg::Result<Sink> {
+        // A table that was partitioned once has a spec of its own, with no
+        // fields left or, in format version 1, only `void` ones. Its files
+        // must name that spec and give each such field a null, or the
+        // commit is refused.
+        let key = (spec.spec_id() != 0 || !spec.fields().is_empty())
+            .then(|| PartitionKey::new(spec.clone(), self.schema.clone(), values));
+        Ok(Sink::One(self.builder(order)?.build(key).await?))
+    }
+
+    /// Files for rows that `spec` divides into partitions, `limit` of them at most.
+    pub async fn partitions(
+        &self,
+        spec: &PartitionSpecRef,
+        order: Option<&SortOrder>,
+        limit: usize,
+    ) -> iceberg::Result<Sink> {
+        if spec.is_unpartitioned() {
+            let nulls = spec.fields().iter().map(|_| None).collect();
+            return self.partition(spec, nulls, order).await;
+        }
+        let splitter = RecordBatchPartitionSplitter::try_new_with_computed_values(
+            self.schema.clone(),
+            spec.clone(),
+        )?;
+        Ok(Sink::Each {
+            splitter,
+            writer: FanoutWriter::new(self.builder(order)?),
+            open: HashSet::new(),
+            limit,
+        })
+    }
+}
+
+/// The data files that rows go into: those of one partition, or of each that turns up.
+#[allow(clippy::large_enum_variant)]
+pub enum Sink {
+    One(<DataWriterBuilder as IcebergWriterBuilder>::R),
+    Each {
+        splitter: RecordBatchPartitionSplitter,
+        writer: FanoutWriter<DataWriterBuilder>,
+        open: HashSet<String>,
+        limit: usize,
+    },
+}
+
+/// Rows to write at a time, and the partition they are in if there is one.
+type Piece = (Option<PartitionKey>, RecordBatch);
+
+impl Sink {
+    /// The rows of `batch` as `write()` takes them, one piece after another.
+    ///
+    /// The time limit is for each piece. A slice is a view and not a copy, and Parquet row
+    /// groups are sized by the writer rather than by the calls it receives, so the files come
+    /// out the same.
+    pub fn pieces(&mut self, batch: &RecordBatch) -> RResult<Vec<Piece>> {
+        let Sink::Each {
+            splitter,
+            open,
+            limit,
+            ..
+        } = self
+        else {
+            let starts = (0..batch.num_rows()).step_by(WRITE_SLICE_ROWS);
+            return Ok(starts
+                .map(|start| {
+                    let rows = WRITE_SLICE_ROWS.min(batch.num_rows() - start);
+                    (None, batch.slice(start, rows))
+                })
+                .collect());
+        };
+        let parts = splitter
+            .split(batch)
+            .map_err(|e| ctx("could not compute the table's partition values", e))?;
+        for (key, _) in &parts {
+            open.insert(key.to_path());
+        }
+        if open.len() > *limit {
+            return Err(RError::new(format!(
+                "these rows go into more than {limit} partitions, and each has a file of its own \
+                 open while they are written. Write them in smaller pieces, or raise \
+                 `max_partitions` if that many partitions is intended."
+            )));
+        }
+        Ok(parts.into_iter().map(|(k, rows)| (Some(k), rows)).collect())
+    }
+
+    pub async fn write(&mut self, (key, rows): Piece) -> iceberg::Result<()> {
+        match (self, key) {
+            (Sink::Each { writer, .. }, Some(key)) => writer.write(key, rows).await,
+            (Sink::One(writer), _) => writer.write(rows).await,
+            (Sink::Each { .. }, None) => Err(iceberg::Error::new(
+                iceberg::ErrorKind::Unexpected,
+                "internal error: rows without a partition",
+            )),
+        }
+    }
+
+    pub async fn close(self) -> iceberg::Result<Vec<DataFile>> {
+        match self {
+            Sink::One(mut writer) => writer.close().await,
+            Sink::Each { writer, .. } => writer.close().await,
+        }
+    }
+}
+
+/// The rows that R has sent, as the table holds them.
+pub struct Incoming {
+    reader: RecordBatchStreamReader,
+    aligner: Aligner,
+}
+
+impl Incoming {
+    /// The schema is checked here, before any batch is read.
+    pub fn new(stream_addr: &str, schema: SchemaRef, settings: &Settings) -> RResult<Self> {
+        let aligner = Aligner::new(schema, settings.lossy, settings.from_r)?;
+        let reader = import_reader(stream_addr)?;
+        aligner.check_columns(reader.schema().as_ref(), true)?;
+        Ok(Self { reader, aligner })
+    }
+
+    /// Rows that need not have every column of `schema`.
+    pub fn in_part(stream_addr: &str, schema: &Schema, settings: &Settings) -> RResult<Self> {
+        let align = |schema: Schema| Aligner::new(schema.into(), settings.lossy, settings.from_r);
+        let reader = import_reader(stream_addr)?;
+        let columns = reader.schema();
+        align(schema.clone())?.check_columns(&columns, false)?;
+        let fields = schema.as_struct().fields().iter();
+        let fields = fields.filter(|field| columns.index_of(&field.name).is_ok());
+        let schema = Schema::builder().with_fields(fields.cloned()).build();
+        let schema = schema.map_err(|e| ctx("could not read the columns of the data", e))?;
+        Ok(Self {
+            reader,
+            aligner: align(schema)?,
+        })
+    }
+
+    /// The batches, and whether each is all that came at once.
+    pub fn batches(&mut self) -> impl Iterator<Item = RResult<(RecordBatch, bool)>> {
+        let Self { reader, aligner } = self;
+        let pieces = reader.flat_map(|batch| match batch {
+            Ok(batch) => {
+                let pieces = halve_large(batch, i32::MAX.into());
+                let whole = pieces.len() == 1;
+                pieces.into_iter().map(|b| Ok((b, whole))).collect()
+            }
+            Err(e) => vec![Err(e)],
+        });
+        pieces.filter_map(|piece| {
+            let piece =
+                piece.and_then(|(b, whole)| Ok((count_from_zero(b, i32::MAX.into())?, whole)));
+            match piece {
+                Ok((batch, _)) if batch.num_rows() == 0 => None,
+                Ok((batch, whole)) => Some(aligner.align(&batch).map(|batch| (batch, whole))),
+                Err(e) => Some(Err(ctx("could not read the data from R", e))),
+            }
+        })
+    }
+}
+
+/// The columns that the rows from R bring to the table, which join it in the same commit, and
+/// the schema of the rows with them.
+pub struct Joining {
+    pub new: Vec<NestedFieldRef>,
+    pub schema: SchemaRef,
+}
+
+impl Joining {
+    /// `addr` is that of an Arrow schema with the new columns, if there are any. Their field
+    /// ids come from the table as it is `now`.
+    pub fn new(tbl: &RTable, now: &Table, addr: Nullable<String>) -> RResult<Self> {
+        let metadata = tbl.metadata();
+        let schema = metadata.current_schema().clone();
+        let new = match addr {
+            NotNull(addr) => new_columns(&addr, "{}", metadata.format_version())?,
+            Null => Vec::new(),
+        };
+        let schema = if new.is_empty() {
+            schema
+        } else {
+            with_new_columns(&schema, &new, now.metadata())?.into()
+        };
+        Ok(Self { new, schema })
+    }
+
+    /// Add the columns to the table in `tx`.
+    pub fn apply(
+        &self,
+        tx: iceberg::transaction::Transaction,
+    ) -> iceberg::Result<iceberg::transaction::Transaction> {
+        if self.new.is_empty() {
+            return Ok(tx);
+        }
+        let (new, schema) = (self.new.clone(), self.schema.clone());
+        action(move |table| join(table, &new, &schema)).apply(tx)
+    }
+}
+
+/// Append the rows of a stream.
+///
+/// `new_columns_addr` is the schema of columns that the data has and the table did not when it
+/// was opened. They join it in the same commit. The other columns are those of `tbl`, as in
+/// any append: what another writer has added since is missing in these rows. Nothing is
+/// committed, and nothing returned, if there are no rows.
+#[extendr]
+fn rs_table_append(
+    tbl: ExternalPtr<RTable>,
+    stream_addr: &str,
+    new_columns_addr: Nullable<String>,
+    settings: &str,
+) -> RResult<Nullable<ExternalPtr<RTable>>> {
+    let settings: Settings = crate::table::parse_json(settings, "settings of the append")?;
+    check_writable(&tbl, &settings, "append to")?;
+    let now = same_table(&tbl, "could not append")?;
+    let joining = Joining::new(&tbl, &now, new_columns_addr)?;
+    let mut rows = Incoming::new(stream_addr, joining.schema.clone(), &settings)?;
+    let written = Written::new(tbl.table.file_io().clone());
+    let output = Output::new(&tbl.table, joining.schema.clone(), &settings, &written)?;
+
+    let data_files = match write_all(rows.batches(), &output, &tbl.table, &settings) {
         // Committing an empty snapshot would add a row to the table's history
         // that says nothing happened. Leave the table untouched instead; the R
         // side reports this.
-        Ok(None) => return Ok(Null),
+        Ok(files) if files.is_empty() => return Ok(Null),
+        Ok(files) => files,
         Err(e) => return Err(written.remove(e)),
     };
-
-    let snapshot_properties: HashMap<String, String> =
-        property_keys.into_iter().zip(property_values).collect();
 
     commit(
         &tbl,
         "could not commit the append",
         Some(&written),
         |mut tx| {
-            if !new.is_empty() {
-                tx = action(move |table| join(table, &new, &iceberg_schema)).apply(tx)?;
-            }
-            let mut append = tx.fast_append().add_data_files(data_files);
-            if !snapshot_properties.is_empty() {
-                append = append.set_snapshot_properties(snapshot_properties);
+            tx = joining.apply(tx)?;
+            let mut append = tx
+                .fast_append()
+                .add_data_files(data_files)
+                .set_snapshot_properties(settings.properties);
+            if let Some(branch) = settings.branch {
+                append = append.to_branch(branch);
             }
             append.apply(tx)
         },
@@ -356,146 +587,58 @@ fn rs_table_append(
     .map(NotNull)
 }
 
-/// What the rows are written into, as the table's metadata has it.
-struct Into {
-    schema: SchemaRef,
-    spec: PartitionSpecRef,
-    /// The order to put the rows in, if they are all here at once and the table has one.
-    order: Option<SortOrderRef>,
-    max_partitions: usize,
-}
-
-/// Read every batch, align it, route it to its partition and write it.
+/// Write batches as data files of `table`, each row into its partition. No rows make no file.
 ///
-/// `Ok(None)` when the stream held no rows, in which case nothing was written.
-///
-/// The files say that they are in the table's sort order only if all rows were sorted
-/// together: engines may take a file's word for it.
+/// A data frame's rows are put in the table's sort order first. The files say that they are
+/// in it only if all rows were sorted together.
 ///
 /// Asks for an interrupt between the pieces it writes: each is quicker than the
 /// time after which `block_on()` looks for one, so an append that took a minute
 /// could not be stopped.
-fn write_all<L: LocationGenerator>(
-    reader: &mut arrow::ffi_stream::RecordBatchStreamReader,
-    builder: DataFileWriterBuilder<ParquetWriterBuilder, L, DefaultFileNameGenerator>,
-    into: &Into,
-    aligner: &mut Aligner,
-) -> RResult<Option<Vec<DataFile>>> {
+pub fn write_all(
+    batches: impl Iterator<Item = RResult<(RecordBatch, bool)>>,
+    output: &Output,
+    table: &Table,
+    settings: &Settings,
+) -> RResult<Vec<DataFile>> {
     let write_err = |e| ctx("could not write the data files", e);
-    let interrupted = || check_interrupt().map_err(|e| ctx("could not append", e));
-    let Into { schema, spec, .. } = into;
+    let interrupted = || check_interrupt().map_err(|e| ctx("could not write", e));
+    let metadata = table.metadata();
+    let order: Option<&SortOrderRef> =
+        Some(metadata.default_sort_order()).filter(|order| settings.from_r && !order.is_unsorted());
     let mut sink = None;
-    let mut builder = Some(builder);
 
-    let pieces = reader.by_ref().flat_map(|batch| match batch {
-        Ok(batch) => {
-            let pieces = halve_large(batch, i32::MAX.into());
-            let whole = pieces.len() == 1;
-            pieces.into_iter().map(|b| Ok((b, whole))).collect()
-        }
-        Err(e) => vec![Err(e)],
-    });
-    for piece in pieces {
-        let (batch, whole) = piece
-            .and_then(|(b, whole)| Ok((count_from_zero(b, i32::MAX.into())?, whole)))
-            .map_err(|e| ctx("could not read the data from R", e))?;
-        if batch.num_rows() == 0 {
-            continue;
-        }
-        let mut batch = aligner.align(&batch)?;
+    for batch in batches {
+        let (mut batch, whole) = batch?;
         let mut in_order = None;
-        if let Some(order) = &into.order
+        if let Some(order) = order
             && let Some(sorted) = sort_batch(&batch, order)?
         {
             batch = sorted;
-            in_order = whole.then_some(order);
+            in_order = whole.then_some(order.as_ref());
         }
-
-        // Built on the first non-empty batch, so an empty append opens no file.
-        if sink.is_none() {
-            let mut b = builder.take().expect("builder is consumed once");
-            if let Some(order) = in_order {
-                b = b
-                    .with_sort_order(order)
-                    .map_err(|e| ctx("could not write the data files", e))?;
+        // Built with the first rows, so that none open no file.
+        let sink = match &mut sink {
+            Some(sink) => sink,
+            None => {
+                let spec = metadata.default_partition_spec();
+                let new = output.partitions(spec, in_order, settings.max_partitions);
+                sink.insert(block_on(new).map_err(write_err)?)
             }
-            sink = Some(if spec.is_unpartitioned() {
-                // A table that was partitioned once has a spec of its own, with no
-                // fields left or, in format version 1, only `void` ones. Its files
-                // must name that spec and give each such field a null, or the
-                // commit is refused.
-                let key = (spec.spec_id() != 0 || !spec.fields().is_empty()).then(|| {
-                    let nulls = Struct::from_iter(spec.fields().iter().map(|_| None));
-                    PartitionKey::new(spec.as_ref().clone(), schema.clone(), nulls)
-                });
-                Sink::Plain(block_on(b.build(key)).map_err(write_err)?)
-            } else {
-                let splitter = RecordBatchPartitionSplitter::try_new_with_computed_values(
-                    schema.clone(),
-                    spec.clone(),
-                )
-                .map_err(|e| ctx("could not compute the table's partition values", e))?;
-                Sink::Partitioned {
-                    splitter,
-                    writer: FanoutWriter::new(b),
-                    open: HashSet::new(),
-                    limit: into.max_partitions,
-                }
-            });
-        }
-
-        match sink.as_mut().expect("sink was just built") {
-            // One block_on per slice of rows rather than one around the whole
-            // write: the timeout in block_on bounds a single call, so wrapped
-            // around everything it bounded the whole upload. A slice is a view,
-            // not a copy, and Parquet row groups are sized by the writer rather
-            // than by the calls it receives, so the files come out the same.
-            Sink::Plain(writer) => {
-                let mut offset = 0;
-                while offset < batch.num_rows() {
-                    interrupted()?;
-                    let len = WRITE_SLICE_ROWS.min(batch.num_rows() - offset);
-                    block_on(writer.write(batch.slice(offset, len))).map_err(write_err)?;
-                    offset += len;
-                }
-            }
-            Sink::Partitioned {
-                splitter,
-                writer,
-                open,
-                limit,
-            } => {
-                let parts = splitter
-                    .split(&batch)
-                    .map_err(|e| ctx("could not compute the table's partition values", e))?;
-                for (key, part) in parts {
-                    interrupted()?;
-                    let path = key.to_path();
-                    if !open.contains(&path) {
-                        if open.len() >= *limit {
-                            return Err(RError::new(format!(
-                                "this append would write to more than {limit} partitions at \
-                                 once, each with its own open file. Append the data in \
-                                 smaller pieces, or raise `max_partitions` if that many \
-                                 partitions is intended."
-                            )));
-                        }
-                        open.insert(path);
-                    }
-                    block_on(writer.write(key, part)).map_err(write_err)?;
-                }
-            }
+        };
+        for piece in sink.pieces(&batch)? {
+            interrupted()?;
+            block_on(sink.write(piece)).map_err(write_err)?;
         }
     }
 
     let files = match sink {
-        None => return Ok(None),
-        Some(Sink::Plain(mut writer)) => block_on(writer.close()).map_err(write_err)?,
-        Some(Sink::Partitioned { writer, .. }) => block_on(writer.close()).map_err(write_err)?,
+        Some(sink) => block_on(sink.close()).map_err(write_err)?,
+        None => Vec::new(),
     };
     // The last moment at which stopping means that nothing has happened.
     interrupted()?;
-    Ok(Some(files))
+    Ok(files)
 }
 
 /// A batch cut in halves until no column has more in it than `most`.

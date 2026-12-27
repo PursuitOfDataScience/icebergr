@@ -2,16 +2,17 @@
 % Please edit documentation in R/write.R
 \name{icebergr_write}
 \alias{icebergr_write}
-\title{Create a table, append to one, or both}
+\title{Write rows to a table, creating it if there is none}
 \usage{
 icebergr_write(
   catalog,
   table,
   data,
-  mode = c("auto", "create", "append"),
+  mode = c("auto", "create", "append", "overwrite"),
   ...,
   compression = NULL,
   snapshot_properties = NULL,
+  max_partitions = 1000L,
   evolve = FALSE,
   cast = c("exact", "lossy")
 )
@@ -27,15 +28,17 @@ created.}
 
 \item{mode}{\code{"auto"} (the default) creates the table when it does not exist
 and appends either way; \code{"create"} requires that it does not exist yet;
-\code{"append"} requires that it does.}
+\code{"append"} requires that it does; \code{"overwrite"} creates it as well, and
+replaces every row of a table that exists, as \code{\link[=icebergr_overwrite]{icebergr_overwrite()}} does.}
 
 \item{...}{Passed to \code{\link[=icebergr_create_table]{icebergr_create_table()}} when the table is created:
 \code{partition_by}, \code{sort_by}, \code{properties}, \code{types}, \code{required}, \code{doc},
 \code{format_version} and \code{location}. Ignored, with a warning, when it already
 exists.}
 
-\item{compression, snapshot_properties, evolve, cast}{Passed to \code{\link[=icebergr_append]{icebergr_append()}}
-as \code{compression}, \code{properties}, \code{evolve} and \code{cast}.}
+\item{compression, snapshot_properties, max_partitions, evolve, cast}{Passed to
+\code{\link[=icebergr_append]{icebergr_append()}} or \code{\link[=icebergr_overwrite]{icebergr_overwrite()}} as \code{compression}, \code{properties},
+\code{max_partitions}, \code{evolve} and \code{cast}.}
 }
 \value{
 An \code{icebergr_table} handle that sees the new rows.
@@ -48,6 +51,9 @@ table is created from \code{data} when it does not exist, and \code{data} is app
 Creating the table and adding the rows are two commits. If the rows cannot be added, the
 table is dropped again, so that a failed call leaves no empty table. It stays only if
 nobody can say whether they were added; see \link{icebergr_errors}.
+
+\code{mode = "overwrite"} leaves the table with the rows of \code{data} and no others, also if another
+writer adds some while it runs. The snapshots before still have the old ones.
 }
 \examples{
 warehouse <- tempfile("warehouse")
@@ -58,5 +64,10 @@ tbl <- icebergr_write(catalog, "db.events", data.frame(id = 1:3, day = Sys.Date(
   partition_by = "day"
 )
 tbl <- icebergr_write(catalog, "db.events", data.frame(id = 4:5, day = Sys.Date()))
+icebergr_count(tbl)
+
+tbl <- icebergr_write(catalog, "db.events", data.frame(id = 6L, day = Sys.Date()),
+  mode = "overwrite"
+)
 icebergr_count(tbl)
 }

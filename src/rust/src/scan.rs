@@ -86,7 +86,7 @@ fn positive(n: Option<i32>) -> Option<usize> {
 
 /// How the planned files are read: batch size, pruning inside a file, and how
 /// many files are open at once.
-fn reader_options(
+pub fn reader_options(
     batch_size: usize,
     row_group_filtering: bool,
     row_selection: bool,
@@ -110,7 +110,7 @@ fn reader_options(
 /// remain for a table whose rows are large, where so many would take much memory, and for
 /// one of which that is not known. A `limit` that is known to be met by the first rows
 /// needs no larger batch than that.
-fn usual_batch_size(tbl: &RTable, at: &ReadAt, limit: Option<usize>) -> usize {
+pub fn usual_batch_size(tbl: &RTable, at: &ReadAt, limit: Option<usize>) -> usize {
     const ROWS: usize = 8192;
     const LARGE_ROW: f64 = 4096.0;
     let metadata = tbl.metadata();

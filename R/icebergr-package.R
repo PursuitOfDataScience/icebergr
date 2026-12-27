@@ -2,7 +2,7 @@
 #' A native Apache Iceberg client for R. Rather than reaching Iceberg through a
 #' query engine such as DuckDB, icebergr talks to it directly, through
 #' `iceberg-rust`, and hands you the table itself: its snapshots, its schema as of
-#' each of them, its scan plan, and appends that commit new snapshots.
+#' each of them, its scan plan, and changes that commit new snapshots.
 #'
 #' @section Getting started:
 #' Connect to a catalog with [icebergr_catalog()], open a table with
@@ -14,12 +14,11 @@
 #' `directory` catalog for local and shared-filesystem warehouses), schema,
 #' partition, sort order, reference and file inspection, reads with predicate
 #' and projection pushdown, snapshot and branch time travel, Arrow streams out,
-#' partitioned appends that honour the table's write properties, and
-#' metadata-only maintenance: properties, columns, partitioning, tags, branches,
-#' rollback, snapshot expiry, format upgrades and sort orders. Overwrites,
-#' row-level deletes and MERGE need transaction actions `iceberg-rust` does not
-#' have yet. [icebergr_spec_support()] reports the full matrix for your specific
-#' build.
+#' partitioned appends, deletes, overwrites and upserts that honour the table's
+#' write properties, and metadata-only maintenance: properties, columns,
+#' partitioning, tags, branches, rollback, snapshot expiry, format upgrades and
+#' sort orders. [icebergr_spec_support()] reports the full matrix for your
+#' specific build.
 #'
 #' @section Credentials:
 #' Credentials are read from environment variables and are never accepted as

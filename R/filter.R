@@ -516,7 +516,7 @@ json_number <- function(x) {
 #' A date, a time and a number that JSON has no way to write go as `{"days": "20454.5"}`,
 #' with what they are in the key.
 #' @noRd
-json_scalar <- function(v, call = rlang::caller_env()) {
+json_scalar <- function(v, call = user_call()) {
   tagged <- function(tag, text) paste0('{"', tag, '":"', text, '"}')
   # Bytes, for a binary, fixed or uuid column: a raw vector is one value.
   if (is.raw(v)) {

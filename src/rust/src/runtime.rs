@@ -8,10 +8,14 @@
 //! we never re-enter.
 
 use std::future::Future;
-use std::sync::OnceLock;
+use std::pin::pin;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use futures::future::{Either, select};
 use tokio::runtime::{Builder, Runtime as TokioRuntime};
+use tokio::sync::Notify;
+use tokio::task::JoinSet;
 
 /// The runtime, and the id of the process that started it.
 ///
@@ -290,6 +294,78 @@ pub fn block_on<T>(fut: impl Future<Output = iceberg::Result<T>>) -> Result<T, F
     Ok(wait(fut)??)
 }
 
+/// How a job of `run_all()` says that it is getting on.
+#[derive(Clone)]
+pub struct Progress(Arc<Notify>);
+
+impl Progress {
+    pub fn made(&self) {
+        self.0.notify_one();
+    }
+}
+
+/// How many jobs run at the same time. Each may be writing a file, of which the Parquet writer
+/// keeps the last hundred megabytes or so.
+const AT_ONCE: usize = 4;
+
+/// Run `job` on each item, on the runtime's threads and a few at the same time, and return
+/// what they return, in the order of the items.
+///
+/// The time limit is for the time between two signs of progress. When one job fails, or the
+/// wait ends early, the others are stopped, and none of them does anything any more once this
+/// returns: the files they wrote can be deleted then.
+pub fn run_all<T, R, F>(items: Vec<T>, job: impl Fn(T, Progress) -> F) -> Result<Vec<R>, Failed>
+where
+    F: Future<Output = iceberg::Result<R>> + Send + 'static,
+    R: Send + 'static,
+{
+    let threads = tokio_runtime()?.handle();
+    let progress = Progress(Arc::default());
+    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
+    let mut waiting = items.into_iter().enumerate();
+    let mut running = JoinSet::new();
+    let ended = loop {
+        while running.len() < AT_ONCE
+            && let Some((i, item)) = waiting.next()
+        {
+            let job = job(item, progress.clone());
+            running.spawn_on(async move { (i, job.await) }, threads);
+        }
+        // Each step may be quicker than the time after which `wait()` looks for an interrupt.
+        if let Err(stopped) = check_interrupt() {
+            break Err(stopped.into());
+        }
+        let step = wait(async {
+            let (done, news) = (pin!(running.join_next()), pin!(progress.0.notified()));
+            match select(done, news).await {
+                Either::Left((done, _)) => Some(done),
+                Either::Right(_) => None,
+            }
+        });
+        match step {
+            Ok(None) => {}
+            Ok(Some(None)) => break Ok(()),
+            Ok(Some(Some(Ok((i, Ok(result)))))) => results[i] = Some(result),
+            Ok(Some(Some(Ok((_, Err(e)))))) => break Err(e.into()),
+            Ok(Some(Some(Err(e)))) => break Err(internal(e.to_string()).into()),
+            Err(stopped) => break Err(stopped.into()),
+        }
+    };
+    if let Err(e) = ended {
+        let _ = wait_for(running.shutdown(), None);
+        return Err(e);
+    }
+    let results: Option<Vec<R>> = results.into_iter().collect();
+    results.ok_or_else(|| internal("a job has no result".to_string()).into())
+}
+
+fn internal(what: String) -> iceberg::Error {
+    iceberg::Error::new(
+        iceberg::ErrorKind::Unexpected,
+        format!("internal error: {what}"),
+    )
+}
+
 /// The iceberg-rust runtime handle wrapping our runtime.
 ///
 /// Passed explicitly to every catalog builder. `Runtime::current()` would
@@ -381,6 +457,68 @@ mod tests {
                 "resumed"
             });
             assert_eq!(out, Ok("resumed"));
+        });
+    }
+
+    #[test]
+    fn jobs_run_together_and_their_results_keep_the_order() {
+        serialised(|| {
+            let job = |n: u64, progress: Progress| async move {
+                // The later ones are done first.
+                tokio::time::sleep(Duration::from_millis(60 - n * 5)).await;
+                progress.made();
+                Ok(n * 2)
+            };
+            let doubled = run_all((0..10).collect(), job).unwrap();
+            assert_eq!(doubled, (0..10).map(|n| n * 2).collect::<Vec<_>>());
+            assert_eq!(run_all(Vec::new(), job).unwrap(), Vec::<u64>::new());
+        });
+    }
+
+    #[test]
+    fn no_job_goes_on_after_one_has_failed() {
+        serialised(|| {
+            let steps = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let failed = run_all((0..20).collect(), |n: u64, _| {
+                let steps = steps.clone();
+                async move {
+                    if n == 2 {
+                        return Err(internal("third".to_string()));
+                    }
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                        steps.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+            });
+            let failed: Result<Vec<()>, Failed> = failed;
+            assert!(failed.unwrap_err().to_string().contains("third"));
+            let then = steps.load(std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(steps.load(std::sync::atomic::Ordering::SeqCst), then);
+        });
+    }
+
+    #[test]
+    fn the_limit_for_jobs_is_the_time_without_progress() {
+        serialised(|| {
+            temp_env_var("ICEBERGR_TIMEOUT_SECONDS", "1", || {
+                let job = |reports: bool, progress: Progress| async move {
+                    for _ in 0..15 {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        if reports {
+                            progress.made();
+                        }
+                    }
+                    Ok(())
+                };
+                assert!(run_all(vec![true], job).is_ok());
+                let stopped = run_all(vec![false], job);
+                assert!(matches!(
+                    stopped,
+                    Err(Failed::Stopped(Stopped::TimedOut(1)))
+                ));
+            });
         });
     }
 

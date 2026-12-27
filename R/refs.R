@@ -110,6 +110,54 @@ icebergr_drop_ref <- function(tbl, name) {
   committed(tbl, rs_drop_ref(tbl$ptr, name))
 }
 
+#' Bring a branch up to date with another
+#'
+#' Moves a branch to where another branch or a tag is, so that it has what that one has. This
+#' is how rows are published that were written to a branch and checked there: whoever reads the
+#' table sees all of them or none, and never rows that failed the check.
+#'
+#' @param tbl An `icebergr_table` from [icebergr_table()].
+#' @param name The branch to move, such as `"main"`, which is the table's current state.
+#' @param to The branch or tag to move it to.
+#'
+#' @return An updated `icebergr_table` handle. The handle passed in is
+#'   unchanged, so reassign it.
+#'
+#' @details
+#' Only a branch that has nothing of its own can be moved forward. If `main` has changed since
+#' the other branch was made from it, that change would be lost, so it is an error of class
+#' `icebergr_concurrent_commit`. Make a new branch from `main` as it is then, and write the rows
+#' to that.
+#'
+#' No file is read or written, however much is published. The other branch stays;
+#' [icebergr_drop_ref()] drops it.
+#'
+#' A branch has rows of its own and not columns: those that an append with `evolve = TRUE` or
+#' [icebergr_update_schema()] adds are in the whole table at once.
+#'
+#' @seealso `branch` in [icebergr_append()], [icebergr_overwrite()], [icebergr_upsert()] and
+#'   [icebergr_delete()], and `ref` in [icebergr_scan()].
+#'
+#' @examples
+#' tbl <- icebergr_example_table(rows = 10)
+#' new_rows <- icebergr_collect(icebergr_scan(tbl, limit = 5))
+#'
+#' # Write, check, publish.
+#' tbl <- icebergr_create_branch(tbl, "audit")
+#' tbl <- icebergr_append(tbl, new_rows, branch = "audit")
+#' stopifnot(icebergr_count(icebergr_scan(tbl, ref = "audit", filter = is.na(id))) == 0)
+#' icebergr_count(tbl)
+#' tbl <- icebergr_fast_forward(tbl, "main", to = "audit")
+#' icebergr_count(tbl)
+#' tbl <- icebergr_drop_ref(tbl, "audit")
+#' @export
+icebergr_fast_forward <- function(tbl, name, to) {
+  tbl <- live_table(tbl)
+  check_ref_name(name)
+  check_ref_name(to, "to")
+  committed(tbl, rs_fast_forward(tbl$ptr, name, to))
+}
+
 #' Go back to an earlier state of a table
 #'
 #' Makes an earlier snapshot the table's current one. Everything that reads the table then
@@ -160,10 +208,10 @@ icebergr_rollback <- function(tbl, snapshot_id = NULL, as_of = NULL, any = FALSE
 }
 
 #' @noRd
-check_ref_name <- function(name, call = rlang::caller_env()) {
-  check_string(name, "name", allow_null = FALSE, call = call)
+check_ref_name <- function(name, arg = "name", call = rlang::caller_env()) {
+  check_string(name, arg, allow_null = FALSE, call = call)
   if (!nzchar(trimws(name))) {
-    abort("`name` must not be empty.", call = call)
+    abort(paste0("`", arg, "` must not be empty."), call = call)
   }
 }
 

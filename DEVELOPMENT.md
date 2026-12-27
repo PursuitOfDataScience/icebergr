@@ -187,7 +187,7 @@ an environment variable says where that program is. The `engines` job in
 
 | Test file | What it checks | Needs |
 | --- | --- | --- |
-| `test-engines.R` | icebergr reads and appends to tables of every shape that Spark and PyIceberg write | `ICEBERGR_TEST_ENGINES`, the directory that `tests/engines/pyiceberg_tables.py` and `spark_tables.py` filled |
+| `test-engines.R` | icebergr reads tables of every shape that Spark and PyIceberg write, and changes their rows | `ICEBERGR_TEST_ENGINES`, the directory that `tests/engines/pyiceberg_tables.py` and `spark_tables.py` filled |
 | `test-engines-read.R` | DuckDB, PyIceberg and Spark read what icebergr wrote | `ICEBERGR_TEST_PYTHON` and `ICEBERGR_TEST_SPARK_JAR` |
 | `test-rest-server.R` | Apache's own REST server takes every change | `ICEBERGR_TEST_REST_URI`, with a warehouse on this computer |
 | `test-object-storage.R` | S3 and Glue, on a server such as moto | `ICEBERGR_TEST_S3_ENDPOINT`, with a bucket called `icebergr`, and a build with `glue` |
@@ -260,6 +260,10 @@ as soon as upstream has it.
 | `3eb62697` | Removes two functions that the commits above leave unused | |
 | `29b3a20d` | Reads a file with very long values in smaller batches, where a batch would hold more text than its offsets can address | |
 | `6419aa7d` | Adds a transaction action for updates that the caller makes, so that a change of the columns and the rows that need it are one commit | |
+| `0680f68d` | Appends and overwrites can commit to a branch other than `main` | |
+| `851f5570` | An overwrite can remove the delete files that apply to no other data file | |
+| `f19dfa88` | An action of the caller's can look at the table of each attempt, and refuse the commit if the files it was worked out from have changed | |
+| `5eaf37fb` | A file of a scan says whether all of its rows match the filter by its partition alone, and can be read with other columns or without the filter | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`

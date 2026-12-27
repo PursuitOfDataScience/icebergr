@@ -320,6 +320,21 @@ fn compare(op: Cmp, col: &str, value: &Json, schema: &Schema, cs: bool) -> RResu
     Ok(Truth::new(t.and(guard.clone()), f.and(guard)))
 }
 
+/// The rows where `col`, a column of type `ty`, lies between two values of that type.
+pub fn between(col: &str, ty: &PrimitiveType, (low, high): (Datum, Datum)) -> Predicate {
+    let r = Reference::new(col);
+    let side = |op: Cmp, d: Datum| {
+        if is_float(ty) {
+            float_compare(op, &r, &d, ty)
+        } else {
+            op.apply(r.clone(), d)
+        }
+    };
+    side(Cmp::Gte, low)
+        .and(side(Cmp::Lte, high))
+        .and(comparable(&r, ty))
+}
+
 /// `is.na(col)`, which R makes TRUE for NaN as well as for a missing value.
 fn missing(col: &str, schema: &Schema, cs: bool) -> RResult<Truth> {
     let (r, ty) = reference(col, schema, cs)?;

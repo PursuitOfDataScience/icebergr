@@ -18,8 +18,10 @@ A tibble of snapshots, oldest first, with columns:
 \item{\code{timestamp}}{\code{POSIXct} in UTC, when the snapshot was committed.}
 \item{\code{operation}}{\code{"append"}, \code{"overwrite"}, \code{"replace"} or \code{"delete"}.}
 \item{\code{schema_id}}{Integer, the schema in force for that snapshot.}
-\item{\code{added_records}, \code{total_records}}{Numeric, from the snapshot
-summary, \code{NA} when the writer did not record them.}
+\item{\code{added_records}, \code{deleted_records}, \code{total_records}}{Numeric, from the
+snapshot summary, \code{NA} when the writer did not record them. Data files are never
+changed, only replaced: a delete that takes some rows out of a file counts all the
+rows of that file as deleted, and those that stay as added.}
 \item{\code{summary}}{The full snapshot summary as a JSON string.}
 \item{\code{manifest_list}}{Path to the snapshot's manifest list.}
 }
@@ -52,7 +54,7 @@ misled by either; any id listed here can still be read directly with
 tbl <- icebergr_example_table(rows = 10)
 
 history <- icebergr_snapshots(tbl)
-history[, c("snapshot_id", "operation", "added_records", "total_records")]
+history[, c("snapshot_id", "operation", "added_records", "deleted_records", "total_records")]
 
 # Read the table as it was at its first snapshot.
 icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]]))

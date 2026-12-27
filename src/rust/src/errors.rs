@@ -551,7 +551,7 @@ const ADVICE: &[(&str, &str)] = &[
     (
         "Partition value is not compatible",
         "Another writer has dropped a column that the rows were partitioned by when the table was \
-         opened. Nothing was added. Open the table again, with icebergr_reload(), and append to \
+         opened. Nothing was changed. Open the table again, with icebergr_reload(), and write to \
          that.",
     ),
     (

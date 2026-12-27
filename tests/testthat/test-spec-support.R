@@ -31,8 +31,6 @@ test_that("the things this version deliberately omits are marked unsupported", {
   features <- icebergr_spec_support()$features
   unsupported <- features$feature[isFALSE_vec(features$supported)]
 
-  expect_true("MERGE / upsert" %in% unsupported)
-  expect_true("Row-level deletes (write)" %in% unsupported)
   expect_true("Compaction / maintenance" %in% unsupported)
   expect_true("Orphan file removal" %in% unsupported)
   # Not our omission, but upstream's, and worth stating plainly.
@@ -45,28 +43,14 @@ test_that("an upstream gap is not reported as our scope choice", {
   reason_for <- function(name) features$reason[features$feature == name]
 
   # These are the matrix's whole purpose: a user deciding whether to wait for the
-  # next icebergr or to reach for another engine needs to know which gap is
-  # whose. Overwrite was filed under "Out of scope for icebergr 0.1.0", but
-  # iceberg-rust 0.10 has no overwrite or rewrite transaction action at all --
-  # fast_append is the only way it can add files -- so waiting on us would not
-  # have helped.
-  expect_match(reason_for("Overwrite writes"), "iceberg-rust")
-  expect_match(reason_for("Compaction / maintenance"), "rewrite action")
-
-  # And the converse: orphan file removal is possible with what upstream has,
-  # so that one really is our scope.
-  #
-  # Matched on "this version of icebergr" rather than on a version number: a
-  # reason must name *us* as the owner of the gap without naming a version that
-  # cannot update itself.
+  # next icebergr or to reach for another engine needs to know which gap is whose.
+  expect_match(reason_for("Row limit pushdown"), "iceberg-rust")
   expect_match(reason_for("Orphan file removal"), "this version of icebergr")
+  gaps <- features$reason[isFALSE_vec(features$supported)]
+  gaps <- gaps[!grepl("Cargo feature", gaps)]
+  expect_match(gaps, "iceberg-rust|this version of icebergr")
+  # Without a version of our own, which would not update itself.
   expect_false(any(grepl("icebergr [0-9]+\\.[0-9]+", features$reason)))
-
-  # "Not implemented in iceberg-rust" was too blunt for the delete writes: the
-  # equality delete *writer* exists, and only the commit path is missing.
-  # Someone who found the writer would otherwise conclude we simply had not
-  # exposed it.
-  expect_match(reason_for("Row-level deletes (write)"), "transaction API")
 })
 
 test_that("the core reads and writes are marked supported", {
@@ -78,6 +62,9 @@ test_that("the core reads and writes are marked supported", {
   expect_true("Projection pushdown" %in% supported)
   expect_true("Snapshot time travel" %in% supported)
   expect_true("Append writes" %in% supported)
+  expect_true("Row-level deletes (write)" %in% supported)
+  expect_true("Overwrite writes" %in% supported)
+  expect_true("MERGE / upsert" %in% supported)
   expect_true("Append to a partitioned table" %in% supported)
   expect_true("Directory catalog" %in% supported)
   expect_true("Snapshot expiry" %in% supported)

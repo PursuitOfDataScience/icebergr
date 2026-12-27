@@ -110,22 +110,26 @@ reference:
   - summary.icebergr_table
 - title: Writing
   desc: >
-    Table and namespace creation, partitioned appends that honour the table's
-    own write properties, and registering a table another engine wrote. What
-    this version will not write, it refuses before anything reaches the
-    warehouse.
+    Create a table, add rows to it, and delete, replace or update the ones that
+    are there. Each of these is one commit, which happens whole or not at all, and
+    the state before it can still be read.
   contents:
   - icebergr_write
   - icebergr_append
+  - icebergr_overwrite
+  - icebergr_upsert
+  - icebergr_delete
   - icebergr_create_table
   - icebergr_register_table
 - title: Versions
   desc: >
-    Name a snapshot, so that an analysis can say which data it used, and go back
-    to an earlier state. `icebergr_scan()` reads any of them.
+    Name a snapshot, so that an analysis can say which data it used, go back to an
+    earlier state, and look at new rows on a branch before publishing them.
+    `icebergr_scan()` reads any of them.
   contents:
   - icebergr_create_tag
   - icebergr_create_branch
+  - icebergr_fast_forward
   - icebergr_drop_ref
   - icebergr_rollback
 - title: Maintaining

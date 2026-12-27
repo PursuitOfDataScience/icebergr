@@ -239,7 +239,7 @@ icebergr_partitions(sensors)
 
 A `directory` catalog keeps everything in the warehouse directory, so the same
 call in a new session finds the table again. `vignette("writing")` covers
-partitioning, maintenance and the rest.
+partitioning, deleting and updating rows, maintenance and the rest.
 
 ## Type fidelity
 
@@ -290,8 +290,8 @@ Six vignettes go deeper on one theme each:
 * `vignette("table-format")`: what Iceberg is, and what it fixes
 * `vignette("pushdown")`: how a filter prunes files and row groups
 * `vignette("time-travel")`: snapshots, timestamps, branches and expiry
-* `vignette("writing")`: partitioned appends, table maintenance, and what is
-  refused
+* `vignette("writing")`: partitioned appends, deletes, overwrites and upserts, and
+  table maintenance
 * `vignette("types")`: the R, Arrow and Iceberg type correspondence
 * `vignette("catalog-configuration")`: REST, AWS Glue, local and shared
   warehouses, object storage, and how credentials are handled

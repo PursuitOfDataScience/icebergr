@@ -25,9 +25,10 @@ show <- function(x) {
 
 Writing is where a table format earns its keep: a commit is a table-format
 operation, not a query [@icebergspec]. This package creates namespaces and
-tables, partitioned or not, appends to them, and maintains them: properties,
-columns, partitioning, tags and branches, snapshot expiry, sort order and format
-version. Everything it will not do, it refuses before writing anything.
+tables, partitioned or not, adds rows to them, deletes, replaces and updates
+rows, and maintains them: properties, columns, partitioning, tags and branches,
+snapshot expiry, sort order and format version. Everything it will not do, it
+refuses before writing anything.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -162,6 +163,57 @@ most of the work, and block compression on top of it buys less than it used to.
 `zstd`, Iceberg's default, is a reasonable choice for cold data; `snappy` decodes
 faster.
 
+## Changing rows
+
+`icebergr_delete()` deletes the rows for which a condition is `TRUE`. The condition
+can say what a scan's `filter` can, and a row for which it is `NA` stays:
+
+```{r}
+orders <- icebergr_delete(orders, item == "scale")
+```
+
+`icebergr_overwrite()` puts other rows in their place in the same commit, so nobody
+reads the table between the two. It replaces the rows that `where` names, every
+partition that the new rows are in, or, without either, the whole table:
+
+```{r}
+july <- data.frame(
+  id = 2:3, item = c("kettle", "mug"), amount = c("40.00", "9.00"),
+  day = as.Date(c("2026-07-01", "2026-07-02"))
+)
+orders <- icebergr_overwrite(orders, july, partitions = "dynamic")
+```
+
+`icebergr_upsert()` goes by a key. It updates the rows that the table has, adds the
+others, and leaves alone what is equal already, so a job that failed can simply run
+again:
+
+```{r}
+orders <- icebergr_upsert(orders, by = "id", data.frame(
+  id = 4:5, item = c("grinder", "scale"), amount = c("55.00", "15.00"),
+  day = as.Date(c("2026-08-01", "2026-08-02"))
+))
+```
+
+A column that the data does not have keeps its values. With `insert = FALSE` as well,
+that changes one column of the rows that are there:
+
+```{r}
+orders <- icebergr_upsert(orders, data.frame(id = 1L, amount = "8.50"),
+  by = "id", insert = FALSE
+)
+icebergr_collect(orders, decimal = "character")
+```
+
+A data file is never changed. One with rows that go is written again without them, and
+one in which every row goes, such as those of a whole partition, is taken out of the
+table unread. So it helps if a table is partitioned by what its rows are deleted or
+replaced by. The snapshots before still have the old rows, and `icebergr_rollback()`
+brings them back.
+
+A merge-on-read table, whose deleted rows another engine keeps in files of their own,
+can be changed as well.
+
 ## Commits are atomic, and optimistic
 
 An append writes its Parquet, writes new manifests, and then swaps the table
@@ -188,6 +240,35 @@ but parallel writers belong on a `directory` or REST catalog.
 For a reader, a scan never sees a partial append. That guarantee is the
 format's, not this package's, and it is the reason the Hive directory convention
 had to be replaced [@thusoo2009hive; @armbrust2021lakehouse].
+
+A delete, an overwrite or an upsert is worked out from the table as your handle has it.
+What others do elsewhere in the table in the meantime is kept. If they have changed the
+rows that yours is about, it was decided on rows that are no longer there, and is an
+error of class `icebergr_concurrent_commit`. With `conflict = "retry"` it is worked out
+again from the table as it is by then, which is what jobs that run side by side want.
+
+## Look at new rows before anybody else does
+
+Every function that writes rows can do so on a branch, which is the table with commits
+of its own. Nobody sees them who does not ask for the branch:
+
+```{r}
+orders <- icebergr_create_branch(orders, "load")
+orders <- icebergr_append(orders, branch = "load", data.frame(
+  id = 8:9, item = "strainer", amount = c("3.50", "-3.50"), day = as.Date("2026-08-03")
+))
+icebergr_count(icebergr_scan(orders, ref = "load", filter = amount < 0))
+orders <- icebergr_delete(orders, amount < 0, branch = "load")
+```
+
+`icebergr_fast_forward()` then publishes it, all at once and without writing the rows
+again:
+
+```{r}
+orders <- icebergr_fast_forward(orders, "main", to = "load")
+orders <- icebergr_drop_ref(orders, "load")
+icebergr_count(orders)
+```
 
 ## Maintaining a table
 
@@ -278,26 +359,15 @@ data, so one from an untrusted source reads whatever its author chose; pass
 
 ## What is refused, and why that is the design
 
-Several write operations are unavailable, and each fails before touching the
-warehouse:
+What icebergr cannot do to a table, it refuses before touching the warehouse:
 
 ```{r}
 features <- icebergr_spec_support()$features
-writes <- grepl("delete|merge|overwrite|compaction|orphan",
-  features$feature,
-  ignore.case = TRUE
-)
 features[
-  writes & !is.na(features$supported) & !features$supported,
-  c("feature", "reason")
+  grepl("compaction|orphan|v3", features$feature, ignore.case = TRUE),
+  c("feature", "supported", "reason")
 ]
 ```
-
-**Overwrites, row-level deletes and `MERGE`.** `fast_append` is the only way
-`iceberg-rust` 0.11 can add files to a table, and although it can write an
-equality delete file, it has no transaction action that commits one. Reading
-merge-on-read tables another engine wrote works: positional and equality deletes,
-and version 3 deletion vectors, are applied.
 
 That split, refusing loudly here while reading whatever anyone else wrote, is
 deliberate. A narrow surface that is correct is worth more than a broad one that

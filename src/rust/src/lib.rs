@@ -21,11 +21,13 @@ mod maintain;
 mod meta;
 mod predicate;
 mod refs;
+mod rewrite;
 mod runtime;
 mod scan;
 mod sort;
 mod storage;
 mod table;
+mod upsert;
 mod write;
 
 use extendr_api::prelude::*;
@@ -120,5 +122,7 @@ extendr_module! {
     use scan;
     use commit;
     use write;
+    use rewrite;
+    use upsert;
     use arrow_bridge;
 }

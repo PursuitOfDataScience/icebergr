@@ -446,6 +446,13 @@ pub fn same_table(tbl: &RTable, what: &str) -> RResult<Table> {
     block_on(careful.load_table(careful.ident)).map_err(|e| ctx(what, e))
 }
 
+/// The table as it is now, to make a change to it again.
+#[extendr]
+fn rs_same_table(tbl: ExternalPtr<RTable>) -> RResult<ExternalPtr<RTable>> {
+    let now = same_table(&tbl, "could not make the change again")?;
+    Ok(tbl.at(now))
+}
+
 /// Drop the table that was made for rows which could then not be added, if it is still as it
 /// was made. Returns whether it is there without them.
 #[extendr]
@@ -465,6 +472,7 @@ fn rs_undo_create(tbl: ExternalPtr<RTable>) -> bool {
 
 extendr_module! {
     mod commit;
+    fn rs_same_table;
     fn rs_undo_create;
 }
 

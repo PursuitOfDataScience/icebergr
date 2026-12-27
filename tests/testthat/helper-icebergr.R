@@ -280,13 +280,19 @@ local_offline_rest <- function(env = parent.frame()) {
 # `data` is what to append. An upgrade is a change only for a table in format 1, and a
 # rollback one for a table that has two snapshots.
 table_changes <- function(data) {
+  key <- names(data)[[1L]]
   list(
     append = function(tbl) icebergr_append(tbl, data),
     evolve = function(tbl) icebergr_append(tbl, cbind(data, more = 1L), evolve = TRUE),
+    delete = function(tbl) suppressMessages(icebergr_delete(tbl, TRUE)),
+    overwrite = function(tbl) suppressMessages(icebergr_overwrite(tbl, data)),
+    upsert = function(tbl) suppressMessages(icebergr_upsert(tbl, data, by = key)),
+    # Forward from the first snapshot, to where `main` is.
+    fast_forward = function(tbl) icebergr_fast_forward(tbl, "old", to = "main"),
     properties = function(tbl) icebergr_update_properties(tbl, set = c(owner = "me")),
     schema = function(tbl) icebergr_update_schema(tbl, add = data.frame(added = character())),
-    partitions = function(tbl) icebergr_update_partitions(tbl, add = names(data)[[1L]]),
-    sort_order = function(tbl) icebergr_update_sort_order(tbl, names(data)[[1L]]),
+    partitions = function(tbl) icebergr_update_partitions(tbl, add = key),
+    sort_order = function(tbl) icebergr_update_sort_order(tbl, key),
     tag = function(tbl) icebergr_create_tag(tbl, "mine"),
     rollback = function(tbl) icebergr_rollback(tbl, icebergr_snapshots(tbl)$snapshot_id[[1L]]),
     expire = function(tbl) icebergr_expire_snapshots(tbl, older_than = Sys.time(), retain_last = 1),
@@ -320,6 +326,13 @@ expect_all_changes_land <- function(catalog, name, open, args) {
     "  tbl <- icebergr_update_sort_order(tbl, if (i == 1) 'id' else mine('c'))",
     "  tbl <- icebergr_update_partitions(tbl, add = paste0('bucket(', 10 * w + i, ', id)'))",
     "  tbl <- icebergr_append(tbl, row(tbl, 10L * w + i))",
+    # Rows of its own, in files that the others write again as well.
+    "  own <- 1000L * w + i",
+    "  suppressMessages({",
+    "    tbl <- icebergr_upsert(tbl, data.frame(id = own + c(0L, 100L)), by = 'id', conflict = 'retry')",
+    "    tbl <- icebergr_delete(tbl, id == !!own, conflict = 'retry')",
+    "    tbl <- icebergr_overwrite(tbl, row(tbl, own + 200L), where = id == !!(own + 100L), conflict = 'retry')",
+    "  })",
     # Each process tags and expires only snapshots of its own. One that another process
     # has just expired cannot be tagged, and a tag that comes a moment before the
     # expiration goes with the snapshot, since a REST server has no check for that.
@@ -331,7 +344,9 @@ expect_all_changes_land <- function(catalog, name, open, args) {
   tbl <- icebergr_table(catalog, name)
   each <- as.vector(outer(1:4, 1:2, paste, sep = "_"))
   rows <- icebergr_collect(tbl)
-  testthat::expect_setequal(rows$id, c(0L, outer(10L * 1:4, 1:2, `+`), outer(100L * 1:4, 1:2, `+`)))
+  testthat::expect_equal(sort(rows$id), sort(c(
+    0L, outer(10L * 1:4, 1:2, `+`), outer(100L * 1:4, 1:2, `+`), outer(1000L * 1:4 + 200L, 1:2, `+`)
+  )))
   testthat::expect_true(all(paste0("p", each) %in% icebergr_properties(tbl)$name))
   testthat::expect_setequal(icebergr_schema(tbl)$name, c("id", paste0("c", each), paste0("e", each)))
   # A row and the column that came with it are the same commit.
@@ -341,8 +356,9 @@ expect_all_changes_land <- function(catalog, name, open, args) {
   }
   testthat::expect_setequal(icebergr_partitions(tbl)$transform, sprintf("bucket[%d]", outer(10L * 1:4, 1:2, `+`)))
   testthat::expect_true(all(paste0("t", each) %in% icebergr_refs(tbl)$name))
-  # The first one and two for each round, of which one was expired.
-  testthat::expect_equal(nrow(icebergr_snapshots(tbl)), 1L + 2L * 4L)
+  # The first one and five for each round, of which one was expired.
+  testthat::expect_equal(nrow(icebergr_snapshots(tbl)), 1L + 4L * 2L * 4L)
+  testthat::expect_equal(icebergr_check(tbl)$problem, character())
 }
 
 # Each of `filters` finds the rows of `tbl` that R finds in `data`, told apart by `key`.

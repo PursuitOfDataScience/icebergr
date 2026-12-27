@@ -126,7 +126,8 @@ test_that("a handle to a table that was dropped and created again writes nothing
     create <- function(data) {
       icebergr_append(icebergr_create_table(catalog, "db.t", data, format_version = 1), data)
     }
-    old <- icebergr_append(create(data.frame(a = 1L, b = 11L)), data.frame(a = 4L, b = 14L))
+    old <- icebergr_create_branch(create(data.frame(a = 1L, b = 11L)), "old")
+    old <- icebergr_append(old, data.frame(a = 4L, b = 14L))
     icebergr_drop_table(catalog, "db.t", purge = TRUE)
     new <- create(data.frame(b = 12L, a = 2L))
     files <- list.files(catalog$warehouse, recursive = TRUE)

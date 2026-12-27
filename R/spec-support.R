@@ -21,6 +21,10 @@ feature_matrix <- function() {
     "Metadata tables", TRUE, "Files with column statistics, manifests, references and the metadata log, read from the manifests without opening data files",
     "Append writes", TRUE, NA_character_,
     "Streaming appends", TRUE, "An Arrow stream is written batch by batch, and a failed append removes the files it wrote",
+    "Row-level deletes (write)", TRUE, "icebergr_delete() writes the files that have such rows again without them (copy on write), and writes no delete files",
+    "Overwrite writes", TRUE, "icebergr_overwrite() replaces all rows, those that a condition names, or the partitions of the new rows",
+    "MERGE / upsert", TRUE, "icebergr_upsert() updates the rows that have the same key, adds the others and leaves equal ones alone",
+    "Writes to a branch", TRUE, "branch = in every function that changes rows, and icebergr_fast_forward() to publish it",
     "Create table", TRUE, "With a partition spec, sort order, properties, Iceberg types R cannot infer, required columns and format version 1 or 2",
     "Partitioned table creation", TRUE, NA_character_,
     "Append to a partitioned table", TRUE, "Partition values come from iceberg-rust's transforms, which the package's tests check against the Iceberg specification's reference values",
@@ -60,10 +64,7 @@ feature_matrix <- function() {
     "Handles survive serialisation", TRUE, "A handle restored by readRDS() or sent to a parallel worker reconnects, reading credentials from that session's environment",
     "Hadoop/filesystem catalog", FALSE, "Not implemented in iceberg-rust; the directory catalog reads and writes Spark's Hadoop layout",
     "Row limit pushdown", FALSE, "iceberg-rust has no row limit in its scan API; limit is applied after the scan",
-    "Row-level deletes (write)", FALSE, "iceberg-rust 0.11 can write an equality delete file but its transaction API has no action that commits one, so there is no path to a snapshot",
-    "MERGE / upsert", FALSE, "Needs row-level deletes plus an overwrite, neither of which iceberg-rust 0.11 can commit",
-    "Overwrite writes", FALSE, "iceberg-rust 0.11 has no overwrite or rewrite transaction action; fast_append is the only way to add files",
-    "Compaction / maintenance", FALSE, "Compaction needs a rewrite action iceberg-rust 0.11 does not have",
+    "Compaction / maintenance", FALSE, "Not in this version of icebergr: small files stay as they are until another engine compacts them",
     "Table encryption", FALSE, "Not exposed by this version of icebergr",
     "Spec v1 tables", TRUE, NA_character_,
     "Spec v2 tables", TRUE, NA_character_,
@@ -105,7 +106,7 @@ feature_matrix <- function() {
 #'
 #' # Check a capability before relying on it.
 #' features <- support$features
-#' features[features$feature == "MERGE / upsert", ]
+#' features[features$feature == "Spec v3 tables", ]
 #' @export
 icebergr_spec_support <- function() {
   info <- build_info()

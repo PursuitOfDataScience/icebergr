@@ -30,10 +30,15 @@ committed <- function(tbl, commit, call = rlang::caller_env()) {
 # the table asks for, which iceberg-rust does within a commit too.
 #' @noRd
 commit_retries <- function(tbl) {
+  as.integer(min(commit_setting(tbl, "commit.retry.num-retries", 4), .Machine$integer.max))
+}
+
+# A number that the table's properties have for commits, or `default` if they have none.
+#' @noRd
+commit_setting <- function(tbl, name, default) {
   properties <- rs_table_properties(tbl$ptr)
-  times <- properties$value[match("commit.retry.num-retries", properties$name)]
-  times <- suppressWarnings(as.integer(times))
-  if (is.na(times)) 4L else max(times, 0L)
+  value <- suppressWarnings(as.numeric(properties$value[match(name, properties$name)]))
+  if (is.na(value)) default else max(value, 0)
 }
 
 # The local metadata directory and version of a handle's metadata file, or NULL

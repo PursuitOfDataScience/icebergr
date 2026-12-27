@@ -176,8 +176,9 @@ impl Aligner {
     /// Check the incoming columns against the table before any batch is read.
     ///
     /// Every check that depends only on the names is made here, so a typo or a stale
-    /// data frame is refused before a single file exists.
-    pub fn check_columns(&self, incoming: &ArrowSchema) -> RResult<()> {
+    /// data frame is refused before a single file exists. `all` is whether the data needs
+    /// every column of the table.
+    pub fn check_columns(&self, incoming: &ArrowSchema, all: bool) -> RResult<()> {
         // Columns are looked up by name, and a name lookup finds the first of two
         // columns that share one: `data.frame(a = 1, a = 2, check.names = FALSE)`
         // appended the first `a` and dropped the second without a word.
@@ -210,8 +211,8 @@ impl Aligner {
             return Err(RError::new(format!(
                 "the data has {} column(s) that the table does not: {}.\n\
                  Table columns are: {}.\n\
-                 To add them to the table first, use icebergr_update_schema(), or \
-                 icebergr_append(evolve = TRUE).",
+                 `evolve = TRUE` adds them to the table, and so does \
+                 icebergr_update_schema().",
                 unexpected.len(),
                 unexpected.join(", "),
                 expected.join(", ")
@@ -220,7 +221,7 @@ impl Aligner {
 
         // Every column has to be present, because guessing that an absent one
         // meant NA turns a mistyped name into a silent column of nulls.
-        for field in self.target.fields() {
+        for field in self.target.fields().iter().filter(|_| all) {
             if incoming.index_of(field.name()).is_err() {
                 return Err(RError::new(format!(
                     "the data is missing column {:?}, which the table has.\n\
@@ -457,7 +458,7 @@ fn cannot_hold(from: &ArrayRef, row: usize, ty: &str, path: &str) -> Misfit {
 }
 
 /// A value for a message, not longer than fits in one.
-fn show(from: &ArrayRef, row: usize) -> String {
+pub fn show(from: &ArrayRef, row: usize) -> String {
     const MOST: usize = 60;
     let text = match ArrayFormatter::try_new(from, &FormatOptions::default()) {
         Ok(formatter) => formatter.value(row).try_to_string().unwrap_or_default(),

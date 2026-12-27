@@ -46,6 +46,9 @@ def text(value):
         return value.strftime("%H:%M:%S.%f")
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value).hex()
+    if isinstance(value, list) and value and all(isinstance(v, tuple) for v in value):
+        # A map, as PyArrow has it.
+        value = dict(value)
     if isinstance(value, dict):
         return "{" + ", ".join(f"{k}: {text(v)}" for k, v in value.items()) + "}"
     if isinstance(value, (list, tuple)):

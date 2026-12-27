@@ -40,5 +40,5 @@ support
 
 # Check a capability before relying on it.
 features <- support$features
-features[features$feature == "MERGE / upsert", ]
+features[features$feature == "Spec v3 tables", ]
 }

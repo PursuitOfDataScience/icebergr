@@ -166,6 +166,8 @@ rs_set_ref <- function(tbl, name, kind, snapshot_id, keep_ref_ms, keep_snapshots
 
 rs_drop_ref <- function(tbl, name) rust(.Call(wrap__rs_drop_ref, tbl, name))
 
+rs_fast_forward <- function(tbl, name, to) rust(.Call(wrap__rs_fast_forward, tbl, name, to))
+
 rs_rollback <- function(tbl, snapshot_id, any) {
   rust(.Call(wrap__rs_rollback, tbl, snapshot_id, any))
 }
@@ -202,14 +204,29 @@ rs_scan_plan <- function(tbl, select, filter_json, snapshot_id, branch, case_sen
   rust(.Call(wrap__rs_scan_plan, tbl, select, filter_json, snapshot_id, branch, case_sensitive))
 }
 
-rs_table_append <- function(tbl, stream_addr, new_columns_addr, compression,
-                            property_keys, property_values, catalog_kind,
-                            max_partitions, lossy, from_r) {
+rs_table_append <- function(tbl, stream_addr, new_columns_addr, settings) {
+  rust(.Call(wrap__rs_table_append, tbl, stream_addr, new_columns_addr, settings))
+}
+
+rs_table_delete <- function(tbl, settings, filter_json) {
+  rust(.Call(wrap__rs_table_delete, tbl, settings, filter_json))
+}
+
+rs_table_overwrite <- function(tbl, stream_addr, new_columns_addr, settings, filter_json,
+                               dynamic) {
   rust(.Call(
-    wrap__rs_table_append, tbl, stream_addr, new_columns_addr, compression,
-    property_keys, property_values, catalog_kind, max_partitions, lossy, from_r
+    wrap__rs_table_overwrite, tbl, stream_addr, new_columns_addr, settings, filter_json,
+    dynamic
   ))
 }
+
+rs_table_upsert <- function(tbl, stream_addr, new_columns_addr, settings, by, update, insert) {
+  rust(.Call(
+    wrap__rs_table_upsert, tbl, stream_addr, new_columns_addr, settings, by, update, insert
+  ))
+}
+
+rs_same_table <- function(tbl) rust(.Call(wrap__rs_same_table, tbl))
 
 rs_undo_create <- function(tbl) rust(.Call(wrap__rs_undo_create, tbl))
 

@@ -11,7 +11,8 @@ icebergr_append(
   properties = NULL,
   max_partitions = 1000L,
   evolve = FALSE,
-  cast = c("exact", "lossy")
+  cast = c("exact", "lossy"),
+  branch = NULL
 )
 }
 \arguments{
@@ -48,6 +49,10 @@ With \code{FALSE} (the default), an unknown column is an error.}
 \item{cast}{What becomes of a value that the table's type cannot hold as it is:
 \code{"exact"} (the default) refuses the append, \code{"lossy"} cuts off what does not
 fit. See \emph{Details}.}
+
+\item{branch}{The branch to write to, by name, instead of the table's current state,
+which is the branch \code{main}. Rows there can be checked before anybody else sees them;
+see \code{\link[=icebergr_fast_forward]{icebergr_fast_forward()}}.}
 }
 \value{
 An updated \code{icebergr_table} handle that sees the new snapshot. The
@@ -106,9 +111,6 @@ Iceberg names them, \verb{<version>-<uuid>.metadata.json}, inside the table's ow
 \code{metadata} directory, because those catalogs write the next one beside it and
 derive its name from that one. A renamed, moved or hand-made one reads fine
 and is refused here, before anything is written.
-
-This is an append. Overwrites, row-level deletes and MERGE need transaction
-actions \code{iceberg-rust} does not have yet; see \code{\link[=icebergr_spec_support]{icebergr_spec_support()}}.
 }
 
 \examples{
@@ -125,4 +127,8 @@ icebergr_collect(tbl)
 # New columns join the table as optional ones.
 tbl <- icebergr_append(tbl, data.frame(id = 4L, amount = 4.5, note = "late"), evolve = TRUE)
 icebergr_schema(tbl)
+}
+\seealso{
+\code{\link[=icebergr_upsert]{icebergr_upsert()}} to update rows by their key, \code{\link[=icebergr_overwrite]{icebergr_overwrite()}} to replace
+rows and \code{\link[=icebergr_delete]{icebergr_delete()}} to delete them.
 }

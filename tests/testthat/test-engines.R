@@ -324,6 +324,57 @@ test_that("the columns and partitions of any table that Spark made can change he
   expect_gt(changed, 25L)
 })
 
+test_that("the rows of any table that Spark made can change here", {
+  as_rows <- function(data) sort(do.call(paste, c(unname(lapply(data, as_engine_text)), sep = "|")))
+  tables <- skip <- list()
+  made <- Sys.glob(file.path(engines(), "spark", "db", "*", "metadata", "v1.metadata.json"))
+  for (name in basename(dirname(dirname(made)))) {
+    tbl <- spark_copy(name)
+    before <- tryCatch(icebergr_collect(tbl), error = function(e) NULL)
+    if (is.null(before) || !"id" %in% names(before)) next
+    if (summary(tbl)$format_version > 2L) {
+      expect_error(icebergr_delete(tbl, id == 1), "it has format version 3, where each row", info = name)
+      next
+    }
+    is <- function(rows, what) expect_equal(as_rows(icebergr_collect(tbl)), as_rows(rows), info = paste(name, what))
+    n <- nrow(before)
+    first <- before$id[[1L]]
+    last <- before$id[[n]]
+
+    tbl <- suppressMessages(icebergr_delete(tbl, id == !!first))
+    is(before[-1L, ], "after a delete")
+    # That row is back, and the last one has the values of the first.
+    new <- before[unique(c(1L, n)), ]
+    new[-1L] <- before[rep(1L, nrow(new)), -1L]
+    tbl <- suppressMessages(icebergr_upsert(tbl, new, by = "id"))
+    is(rbind(before[-c(1L, n), ], new), "after an upsert")
+    more <- before[rep(1L, 3L), ]
+    more$id <- 101:103
+    tbl <- suppressMessages(icebergr_overwrite(tbl, more, where = id %in% c(!!first, !!last)))
+    is(rbind(before[-c(1L, n), ], more), "after an overwrite")
+    expect_equal(icebergr_check(tbl)$problem, character(), info = name)
+    table <- paste(tbl$ident, collapse = ".")
+    tables[[table]] <- icebergr_collect(tbl)
+    # An equality delete of rows that no change was about is still there.
+    if (name == "eqdel") skip[[table]] <- "PyIceberg"
+  }
+  expect_gt(length(tables), 25L)
+
+  # What cannot be read cannot be written again, and all of it can be replaced.
+  for (name in c("orc", "avro", "eqdel_dropped")) {
+    tbl <- spark_copy(name)
+    if (name != "eqdel_dropped") {
+      expect_error(icebergr_delete(tbl, id == 1L), paste0("write.format.default is \"", name, "\""))
+      tbl <- icebergr_update_properties(tbl, set = c("write.format.default" = "parquet"))
+    }
+    expect_error(icebergr_delete(tbl, id == 1L), if (name == "eqdel_dropped") "has been dropped since" else "not supported")
+    tbl <- suppressMessages(icebergr_overwrite(tbl, data.frame(id = 5:6)))
+    expect_equal(ids(tbl), 5:6)
+    tables[[paste(tbl$ident, collapse = ".")]] <- icebergr_collect(tbl)
+  }
+  expect_engines_agree(file.path(engines(), "spark"), tables, skip = skip)
+})
+
 test_that("rows Spark deleted stay deleted", {
   kept <- setdiff(1:10, c(3, 6, 9))
   expect_equal(ids(spark_table("posdel")), kept)

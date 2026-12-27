@@ -171,6 +171,52 @@ fn rs_drop_ref(tbl: ExternalPtr<RTable>, name: &str) -> RResult<ExternalPtr<RTab
     })
 }
 
+/// The snapshot that a change to the branch `name` builds on. `main` of a table that has never
+/// been written to has none.
+pub fn writable_branch(table: &TableMetadata, name: &str) -> RResult<Option<i64>> {
+    match table.refs().get(name) {
+        Some(branch) if branch.is_branch() => Ok(Some(branch.snapshot_id)),
+        Some(_) => Err(RError::new(format!(
+            "{name:?} is a tag, which names one snapshot for good, and only a branch can be \
+             written to.\nMake one with icebergr_create_branch()."
+        ))),
+        None if name == MAIN_BRANCH => Ok(None),
+        None => Err(RError::new(format!(
+            "the table has no branch {name:?}.\nMake it first, with icebergr_create_branch()."
+        ))
+        .with_kind(Kind::NotFound)),
+    }
+}
+
+/// Move the branch `name` to where `to` is, if that has all that the branch has.
+#[extendr]
+fn rs_fast_forward(tbl: ExternalPtr<RTable>, name: &str, to: &str) -> RResult<ExternalPtr<RTable>> {
+    let (name, to) = (name.to_string(), to.to_string());
+    let what = format!("could not fast-forward {name:?} to {to:?}");
+    change(&tbl, &what, move |table| {
+        let here = writable_branch(table, &name)?;
+        let Some(target) = table.refs().get(&to).map(|to| to.snapshot_id) else {
+            return Err(
+                RError::new(format!("the table has no branch or tag {to:?}."))
+                    .with_kind(Kind::NotFound),
+            );
+        };
+        if here.is_some_and(|here| !led_to(table, here, Some(target))) {
+            return Err(RError::new(format!(
+                "{name:?} has changes that {to:?} does not have, and they would be lost.\nMake \
+                 the changes of {to:?} again on a new branch, made from {name:?} as it is now."
+            ))
+            .with_kind(Kind::Conflict));
+        }
+        let retention = match table.refs().get(&name) {
+            Some(branch) => branch.retention.clone(),
+            None => SnapshotRetention::branch(None, None, None),
+        };
+        let reference = SnapshotReference::new(target, retention);
+        Ok((here != Some(target)).then(|| set(table, &name, Some(reference))))
+    })
+}
+
 /// Whether `snapshot_id` is the snapshot `from`, or one that led to it.
 fn led_to(table: &TableMetadata, snapshot_id: i64, from: Option<i64>) -> bool {
     let parent = |id: &i64| table.snapshot_by_id(*id)?.parent_snapshot_id();
@@ -219,5 +265,6 @@ extendr_module! {
     mod refs;
     fn rs_set_ref;
     fn rs_drop_ref;
+    fn rs_fast_forward;
     fn rs_rollback;
 }

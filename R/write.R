@@ -1,4 +1,5 @@
-# Append-only writes, plus the minimum needed to bring a table into existence.
+# Bringing a table into existence, and appending to it. What changes rows that are there is in
+# rewrite.R.
 
 #' Create a namespace
 #'
@@ -545,6 +546,9 @@ is_reserved_summary_key <- function(keys) {
 #' @param cast What becomes of a value that the table's type cannot hold as it is:
 #'   `"exact"` (the default) refuses the append, `"lossy"` cuts off what does not
 #'   fit. See *Details*.
+#' @param branch The branch to write to, by name, instead of the table's current state,
+#'   which is the branch `main`. Rows there can be checked before anybody else sees them;
+#'   see [icebergr_fast_forward()].
 #'
 #' @return An updated `icebergr_table` handle that sees the new snapshot. The
 #'   handle passed in is unchanged, so reassign it: `tbl <- icebergr_append(tbl, x)`.
@@ -598,8 +602,8 @@ is_reserved_summary_key <- function(keys) {
 #' derive its name from that one. A renamed, moved or hand-made one reads fine
 #' and is refused here, before anything is written.
 #'
-#' This is an append. Overwrites, row-level deletes and MERGE need transaction
-#' actions `iceberg-rust` does not have yet; see [icebergr_spec_support()].
+#' @seealso [icebergr_upsert()] to update rows by their key, [icebergr_overwrite()] to replace
+#'   rows and [icebergr_delete()] to delete them.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -622,108 +626,137 @@ icebergr_append <- function(tbl,
                             properties = NULL,
                             max_partitions = 1000L,
                             evolve = FALSE,
-                            cast = c("exact", "lossy")) {
+                            cast = c("exact", "lossy"),
+                            branch = NULL) {
   tbl <- live_table(tbl)
   cast <- rlang::arg_match(cast)
-  if (!is.null(compression)) {
-    codecs <- c("zstd", "snappy", "gzip", "lz4", "uncompressed")
-    if (!is.character(compression) || length(compression) != 1L ||
-      !compression %in% codecs) {
-      abort(paste0(
+  check_bool(evolve, "evolve")
+  settings <- write_settings(tbl, data, compression, properties, max_partitions, cast, branch)
+  data <- rows_to_write(data)
+
+  call <- environment()
+  new <- if (evolve) new_columns(data, read_schema(tbl)$name)
+  append <- function() {
+    # The streams must outlive the call: Rust drains them during the append.
+    holder <- export_stream(data, call)
+    new_holder <- if (!is.null(new)) export_schema(new, call)
+    committed(tbl, rs_table_append(tbl$ptr, holder$addr, new_holder$addr, settings), call = call)
+  }
+  out <- if (is.null(new) || !is.data.frame(data)) {
+    append()
+  } else {
+    again_if_columns_change(append, times = 1L + commit_retries(tbl))
+  }
+  # Rust says so, and not nrow(data), which only a data frame has: an Arrow stream
+  # carrying no batches used to be a silent no-op.
+  if (is.null(out)) warn_no_rows(tbl) else out
+}
+
+# The rows to write, as what can be handed to Rust: a data frame, or an Arrow stream.
+#' @noRd
+rows_to_write <- function(data, call = rlang::caller_env()) {
+  if (!is.data.frame(data)) {
+    return(as_stream(data, call))
+  }
+  note_row_names(data)
+  data
+}
+
+# Say that there was nothing to write. Returns `tbl`, the table as it was.
+#' @noRd
+warn_no_rows <- function(tbl) {
+  warn(
+    "`data` has no rows; the table is unchanged and no snapshot was committed.",
+    class = "icebergr_no_rows"
+  )
+  tbl
+}
+
+# How rows are to be written, or taken out, as JSON for Rust; see `Settings` in write.rs. The
+# arguments are those of `icebergr_append()`, and are checked here.
+#' @noRd
+write_settings <- function(tbl, data = NULL, compression = NULL, properties = NULL,
+                           max_partitions = 1000L, cast = "exact", branch = NULL,
+                           call = rlang::caller_env()) {
+  codecs <- c("zstd", "snappy", "gzip", "lz4", "uncompressed")
+  if (!is.null(compression) && !(rlang::is_string(compression) && compression %in% codecs)) {
+    abort(
+      paste0(
         "`compression` must be NULL, for the table's own setting, or one of ",
         paste(encodeString(codecs, quote = "\""), collapse = ", "), "."
-      ))
-    }
+      ),
+      call = call
+    )
   }
-  check_count(max_partitions, "max_partitions", max = .Machine$integer.max)
+  check_count(max_partitions, "max_partitions", max = .Machine$integer.max, call = call)
   if (is.null(max_partitions) || max_partitions < 1) {
-    abort("`max_partitions` must be at least 1.")
+    abort("`max_partitions` must be at least 1.", call = call)
   }
-  check_bool(evolve, "evolve")
+  check_string(branch, "branch", call = call)
+  properties <- summary_properties(properties, call = call)
 
-  keys <- character()
-  values <- character()
-  if (!is.null(properties)) {
-    # anyNA(names()) as well as anyNA(values): nzchar(NA) is TRUE, so an NA name
-    # slipped past the emptiness check and failed inside Rust with a bare
-    # "Must not be NA".
-    if (!is.character(properties) || is.null(names(properties)) ||
-      any(!nzchar(names(properties))) || anyNA(names(properties)) ||
-      anyNA(properties)) {
-      abort("`properties` must be a fully named character vector without NAs.")
-    }
-    # Rust collects these into a map, so a repeated name kept one of its values
-    # and dropped the other without saying which.
-    repeated <- unique(names(properties)[duplicated(names(properties))])
-    if (length(repeated)) {
-      abort(paste0(
+  or_null <- function(x) if (is.null(x)) "null" else json_string(x)
+  flag <- function(x) if (x) "true" else "false"
+  paste0(
+    # Whether the commit derives the next metadata file from the current one,
+    # which only some catalogs do; see derives_next_metadata_location().
+    '{"catalog_kind":', json_string(tbl$catalog$type),
+    ',"compression":', or_null(compression),
+    ',"properties":{', paste0(
+      json_string(names(properties)), ":", json_string(properties),
+      collapse = ","
+    ), "}",
+    ',"max_partitions":', format(as.integer(max_partitions), scientific = FALSE),
+    ',"lossy":', flag(cast == "lossy"),
+    ',"from_r":', flag(is.data.frame(data)),
+    # `main` is where the table's current state is, also before anything is in it.
+    ',"branch":', or_null(if (!identical(branch, "main")) branch),
+    "}"
+  )
+}
+
+# What goes into the summary of a snapshot: the caller's properties, checked, and which engine
+# wrote it, as Spark and PyIceberg record it, unless the caller already said.
+#' @noRd
+summary_properties <- function(properties, call = rlang::caller_env()) {
+  provenance <- c(`engine-name` = "icebergr", `engine-version` = package_version_string())
+  if (is.null(properties)) {
+    return(provenance)
+  }
+  # anyNA(names()) as well as anyNA(values): nzchar(NA) is TRUE, so an NA name
+  # slipped past the emptiness check and failed inside Rust with a bare
+  # "Must not be NA".
+  if (!is.character(properties) || is.null(names(properties)) ||
+    any(!nzchar(names(properties))) || anyNA(names(properties)) ||
+    anyNA(properties)) {
+    abort("`properties` must be a fully named character vector without NAs.", call = call)
+  }
+  # Rust collects these into a map, so a repeated name kept one of its values
+  # and dropped the other without saying which.
+  repeated <- unique(names(properties)[duplicated(names(properties))])
+  if (length(repeated)) {
+    abort(
+      paste0(
         "`properties` names ", paste(encodeString(repeated, quote = "\""), collapse = ", "),
         " more than once."
-      ))
-    }
-    reserved <- names(properties)[is_reserved_summary_key(names(properties))]
-    if (length(reserved)) {
-      abort(c(
+      ),
+      call = call
+    )
+  }
+  reserved <- names(properties)[is_reserved_summary_key(names(properties))]
+  if (length(reserved)) {
+    abort(
+      c(
         paste0(
           "`properties` cannot set ", paste(encodeString(reserved, quote = "\""), collapse = ", "),
           ": Iceberg writes that key into the snapshot summary itself."
         ),
         i = "Choose another name for provenance, such as \"source\" or \"job-id\"."
-      ))
-    }
-    keys <- names(properties)
-    values <- unname(properties)
-  }
-  # Which engine wrote a snapshot, as Spark and PyIceberg record it, unless the
-  # caller already said.
-  provenance <- c(`engine-name` = "icebergr", `engine-version` = package_version_string())
-  provenance <- provenance[!names(provenance) %in% keys]
-  keys <- c(keys, names(provenance))
-  values <- c(values, unname(provenance))
-
-  from_r <- is.data.frame(data)
-  if (from_r) {
-    note_row_names(data)
-  } else {
-    data <- as_stream(data)
-  }
-  new <- if (evolve) new_columns(data, read_schema(tbl)$name)
-
-  append <- function() {
-    # The streams must outlive the call: Rust drains them during the append.
-    holder <- export_stream(data)
-    new_holder <- if (!is.null(new)) export_schema(new)
-    committed(tbl, rs_table_append(
-      tbl = tbl$ptr,
-      stream_addr = holder$addr,
-      new_columns_addr = new_holder$addr,
-      compression = compression,
-      property_keys = keys,
-      property_values = values,
-      # Whether the commit derives the next metadata file from the current one,
-      # which only some catalogs do; see derives_next_metadata_location().
-      catalog_kind = tbl$catalog$type,
-      max_partitions = as.integer(max_partitions),
-      lossy = cast == "lossy",
-      from_r = from_r
-    ), call = call)
-  }
-  call <- environment()
-  out <- if (is.null(new) || !from_r) {
-    append()
-  } else {
-    again_if_columns_change(append, times = 1L + commit_retries(tbl))
-  }
-  if (is.null(out)) {
-    # Rust says so, and not nrow(data), which only a data frame has: an Arrow stream
-    # carrying no batches used to be a silent no-op.
-    warn(
-      "`data` has no rows; the table is unchanged and no snapshot was committed.",
-      class = "icebergr_no_rows"
+      ),
+      call = call
     )
-    return(tbl)
   }
-  out
+  c(properties, provenance[!names(provenance) %in% names(properties)])
 }
 
 # Evaluate `append()` again when another writer changed the table's columns while it was
@@ -779,7 +812,7 @@ package_version_string <- function() {
   as.character(utils::packageVersion("icebergr"))
 }
 
-#' Create a table, append to one, or both
+#' Write rows to a table, creating it if there is none
 #'
 #' One call for the common case of "put this data frame in that table": the
 #' table is created from `data` when it does not exist, and `data` is appended.
@@ -791,13 +824,15 @@ package_version_string <- function() {
 #'   [icebergr_append()] accepts.
 #' @param mode `"auto"` (the default) creates the table when it does not exist
 #'   and appends either way; `"create"` requires that it does not exist yet;
-#'   `"append"` requires that it does.
+#'   `"append"` requires that it does; `"overwrite"` creates it as well, and
+#'   replaces every row of a table that exists, as [icebergr_overwrite()] does.
 #' @param ... Passed to [icebergr_create_table()] when the table is created:
 #'   `partition_by`, `sort_by`, `properties`, `types`, `required`, `doc`,
 #'   `format_version` and `location`. Ignored, with a warning, when it already
 #'   exists.
-#' @param compression,snapshot_properties,evolve,cast Passed to [icebergr_append()]
-#'   as `compression`, `properties`, `evolve` and `cast`.
+#' @param compression,snapshot_properties,max_partitions,evolve,cast Passed to
+#'   [icebergr_append()] or [icebergr_overwrite()] as `compression`, `properties`,
+#'   `max_partitions`, `evolve` and `cast`.
 #'
 #' @return An `icebergr_table` handle that sees the new rows.
 #'
@@ -805,6 +840,9 @@ package_version_string <- function() {
 #' Creating the table and adding the rows are two commits. If the rows cannot be added, the
 #' table is dropped again, so that a failed call leaves no empty table. It stays only if
 #' nobody can say whether they were added; see [icebergr_errors].
+#'
+#' `mode = "overwrite"` leaves the table with the rows of `data` and no others, also if another
+#' writer adds some while it runs. The snapshots before still have the old ones.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -816,10 +854,17 @@ package_version_string <- function() {
 #' )
 #' tbl <- icebergr_write(catalog, "db.events", data.frame(id = 4:5, day = Sys.Date()))
 #' icebergr_count(tbl)
+#'
+#' tbl <- icebergr_write(catalog, "db.events", data.frame(id = 6L, day = Sys.Date()),
+#'   mode = "overwrite"
+#' )
+#' icebergr_count(tbl)
 #' @export
-icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "append"),
+icebergr_write <- function(catalog, table, data,
+                           mode = c("auto", "create", "append", "overwrite"),
                            ..., compression = NULL, snapshot_properties = NULL,
-                           evolve = FALSE, cast = c("exact", "lossy")) {
+                           max_partitions = 1000L, evolve = FALSE,
+                           cast = c("exact", "lossy")) {
   catalog <- live_catalog(catalog)
   mode <- rlang::arg_match(mode)
   cast <- rlang::arg_match(cast)
@@ -831,7 +876,7 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
     abort(
       c(
         paste0("Table ", table, " already exists."),
-        i = "Use mode = \"append\" or \"auto\" to add rows to it."
+        i = "Use mode = \"append\" or \"auto\" to add rows to it, or \"overwrite\" to replace those it has."
       ),
       class = c("icebergr_already_exists", "icebergr_error")
     )
@@ -864,14 +909,28 @@ icebergr_write <- function(catalog, table, data, mode = c("auto", "create", "app
       data <- as_stream(data)
       prototype <- data$get_schema()
     }
-    tbl <- do.call(icebergr_create_table, c(list(catalog, table, prototype), create_args))
+    # Not do.call(), which has an error name the whole function, and the data, as its call.
+    tbl <- rlang::inject(icebergr_create_table(catalog, table, prototype, !!!create_args))
   }
 
+  if (exists && mode == "overwrite") {
+    return(icebergr_overwrite(
+      tbl, data,
+      compression = compression,
+      properties = snapshot_properties,
+      max_partitions = max_partitions,
+      evolve = evolve,
+      cast = cast,
+      # Nobody has looked at the rows that go, so it does not matter which these are.
+      conflict = if (is.data.frame(data)) "retry" else "error"
+    ))
+  }
   append <- function() {
     icebergr_append(
       tbl, data,
       compression = compression,
       properties = snapshot_properties,
+      max_partitions = max_partitions,
       evolve = evolve,
       cast = cast
     )

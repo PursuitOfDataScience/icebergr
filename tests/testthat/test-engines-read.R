@@ -125,6 +125,26 @@ test_that("a table that was changed after its first rows reads the same elsewher
   expect_engines_agree(catalog$warehouse, tables, skip = list(db.repartitioned_v1 = "DuckDB"))
 })
 
+test_that("a table whose rows were changed reads the same elsewhere", {
+  skip_if_not_installed("bit64")
+  catalog <- local_directory_catalog()
+  tables <- skip <- list()
+  # At random, as in test-model.R.
+  first <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1"))
+  for (seed in first - 1L + 1:12) {
+    name <- paste0("db.played", seed)
+    tbl <- play_with_a_table(catalog, name, seed, steps = 15)$tbl
+    # In R a struct without a value is one whose fields have none.
+    tables[[name]] <- icebergr_collect(tbl, decimal = "character")
+    tables[[name]][] <- lapply(tables[[name]], function(x) {
+      if (is.data.frame(x)) sub("^[{]a: None, b: None[}]$", NA, as_engine_text(x)) else x
+    })
+    # See above: a partition field that was dropped in format version 1.
+    if (any(icebergr_partitions(tbl)$transform == "void")) skip[[name]] <- "DuckDB"
+  }
+  expect_engines_agree(catalog$warehouse, tables, skip = skip)
+})
+
 test_that("the table's settings are those of its Parquet files", {
   python <- Sys.getenv("ICEBERGR_TEST_PYTHON")
   skip_if(!nzchar(python), "ICEBERGR_TEST_PYTHON names no Python")

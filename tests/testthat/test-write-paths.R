@@ -181,7 +181,7 @@ memory_table <- function(env = parent.frame()) {
   catalog <- local_namespace(env = env)
   data <- data.frame(id = 1:3)
   tbl <- icebergr_append(icebergr_create_table(catalog, "db.t", data, format_version = 1), data)
-  tbl <- icebergr_append(tbl, data)
+  tbl <- icebergr_append(icebergr_create_branch(tbl, "old"), data)
   meta <- dirname(tbl$metadata_location)
   list(
     tbl = tbl,
@@ -210,7 +210,9 @@ test_that("a memory catalog refuses every change on top of another process's ver
 
 test_that("a memory catalog reports a version that two processes made, whatever the change", {
   bindings <- c(
-    append = "rs_table_append", evolve = "rs_table_append", properties = "rs_update_properties",
+    append = "rs_table_append", evolve = "rs_table_append", delete = "rs_table_delete",
+    overwrite = "rs_table_overwrite", upsert = "rs_table_upsert", fast_forward = "rs_fast_forward",
+    properties = "rs_update_properties",
     schema = "rs_update_schema", partitions = "rs_update_partitions",
     sort_order = "rs_replace_sort_order", tag = "rs_set_ref", rollback = "rs_rollback",
     expire = "rs_expire_snapshots", upgrade = "rs_upgrade_format"

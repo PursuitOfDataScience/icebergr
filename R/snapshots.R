@@ -12,8 +12,10 @@
 #'     \item{`timestamp`}{`POSIXct` in UTC, when the snapshot was committed.}
 #'     \item{`operation`}{`"append"`, `"overwrite"`, `"replace"` or `"delete"`.}
 #'     \item{`schema_id`}{Integer, the schema in force for that snapshot.}
-#'     \item{`added_records`, `total_records`}{Numeric, from the snapshot
-#'       summary, `NA` when the writer did not record them.}
+#'     \item{`added_records`, `deleted_records`, `total_records`}{Numeric, from the
+#'       snapshot summary, `NA` when the writer did not record them. Data files are never
+#'       changed, only replaced: a delete that takes some rows out of a file counts all the
+#'       rows of that file as deleted, and those that stay as added.}
 #'     \item{`summary`}{The full snapshot summary as a JSON string.}
 #'     \item{`manifest_list`}{Path to the snapshot's manifest list.}
 #'   }
@@ -39,7 +41,7 @@
 #' tbl <- icebergr_example_table(rows = 10)
 #'
 #' history <- icebergr_snapshots(tbl)
-#' history[, c("snapshot_id", "operation", "added_records", "total_records")]
+#' history[, c("snapshot_id", "operation", "added_records", "deleted_records", "total_records")]
 #'
 #' # Read the table as it was at its first snapshot.
 #' icebergr_collect(icebergr_scan(tbl, snapshot_id = history$snapshot_id[[1]]))
@@ -47,20 +49,27 @@
 icebergr_snapshots <- function(tbl) {
   tbl <- live_table(tbl)
   raw <- rs_table_snapshots(tbl$ptr)
+  total <- summary_number(raw$summary, "total-records")
+  # Every writer leaves a count of zero out, so where there are counts a missing one is zero.
+  count <- function(key) {
+    n <- summary_number(raw$summary, key)
+    n[is.na(n) & !is.na(total)] <- 0
+    n
+  }
 
-  out <- tibble::tibble(
+  tibble::tibble(
     snapshot_id = raw$snapshot_id,
     parent_snapshot_id = raw$parent_snapshot_id,
     sequence_number = raw$sequence_number,
     timestamp = as.POSIXct(raw$timestamp_ms / 1000, origin = "1970-01-01", tz = "UTC"),
     operation = raw$operation,
     schema_id = raw$schema_id,
-    added_records = summary_number(raw$summary, "added-records"),
-    total_records = summary_number(raw$summary, "total-records"),
+    added_records = count("added-records"),
+    deleted_records = count("deleted-records"),
+    total_records = total,
     summary = raw$summary,
     manifest_list = raw$manifest_list
   )
-  out
 }
 
 # The snapshot summary is free-form, so the two counts worth surfacing are

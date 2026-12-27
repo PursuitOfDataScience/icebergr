@@ -22,4 +22,11 @@ stopifnot(
   icebergr_count(tbl) == 2000,
   identical(sort(got$id), sort(rep(wanted, 2L)))
 )
-cat("written, read and filtered in S3\n")
+
+tbl <- icebergr_delete(tbl, g == "a")
+tbl <- icebergr_overwrite(tbl, data[1:10, ], where = g == "b")
+tbl <- icebergr_upsert(tbl, data.frame(id = 1:3, g = "c", x = 0), by = "id")
+got <- icebergr_collect(icebergr_table(open(), "db.t"))
+# Of the three rows with id 3 there is one now.
+stopifnot(identical(sort(got$id), sort(c(1:10, rep(setdiff(data$id[is.na(data$g)], 3L), 2L)))))
+cat("written, read, filtered and changed in S3\n")
