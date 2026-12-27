@@ -340,11 +340,11 @@ evolution possible in the format:
 ``` r
 
 icebergr_schema(nest_tbl)
-#> # A tibble: 2 × 5
-#>   field_id name  type                             required doc  
-#>      <int> <chr> <chr>                            <lgl>    <chr>
-#> 1        1 id    int                              FALSE    NA   
-#> 2        2 geo   struct<lat: double, lon: double> FALSE    NA
+#> # A tibble: 2 × 6
+#>   field_id name  type                             required identifier doc  
+#>      <int> <chr> <chr>                            <lgl>    <lgl>      <chr>
+#> 1        1 id    int                              FALSE    FALSE      NA   
+#> 2        2 geo   struct<lat: double, lon: double> FALSE    FALSE      NA
 ```
 
 Field ids, not names, are what a manifest refers to. That is why Iceberg

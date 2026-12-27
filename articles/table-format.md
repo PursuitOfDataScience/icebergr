@@ -56,14 +56,14 @@ the table metadata:
 tbl <- icebergr_example_table(rows = 200)
 
 icebergr_schema(tbl)
-#> # A tibble: 5 × 5
-#>   field_id name        type        required doc  
-#>      <int> <chr>       <chr>       <lgl>    <chr>
-#> 1        1 id          int         FALSE    NA   
-#> 2        2 event       string      FALSE    NA   
-#> 3        3 amount      double      FALSE    NA   
-#> 4        4 day         date        FALSE    NA   
-#> 5        5 recorded_at timestamptz FALSE    NA
+#> # A tibble: 5 × 6
+#>   field_id name        type        required identifier doc  
+#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
+#> 1        1 id          int         FALSE    FALSE      NA   
+#> 2        2 event       string      FALSE    FALSE      NA   
+#> 3        3 amount      double      FALSE    FALSE      NA   
+#> 4        4 day         date        FALSE    FALSE      NA   
+#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
 icebergr_partitions(tbl)
 #> # A tibble: 0 × 7
 #> # ℹ 7 variables: spec_id <int>, field_id <int>, name <chr>, transform <chr>,
@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 8397960262238503043 append              200
-#> 2 2187050952767698583 append              200
+#> 1 909375126677298669  append              200
+#> 2 1548073653903449004 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening
@@ -179,16 +179,16 @@ head(features[
   c("feature", "reason")
 ], 8)
 #> # A tibble: 8 × 2
-#>   feature                           reason                                      
-#>   <chr>                             <chr>                                       
-#> 1 AWS Glue catalog                  Requires the optional 'glue' Cargo feature  
-#> 2 Object storage (S3)               Requires the optional 's3' Cargo feature, w…
-#> 3 Google Cloud Storage              Requires the optional 'gcs' Cargo feature, …
-#> 4 Azure Data Lake Storage           Requires the optional 'azure' Cargo feature…
-#> 5 Nested field pushdown             iceberg-rust cannot plan a scan filtered or…
-#> 6 Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and …
-#> 7 Orphan file removal               Not in this version of icebergr: deleting f…
-#> 8 Hadoop/filesystem catalog         Not implemented in iceberg-rust; the direct…
+#>   feature                   reason                                              
+#>   <chr>                     <chr>                                               
+#> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
+#> 2 Object storage (S3)       Requires the optional 's3' Cargo feature, which the…
+#> 3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…
+#> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
+#> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
+#> 6 Orphan file removal       Not in this version of icebergr: deleting files no …
+#> 7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
+#> 8 Row limit pushdown        iceberg-rust has no row limit in its scan API; limi…
 ```
 
 Reading a table another engine wrote with features this package does not

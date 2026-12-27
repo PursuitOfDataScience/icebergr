@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+29b3a20
+#>   iceberg-rust:   0.11.0+6419aa7
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (44):
+#>   Supported (48):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -76,6 +76,8 @@ support
 #>     + Snapshot time travel
 #>     + Timestamp time travel
 #>     + Branch and tag reads
+#>     + Manage branches and tags
+#>     + Rollback
 #>     + Snapshot history
 #>     + Metadata tables
 #>     + Append writes
@@ -104,6 +106,8 @@ support
 #>     + Table properties (read)
 #>     + Table properties (write)
 #>     + Add and drop columns
+#>     + Rename, retype or reorder columns
+#>     + Partition evolution
 #>     + Snapshot expiry
 #>     + Format version upgrade
 #>     + Sort order replacement
@@ -116,7 +120,7 @@ support
 #>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
 #>         0.11; writing to one is not supported
 #> 
-#>   Not supported (15):
+#>   Not supported (13):
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
 #>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
 #>         r-universe binaries include
@@ -126,8 +130,6 @@ support
 #>         which the r-universe binaries include
 #>     - Nested field pushdown - iceberg-rust cannot plan a scan filtered or
 #>         projected on a nested field; read the parent column and filter in R
-#>     - Rename, retype or reorder columns - iceberg-rust 0.11's schema action
-#>         adds and drops columns only
 #>     - Orphan file removal - Not in this version of icebergr: deleting files no
 #>         snapshot references needs every retained manifest read and a margin for
 #>         writes in flight
@@ -142,8 +144,6 @@ support
 #>         which iceberg-rust 0.11 can commit
 #>     - Overwrite writes - iceberg-rust 0.11 has no overwrite or rewrite
 #>         transaction action; fast_append is the only way to add files
-#>     - Partition evolution - iceberg-rust 0.11 has no transaction action that
-#>         adds a partition spec
 #>     - Compaction / maintenance - Compaction needs a rewrite action iceberg-rust
 #>         0.11 does not have
 #>     - Table encryption - Not exposed by this version of icebergr

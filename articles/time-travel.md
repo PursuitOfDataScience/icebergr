@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 5
 #>   snapshot_id         parent_snapshot_id  operation added_records total_records
 #>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 3478505111551757587 NA                  append              200           200
-#> 2 336187687311637120  3478505111551757587 append              200           400
+#> 1 5333447682655411865 NA                  append              200           200
+#> 2 71276126686878963   5333447682655411865 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -159,30 +159,64 @@ has to add up.
 
 Iceberg names snapshots with references: branches, which move as commits
 land on them, and tags, which name one snapshot for good. Every table
-with a snapshot has a `main` branch.
+with a snapshot has a `main` branch. A tag is how an analysis says which
+data it used, and it keeps them from being expired:
 
 ``` r
 
+tbl <- icebergr_create_tag(tbl, "paper-v1", keep_for = as.difftime(3650, units = "days"))
 icebergr_refs(tbl)
-#> # A tibble: 1 × 6
-#>   name  type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr> <chr>  <chr>                              <dbl>               <dbl>
-#> 1 main  branch 336187687311637120                    NA                  NA
+#> # A tibble: 2 × 6
+#>   name     type   snapshot_id       min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr>    <chr>  <chr>                             <dbl>               <dbl>
+#> 1 main     branch 71276126686878963                    NA                  NA
+#> 2 paper-v1 tag    71276126686878963                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
-Any reference reads by name, and `as_of` with a reference follows that
-branch’s own history rather than the table’s log:
+Any reference reads by name, whoever made it, and `as_of` with a
+reference follows that branch’s own history rather than the table’s log:
 
 ``` r
 
-nrow(icebergr_collect(icebergr_scan(tbl, ref = "main")))
+icebergr_count(icebergr_scan(tbl, ref = "paper-v1"))
 #> [1] 400
 ```
 
-Branches and tags that another engine created read the same way.
-Creating or moving one needs a transaction action `iceberg-rust` 0.11
-does not have yet.
+[`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+makes a branch. With `replace = TRUE` either function moves a name that
+is there to another snapshot.
+[`icebergr_drop_ref()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.md)
+drops the name and leaves the snapshots.
+
+### Going back
+
+[`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
+makes an earlier snapshot the table’s current one, for everybody who
+reads the table. After a bad load, that is the repair:
+
+``` r
+
+back <- icebergr_rollback(tbl, first)
+icebergr_count(back)
+#> [1] 200
+```
+
+It deletes nothing, so the way forward is open too. The snapshot that
+was left did not lead to where the table is now, which `any = TRUE`
+allows:
+
+``` r
+
+tbl <- icebergr_rollback(back, history$snapshot_id[[2]], any = TRUE)
+icebergr_count(tbl)
+#> [1] 400
+```
+
+If another writer has changed the table since `tbl` was opened, that
+change would be undone unseen, so it is an error.
+[`icebergr_reload()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_reload.md)
+shows what is there now.
 
 ### Expiring snapshots
 
@@ -196,7 +230,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "336187687311637120"
+#> [1] "71276126686878963"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -206,39 +240,35 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 3478505111551757587 is not in this table's history.
-#> ℹ Available: 336187687311637120.
+#> ! Snapshot 5333447682655411865 is not in this table's history.
+#> ℹ Available: 71276126686878963.
 ```
 
 The current snapshot and every branch and tag head are never expired.
 
 ### What is not here
 
-Rollback, and removing the files expired snapshots leave behind, are not
-in this version. `iceberg-rust` 0.11 has no transaction action for
-rollback, so that gap is upstream’s; orphan-file removal is possible
-with what it has, and is this package’s to add:
+Removing the files that expired snapshots leave behind is not in this
+version:
 
 ``` r
 
 features <- icebergr_spec_support()$features
 features[
-  grepl("snapshot|orphan|branch", features$feature, ignore.case = TRUE),
+  grepl("snapshot|orphan|branch|rollback", features$feature, ignore.case = TRUE),
   c("feature", "supported", "reason")
 ]
-#> # A tibble: 5 × 3
-#>   feature              supported reason                                         
-#>   <chr>                <lgl>     <chr>                                          
-#> 1 Snapshot time travel TRUE      NA                                             
-#> 2 Branch and tag reads TRUE      icebergr_scan(ref =) and icebergr_refs(); crea…
-#> 3 Snapshot history     TRUE      NA                                             
-#> 4 Snapshot expiry      TRUE      Rewrites metadata only; the expired snapshots'…
-#> 5 Orphan file removal  FALSE     Not in this version of icebergr: deleting file…
+#> # A tibble: 7 × 3
+#>   feature                  supported reason                                     
+#>   <chr>                    <lgl>     <chr>                                      
+#> 1 Snapshot time travel     TRUE      NA                                         
+#> 2 Branch and tag reads     TRUE      icebergr_scan(ref =) and icebergr_refs()   
+#> 3 Manage branches and tags TRUE      icebergr_create_tag(), icebergr_create_bra…
+#> 4 Rollback                 TRUE      icebergr_rollback() makes an earlier snaps…
+#> 5 Snapshot history         TRUE      NA                                         
+#> 6 Snapshot expiry          TRUE      Rewrites metadata only; the expired snapsh…
+#> 7 Orphan file removal      FALSE     Not in this version of icebergr: deleting …
 ```
-
-Reading a table that another engine has rolled back works normally: time
-travel is a read, and reading by snapshot id, by time or by reference is
-all here.
 
 ## References
 

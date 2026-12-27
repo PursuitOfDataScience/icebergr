@@ -72,6 +72,16 @@
 <h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
 <ul><li>
 <code><a href="../reference/icebergr_check.html">icebergr_check()</a></code> says whether a table is intact: it reports each file that is missing, damaged or not of the size that the table has for it, two versions made at the same time, and what an earlier release of icebergr left wrong. It works on a table that does not open as well.</li>
+<li>
+<strong>Columns can be renamed, widened, moved, documented and made optional</strong>, all in one commit and without rewriting a file: <code>rename</code>, <code>types</code>, <code>move</code>, <code>doc</code> and <code>optional</code> in <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code>. <code>identifier</code> names the columns that identify a row, and <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> shows them.</li>
+<li>
+<strong><code><a href="../reference/icebergr_update_partitions.html">icebergr_update_partitions()</a></code> changes how a table is partitioned</strong> while it is in use. The files that are there stay as they are, and a filter finds them by their old partitions. A printed table says how many files are under which partitioning, and so does <code>icebergr_partitions(tbl, all = TRUE)</code>.</li>
+<li>
+<strong>Tags and branches</strong>: <code><a href="../reference/icebergr_create_tag.html">icebergr_create_tag()</a></code> names the snapshot that an analysis used and keeps it readable, <code><a href="../reference/icebergr_create_tag.html">icebergr_create_branch()</a></code> makes a branch, and <code><a href="../reference/icebergr_drop_ref.html">icebergr_drop_ref()</a></code> drops either.</li>
+<li>
+<strong><code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> goes back to an earlier snapshot.</strong> It deletes nothing, so that can be undone as well.</li>
+<li>
+<code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="faster-development-version">Faster<a class="anchor" aria-label="anchor" href="#faster-development-version"></a></h3>
@@ -171,13 +181,13 @@
 <li>More than 2 GB of text in one column can be appended.</li>
 <li>A column may have any name, <code>...</code> and <code>_file</code> too.</li>
 <li>
-<code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> creates a table from a scan, a table or an Arrow stream, as its help page said.</li>
+<code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> creates a table from a scan, a table or an Arrow stream, as its help page said. If the rows cannot be written, it leaves no empty table behind.</li>
 <li>
 <strong>A struct column can be added to a table</strong>, with <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code> or <code>evolve = TRUE</code>. It was refused as required, whatever it held.</li>
 <li>
 <code>evolve = TRUE</code> adds the new columns of an Arrow stream and of a scan too.</li>
 <li>
-<code>types</code>, <code>required</code> and <code>doc</code> reach the fields inside a column: <code>"place.lat"</code>, <code>"tags.element"</code>, <code>"scores.value"</code>.</li>
+<code>types</code>, <code>required</code> and <code>doc</code> reach the fields inside a column: <code>"place.lat"</code>, <code>"tags.element"</code>, <code>"scores.value"</code>. A name in one of them that is in neither the data nor the table is an error, where <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code> ignored it.</li>
 <li>Text that is not UTF-8 is refused by its column and row, and in a column’s name as well. A name used to end in a Rust panic.</li>
 <li>Row names were dropped without a word, and are now with one.</li>
 <li>

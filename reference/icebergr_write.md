@@ -64,8 +64,11 @@ An `icebergr_table` handle that sees the new rows.
 
 ## Details
 
-Creating and appending are two commits, so a table created here has two
-snapshots: the empty table, and the append.
+Creating the table and adding the rows are two commits. If the rows
+cannot be added, the table is dropped again, so that a failed call
+leaves no empty table. It stays only if nobody can say whether they were
+added; see
+[icebergr_errors](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
 
 ## Examples
 

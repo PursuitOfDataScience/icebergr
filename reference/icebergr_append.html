@@ -102,9 +102,8 @@ it is refused before it commits, and its files are removed.</p></dd>
 
 <dt id="arg-evolve">evolve<a class="anchor" aria-label="anchor" href="#arg-evolve"></a></dt>
 <dd><p>Whether <code>data</code> may bring columns the table does not have. With
-<code>TRUE</code>, they are first added to the table as optional columns with
-<code><a href="icebergr_update_schema.html">icebergr_update_schema()</a></code>, in a commit of their own, and the append
-follows. With <code>FALSE</code> (the default), an unknown column is an error.</p></dd>
+<code>TRUE</code>, they join the table as optional columns, in the same commit as the rows.
+With <code>FALSE</code> (the default), an unknown column is an error.</p></dd>
 
 
 <dt id="arg-cast">cast<a class="anchor" aria-label="anchor" href="#arg-cast"></a></dt>
@@ -189,12 +188,12 @@ actions <code>iceberg-rust</code> does not have yet; see <code><a href="icebergr
 <span class="r-in"><span><span class="co"># New columns join the table as optional ones.</span></span></span>
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu">icebergr_append</span><span class="op">(</span><span class="va">tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">4L</span>, amount <span class="op">=</span> <span class="fl">4.5</span>, note <span class="op">=</span> <span class="st">"late"</span><span class="op">)</span>, evolve <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 5</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name   type   required doc  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id     int    FALSE    <span style="color: #BB0000;">NA</span>   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>        2 amount double FALSE    <span style="color: #BB0000;">NA</span>   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>        3 note   string FALSE    <span style="color: #BB0000;">NA</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 6</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name   type   required identifier doc  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id     int    FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>        2 amount double FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>        3 note   string FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

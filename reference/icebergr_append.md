@@ -60,10 +60,8 @@ icebergr_append(
 - evolve:
 
   Whether `data` may bring columns the table does not have. With `TRUE`,
-  they are first added to the table as optional columns with
-  [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md),
-  in a commit of their own, and the append follows. With `FALSE` (the
-  default), an unknown column is an error.
+  they join the table as optional columns, in the same commit as the
+  rows. With `FALSE` (the default), an unknown column is an error.
 
 - cast:
 
@@ -161,10 +159,10 @@ icebergr_collect(tbl)
 # New columns join the table as optional ones.
 tbl <- icebergr_append(tbl, data.frame(id = 4L, amount = 4.5, note = "late"), evolve = TRUE)
 icebergr_schema(tbl)
-#> # A tibble: 3 × 5
-#>   field_id name   type   required doc  
-#>      <int> <chr>  <chr>  <lgl>    <chr>
-#> 1        1 id     int    FALSE    NA   
-#> 2        2 amount double FALSE    NA   
-#> 3        3 note   string FALSE    NA   
+#> # A tibble: 3 × 6
+#>   field_id name   type   required identifier doc  
+#>      <int> <chr>  <chr>  <lgl>    <lgl>      <chr>
+#> 1        1 id     int    FALSE    FALSE      NA   
+#> 2        2 amount double FALSE    FALSE      NA   
+#> 3        3 note   string FALSE    FALSE      NA   
 ```

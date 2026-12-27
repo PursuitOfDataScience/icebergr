@@ -71,9 +71,11 @@ first to include what others have changed since it was opened.
   Reads that need the file fail. If there is a backup of it, put it back
   under the same name. If not, the snapshots that do not need the file
   still read: `icebergr_scan(tbl, snapshot_id = )` reads one of those
-  that are not in `snapshots`. A damaged `"metadata"` file is the newest
-  one of a table in a `directory` catalog. Move it out of the directory,
-  and the table is what the file before it says.
+  that are not in `snapshots`, and
+  [`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
+  makes it the table's current one. A damaged `"metadata"` file is the
+  newest one of a table in a `directory` catalog. Move it out of the
+  directory, and the table is what the file before it says.
 
 - `"forked"`:
 

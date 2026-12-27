@@ -72,9 +72,9 @@ where the table's defaults apply).</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Read any reference with <code>icebergr_scan(tbl, ref = "name")</code>. Creating and
-moving references needs transaction actions <code>iceberg-rust</code> does not have yet;
-tables whose branches and tags another engine manages read normally.</p>
+    <p>Read any reference with <code>icebergr_scan(tbl, ref = "name")</code>. <code><a href="icebergr_create_tag.html">icebergr_create_tag()</a></code> and
+<code><a href="icebergr_create_tag.html">icebergr_create_branch()</a></code> make them, <code><a href="icebergr_drop_ref.html">icebergr_drop_ref()</a></code> drops them, and
+<code><a href="icebergr_rollback.html">icebergr_rollback()</a></code> moves <code>main</code>.</p>
     </div>
 
     <div class="section level2">
@@ -84,7 +84,7 @@ tables whose branches and tags another engine manages read normally.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 6</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> main  branch 3868947808736531798                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> main  branch 2079560694898878802                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span>
 </code></pre></div>
     </div>

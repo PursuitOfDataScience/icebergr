@@ -88,8 +88,8 @@ cooperation from whoever wrote it.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 5</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         parent_snapshot_id  operation added_records total_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 3478505111551757587 <span style="color: #BB0000;">NA</span>                  append              200           200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 336187687311637120  3478505111551757587 append              200           400</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 5333447682655411865 <span style="color: #BB0000;">NA</span>                  append              200           200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 71276126686878963   5333447682655411865 append              200           400</span></span></code></pre></div>
 <p>The example table was built with two appends, so there are two
 snapshots and the second’s parent is the first.
 <code>total_records</code> is cumulative; <code>added_records</code> is
@@ -205,22 +205,49 @@ queries and has to add up.</p>
 </h3>
 <p>Iceberg names snapshots with references: branches, which move as
 commits land on them, and tags, which name one snapshot for good. Every
-table with a snapshot has a <code>main</code> branch.</p>
+table with a snapshot has a <code>main</code> branch. A tag is how an
+analysis says which data it used, and it keeps them from being
+expired:</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_refs.html">icebergr_refs</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 6</span></span></span>
-<span><span class="co">#&gt;   name  type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main  branch 336187687311637120                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<code class="sourceCode R"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_create_tag.html">icebergr_create_tag</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="st">"paper-v1"</span>, keep_for <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/difftime.html" class="external-link">as.difftime</a></span><span class="op">(</span><span class="fl">3650</span>, units <span class="op">=</span> <span class="st">"days"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_refs.html">icebergr_refs</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
+<span><span class="co">#&gt;   name     type   snapshot_id       min_snapshots_to_keep max_snapshot_age_ms</span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main     branch 71276126686878963                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> paper-v1 tag    71276126686878963                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span></span></code></pre></div>
-<p>Any reference reads by name, and <code>as_of</code> with a reference
-follows that branch’s own history rather than the table’s log:</p>
+<p>Any reference reads by name, whoever made it, and <code>as_of</code>
+with a reference follows that branch’s own history rather than the
+table’s log:</p>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, ref <span class="op">=</span> <span class="st">"main"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, ref <span class="op">=</span> <span class="st">"paper-v1"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 400</span></span></code></pre></div>
-<p>Branches and tags that another engine created read the same way.
-Creating or moving one needs a transaction action
-<code>iceberg-rust</code> 0.11 does not have yet.</p>
+<p><code><a href="../reference/icebergr_create_tag.html">icebergr_create_branch()</a></code> makes a branch. With
+<code>replace = TRUE</code> either function moves a name that is there
+to another snapshot. <code><a href="../reference/icebergr_drop_ref.html">icebergr_drop_ref()</a></code> drops the name and
+leaves the snapshots.</p>
+</div>
+<div class="section level3">
+<h3 id="going-back">Going back<a class="anchor" aria-label="anchor" href="#going-back"></a>
+</h3>
+<p><code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> makes an earlier snapshot the
+table’s current one, for everybody who reads the table. After a bad
+load, that is the repair:</p>
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">back</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_rollback.html">icebergr_rollback</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="va">first</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">back</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 200</span></span></code></pre></div>
+<p>It deletes nothing, so the way forward is open too. The snapshot that
+was left did not lead to where the table is now, which
+<code>any = TRUE</code> allows:</p>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_rollback.html">icebergr_rollback</a></span><span class="op">(</span><span class="va">back</span>, <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">2</span><span class="op">]</span><span class="op">]</span>, any <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 400</span></span></code></pre></div>
+<p>If another writer has changed the table since <code>tbl</code> was
+opened, that change would be undone unseen, so it is an error.
+<code><a href="../reference/icebergr_reload.html">icebergr_reload()</a></code> shows what is there now.</p>
 </div>
 <div class="section level3">
 <h3 id="expiring-snapshots">Expiring snapshots<a class="anchor" aria-label="anchor" href="#expiring-snapshots"></a>
@@ -229,46 +256,43 @@ Creating or moving one needs a transaction action
 appended to every hour accumulates thousands.
 <code><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots()</a></code> removes them by age, keeping a
 minimum number, or by id:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">first</span> <span class="op">&lt;-</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
 <span><span class="va">trimmed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_ids <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">trimmed</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span></span>
-<span><span class="co">#&gt; [1] "336187687311637120"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "71276126686878963"</span></span></code></pre></div>
 <p>It rewrites metadata only: the files only expired snapshots
 referenced stay on disk, and time travel to an expired snapshot stops
 working.</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">trimmed</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 3478505111551757587 is not in this table's history.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 336187687311637120.</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 5333447682655411865 is not in this table's history.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 71276126686878963.</span></span></code></pre></div>
 <p>The current snapshot and every branch and tag head are never
 expired.</p>
 </div>
 <div class="section level3">
 <h3 id="what-is-not-here">What is not here<a class="anchor" aria-label="anchor" href="#what-is-not-here"></a>
 </h3>
-<p>Rollback, and removing the files expired snapshots leave behind, are
-not in this version. <code>iceberg-rust</code> 0.11 has no transaction
-action for rollback, so that gap is upstream’s; orphan-file removal is
-possible with what it has, and is this package’s to add:</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<p>Removing the files that expired snapshots leave behind is not in this
+version:</p>
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">features</span></span>
 <span><span class="va">features</span><span class="op">[</span></span>
-<span>  <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grepl</a></span><span class="op">(</span><span class="st">"snapshot|orphan|branch"</span>, <span class="va">features</span><span class="op">$</span><span class="va">feature</span>, ignore.case <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>,</span>
+<span>  <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grepl</a></span><span class="op">(</span><span class="st">"snapshot|orphan|branch|rollback"</span>, <span class="va">features</span><span class="op">$</span><span class="va">feature</span>, ignore.case <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>,</span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"supported"</span>, <span class="st">"reason"</span><span class="op">)</span></span>
 <span><span class="op">]</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 3</span></span></span>
-<span><span class="co">#&gt;   feature              supported reason                                         </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                          </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> Snapshot time travel TRUE      <span style="color: #BB0000;">NA</span>                                             </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Branch and tag reads TRUE      icebergr_scan(ref =) and icebergr_refs(); crea…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Snapshot history     TRUE      <span style="color: #BB0000;">NA</span>                                             </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Snapshot expiry      TRUE      Rewrites metadata only; the expired snapshots'…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Orphan file removal  FALSE     Not in this version of icebergr: deleting file…</span></span></code></pre></div>
-<p>Reading a table that another engine has rolled back works normally:
-time travel is a read, and reading by snapshot id, by time or by
-reference is all here.</p>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 7 × 3</span></span></span>
+<span><span class="co">#&gt;   feature                  supported reason                                     </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                      </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> Snapshot time travel     TRUE      <span style="color: #BB0000;">NA</span>                                         </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Branch and tag reads     TRUE      icebergr_scan(ref =) and icebergr_refs()   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Manage branches and tags TRUE      icebergr_create_tag(), icebergr_create_bra…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Rollback                 TRUE      icebergr_rollback() makes an earlier snaps…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Snapshot history         TRUE      <span style="color: #BB0000;">NA</span>                                         </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Snapshot expiry          TRUE      Rewrites metadata only; the expired snapsh…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Orphan file removal      FALSE     Not in this version of icebergr: deleting …</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 class="unnumbered" id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>

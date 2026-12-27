@@ -269,6 +269,9 @@
 </tr><tr><td><code>29b3a20d</code></td>
 <td>Reads a file with very long values in smaller batches, where a batch would hold more text than its offsets can address</td>
 <td></td>
+</tr><tr><td><code>6419aa7d</code></td>
+<td>Adds a transaction action for updates that the caller makes, so that a change of the columns and the rows that need it are one commit</td>
+<td></td>
 </tr></tbody></table><p><code>src/rust/vendor-config.toml</code> names the same repository and revision, because cargo replaces a git source only by an entry that matches it exactly. <code>tools/vendor.R</code> checks that it does.</p>
 <p><strong>Moving to another revision.</strong> Push it to the fork, put it in <code>Cargo.toml</code> (four times) and <code>vendor-config.toml</code>, run <code>cargo update</code> for the four crates, and set <code>AFTER_RELEASE</code> in <code>build.rs</code> if a release has come out since. <strong>A revision that a CRAN release was built from is tagged <code>icebergr-&lt;version&gt;</code> in the fork and is never removed</strong>, or that release could no longer be built with its optional features.</p>
 <p><strong>When upstream releases what is above</strong>, go back to the release on crates.io: four version numbers in <code>Cargo.toml</code>, and no git entry in <code>vendor-config.toml</code>. <code>tools/config.R</code> then needs only crates.io to answer.</p>

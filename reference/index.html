@@ -315,9 +315,39 @@
         </dt>
         <dd>Register an existing table with a catalog</dd>
       </dl></div><div class="section level2">
+      <h2 id="versions">Versions<a class="anchor" aria-label="anchor" href="#versions"></a></h2>
+
+      <div class="section-desc"><p>Name a snapshot, so that an analysis can say which data it used, and go back to an earlier state. <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> reads any of them.</p></div>
+
+      <dl></dl></div><div class="section level2">
+
+
+
+
+      <dl><dt>
+
+          <code><a href="icebergr_create_tag.html">icebergr_create_tag()</a></code> <code><a href="icebergr_create_tag.html">icebergr_create_branch()</a></code>
+
+        </dt>
+        <dd>Name a snapshot with a tag or a branch</dd>
+
+        <dt>
+
+          <code><a href="icebergr_drop_ref.html">icebergr_drop_ref()</a></code>
+
+        </dt>
+        <dd>Drop a tag or a branch</dd>
+
+        <dt>
+
+          <code><a href="icebergr_rollback.html">icebergr_rollback()</a></code>
+
+        </dt>
+        <dd>Go back to an earlier state of a table</dd>
+      </dl></div><div class="section level2">
       <h2 id="maintaining">Maintaining<a class="anchor" aria-label="anchor" href="#maintaining"></a></h2>
 
-      <div class="section-desc"><p>Metadata-only changes, each one commit: properties, columns, snapshot expiry, format version and sort order. And a look at whether every file of a table is there and whole.</p></div>
+      <div class="section-desc"><p>Metadata-only changes, each one commit: properties, columns, partitioning, snapshot expiry, format version and sort order. And a look at whether every file of a table is there and whole.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -343,7 +373,14 @@
           <code><a href="icebergr_update_schema.html">icebergr_update_schema()</a></code>
 
         </dt>
-        <dd>Add and drop columns</dd>
+        <dd>Change a table's columns</dd>
+
+        <dt>
+
+          <code><a href="icebergr_update_partitions.html">icebergr_update_partitions()</a></code>
+
+        </dt>
+        <dd>Change what a table is partitioned by</dd>
 
         <dt>
 

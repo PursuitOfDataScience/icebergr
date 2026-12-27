@@ -26,10 +26,15 @@ A tibble with one row per reference: `name`, `type` (`"branch"` or
 
 ## Details
 
-Read any reference with `icebergr_scan(tbl, ref = "name")`. Creating and
-moving references needs transaction actions `iceberg-rust` does not have
-yet; tables whose branches and tags another engine manages read
-normally.
+Read any reference with `icebergr_scan(tbl, ref = "name")`.
+[`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+and
+[`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+make them,
+[`icebergr_drop_ref()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.md)
+drops them, and
+[`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
+moves `main`.
 
 ## Examples
 
@@ -39,6 +44,6 @@ icebergr_refs(tbl)
 #> # A tibble: 1 × 6
 #>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 3868947808736531798                    NA                  NA
+#> 1 main  branch 2079560694898878802                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```

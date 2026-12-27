@@ -159,14 +159,14 @@ spec come from the table metadata:</p>
 <code class="sourceCode R"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_example_table.html">icebergr_example_table</a></span><span class="op">(</span>rows <span class="op">=</span> <span class="fl">200</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 5</span></span></span>
-<span><span class="co">#&gt;   field_id name        type        required doc  </span></span>
-<span><span class="co">#&gt;      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>        1 id          int         FALSE    <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 event       string      FALSE    <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>        3 amount      double      FALSE    <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>        4 day         date        FALSE    <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span>        5 recorded_at timestamptz FALSE    <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 6</span></span></span>
+<span><span class="co">#&gt;   field_id name        type        required identifier doc  </span></span>
+<span><span class="co">#&gt;      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>        1 id          int         FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 event       string      FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>        3 amount      double      FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>        4 day         date        FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span>        5 recorded_at timestamptz FALSE    FALSE      <span style="color: #BB0000;">NA</span></span></span>
 <span><span class="fu"><a href="../reference/icebergr_partitions.html">icebergr_partitions</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 0 × 7</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 7 variables: spec_id &lt;int&gt;, field_id &lt;int&gt;, name &lt;chr&gt;, transform &lt;chr&gt;,</span></span></span>
@@ -177,8 +177,8 @@ spec come from the table metadata:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 8397960262238503043 append              200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 2187050952767698583 append              200</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 909375126677298669  append              200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 1548073653903449004 append              200</span></span></code></pre></div>
 <p>And the manifests are what makes a scan plan possible without opening
 any data file, since <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> reads bounds out
 of the manifest rather than out of Parquet:</p>
@@ -268,16 +268,16 @@ upstream:</p>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span></span>
 <span><span class="op">]</span>, <span class="fl">8</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 8 × 2</span></span></span>
-<span><span class="co">#&gt;   feature                           reason                                      </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                             <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                       </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog                  Requires the optional 'glue' Cargo feature  </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)               Requires the optional 's3' Cargo feature, w…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage              Requires the optional 'gcs' Cargo feature, …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage           Requires the optional 'azure' Cargo feature…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown             iceberg-rust cannot plan a scan filtered or…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Orphan file removal               Not in this version of icebergr: deleting f…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Hadoop/filesystem catalog         Not implemented in iceberg-rust; the direct…</span></span></code></pre></div>
+<span><span class="co">#&gt;   feature                   reason                                              </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                               </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          Requires the optional 'glue' Cargo feature          </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)       Requires the optional 's3' Cargo feature, which the…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Orphan file removal       Not in this version of icebergr: deleting files no …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Row limit pushdown        iceberg-rust has no row limit in its scan API; limi…</span></span></code></pre></div>
 <p>Reading a table another engine wrote with features this package does
 not implement still works, as long as the scan does not need them. That
 is the property the format was designed to have.</p>

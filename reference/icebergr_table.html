@@ -83,7 +83,7 @@ mutating this one, so a handle always reads a consistent view.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/integer.html" class="external-link">integer</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpLFJxPU/warehouse2b1fee81533/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpiPOvTZ/warehouse292a2f216a67/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>
@@ -91,10 +91,10 @@ mutating this one, so a handle always reads a consistent view.</p>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu">icebergr_table</span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 5</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name  type  required doc  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id    int   FALSE    <span style="color: #BB0000;">NA</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 6</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name  type  required identifier doc  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id    int   FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
 <span class="r-in"><span><span class="co"># The same call against a REST catalog, which needs a server.</span></span></span>

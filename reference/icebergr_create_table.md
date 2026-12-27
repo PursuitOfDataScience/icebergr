@@ -131,12 +131,12 @@ tbl <- icebergr_create_table(
   properties = c("write.parquet.compression-codec" = "zstd")
 )
 icebergr_schema(tbl)
-#> # A tibble: 3 × 5
-#>   field_id name   type           required doc  
-#>      <int> <chr>  <chr>          <lgl>    <chr>
-#> 1        1 id     int            TRUE     NA   
-#> 2        2 amount decimal(12, 2) FALSE    NA   
-#> 3        3 at     timestamptz    FALSE    NA   
+#> # A tibble: 3 × 6
+#>   field_id name   type           required identifier doc  
+#>      <int> <chr>  <chr>          <lgl>    <lgl>      <chr>
+#> 1        1 id     int            TRUE     FALSE      NA   
+#> 2        2 amount decimal(12, 2) FALSE    FALSE      NA   
+#> 3        3 at     timestamptz    FALSE    FALSE      NA   
 icebergr_partitions(tbl)
 #> # A tibble: 2 × 7
 #>   spec_id field_id name      transform source_id source_name is_default

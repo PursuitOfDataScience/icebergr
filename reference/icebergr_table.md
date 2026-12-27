@@ -43,7 +43,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmpLFJxPU/warehouse2b1fee81533/db/events
+#>   location: /tmp/RtmpiPOvTZ/warehouse292a2f216a67/db/events
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1
@@ -51,10 +51,10 @@ icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 
 tbl <- icebergr_table(catalog, "db.events")
 icebergr_schema(tbl)
-#> # A tibble: 1 × 5
-#>   field_id name  type  required doc  
-#>      <int> <chr> <chr> <lgl>    <chr>
-#> 1        1 id    int   FALSE    NA   
+#> # A tibble: 1 × 6
+#>   field_id name  type  required identifier doc  
+#>      <int> <chr> <chr> <lgl>    <lgl>      <chr>
+#> 1        1 id    int   FALSE    FALSE      NA   
 
 if (FALSE) { # \dontrun{
 # The same call against a REST catalog, which needs a server.

@@ -3,9 +3,9 @@
 Writing is where a table format earns its keep: a commit is a
 table-format operation, not a query (The Apache Software Foundation
 2026). This package creates namespaces and tables, partitioned or not,
-appends to them, and maintains them: properties, columns, snapshot
-expiry, sort order and format version. Everything it will not do, it
-refuses before writing anything.
+appends to them, and maintains them: properties, columns, partitioning,
+tags and branches, snapshot expiry, sort order and format version.
+Everything it will not do, it refuses before writing anything.
 
 Every example here runs against a local warehouse on your own machine.
 
@@ -117,7 +117,7 @@ prunes on:
 
 plan <- icebergr_scan_plan(icebergr_scan(orders, filter = day >= as.Date("2026-07-01")))
 plan$partition
-#> [1] "day_month=2026-07" "day_month=2026-08"
+#> [1] "day_month=2026-08" "day_month=2026-07"
 ```
 
 Two of the three monthly partitions were planned; the June file was
@@ -240,25 +240,63 @@ icebergr_properties(orders)
 #> 2 write.parquet.compression-codec      zstd
 ```
 
-**Columns** are added as optional and dropped without rewriting any data
-file: Iceberg tracks columns by id, so rows written before a column
-existed read it as `NA`.
+**Columns** are added, dropped, renamed, widened and moved without
+rewriting any data file: Iceberg tracks columns by id, so a renamed
+column keeps its values, and rows written before a column existed read
+it as `NA`.
 
 ``` r
 
-orders <- icebergr_update_schema(orders, add = data.frame(channel = character()))
-icebergr_schema(orders)[, c("name", "type", "required")]
-#> # A tibble: 5 × 3
-#>   name    type           required
-#>   <chr>   <chr>          <lgl>   
-#> 1 id      int            TRUE    
-#> 2 item    string         FALSE   
-#> 3 amount  decimal(10, 2) FALSE   
-#> 4 day     date           FALSE   
-#> 5 channel string         FALSE
+orders <- icebergr_update_schema(
+  orders,
+  add = data.frame(channel = character()),
+  rename = c(product = "item"),
+  types = c(id = "long"),
+  move = c(channel = "after:id"),
+  doc = c(amount = "In dollars, tax included")
+)
+icebergr_schema(orders)[, c("name", "type", "required", "doc")]
+#> # A tibble: 5 × 4
+#>   name    type           required doc                     
+#>   <chr>   <chr>          <lgl>    <chr>                   
+#> 1 id      long           TRUE     NA                      
+#> 2 channel string         FALSE    NA                      
+#> 3 product string         FALSE    NA                      
+#> 4 amount  decimal(10, 2) FALSE    In dollars, tax included
+#> 5 day     date           FALSE    NA
 ```
 
-An append can do the same on the way in, with `evolve = TRUE`.
+It is one commit, so nobody sees the table halfway. An append can add
+columns on the way in, with `evolve = TRUE`, and that is one commit with
+the rows.
+
+**Partitioning** can change as the table grows. The files that are there
+stay as they are and are still found by their old partitions; what is
+written from now on follows the new ones:
+
+``` r
+
+orders <- icebergr_update_partitions(orders, add = "bucket(4, id)")
+orders <- icebergr_append(orders, data.frame(
+  id = 6:7, channel = "web", product = "filter", amount = "3.50",
+  day = as.Date("2026-08-03")
+))
+icebergr_partitions(orders, all = TRUE)[, c("spec_id", "name", "transform", "data_files")]
+#> # A tibble: 3 × 4
+#>   spec_id name        transform data_files
+#>     <int> <chr>       <chr>          <dbl>
+#> 1       0 day_month   month              4
+#> 2       1 day_month   month              2
+#> 3       1 id_bucket_4 bucket[4]          2
+```
+
+**A bad load** is undone by
+[`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md),
+which goes back to an earlier snapshot, and
+[`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+names a state to keep.
+[`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md)
+has both.
 
 **Snapshot expiry** keeps the metadata from growing with every commit.
 It only rewrites metadata: the expired snapshots’ files stay on disk,
@@ -267,7 +305,7 @@ and time travel to them stops working.
 ``` r
 
 nrow(icebergr_snapshots(orders))
-#> [1] 2
+#> [1] 3
 orders <- icebergr_expire_snapshots(orders, retain_last = 1, older_than = Sys.time() + 60)
 nrow(icebergr_snapshots(orders))
 #> [1] 1
@@ -292,7 +330,7 @@ memory <- icebergr_catalog("memory", warehouse = warehouse)
 icebergr_create_namespace(memory, "shop")
 again <- icebergr_register_table(memory, "shop.orders", file.path(warehouse, "shop", "orders"))
 icebergr_count(again)
-#> [1] 5
+#> [1] 7
 ```
 
 Given a directory, icebergr picks the metadata file with the highest
@@ -314,7 +352,7 @@ the warehouse:
 ``` r
 
 features <- icebergr_spec_support()$features
-writes <- grepl("delete|merge|overwrite|evolution|rename|compaction|orphan",
+writes <- grepl("delete|merge|overwrite|compaction|orphan",
   features$feature,
   ignore.case = TRUE
 )
@@ -322,16 +360,14 @@ features[
   writes & !is.na(features$supported) & !features$supported,
   c("feature", "reason")
 ]
-#> # A tibble: 7 × 2
-#>   feature                           reason                                      
-#>   <chr>                             <chr>                                       
-#> 1 Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and …
-#> 2 Orphan file removal               Not in this version of icebergr: deleting f…
-#> 3 Row-level deletes (write)         iceberg-rust 0.11 can write an equality del…
-#> 4 MERGE / upsert                    Needs row-level deletes plus an overwrite, …
-#> 5 Overwrite writes                  iceberg-rust 0.11 has no overwrite or rewri…
-#> 6 Partition evolution               iceberg-rust 0.11 has no transaction action…
-#> 7 Compaction / maintenance          Compaction needs a rewrite action iceberg-r…
+#> # A tibble: 5 × 2
+#>   feature                   reason                                              
+#>   <chr>                     <chr>                                               
+#> 1 Orphan file removal       Not in this version of icebergr: deleting files no …
+#> 2 Row-level deletes (write) iceberg-rust 0.11 can write an equality delete file…
+#> 3 MERGE / upsert            Needs row-level deletes plus an overwrite, neither …
+#> 4 Overwrite writes          iceberg-rust 0.11 has no overwrite or rewrite trans…
+#> 5 Compaction / maintenance  Compaction needs a rewrite action iceberg-rust 0.11…
 ```
 
 **Overwrites, row-level deletes and `MERGE`.** `fast_append` is the only
@@ -339,10 +375,6 @@ way `iceberg-rust` 0.11 can add files to a table, and although it can
 write an equality delete file, it has no transaction action that commits
 one. Reading merge-on-read tables another engine wrote works: positional
 and equality deletes, and version 3 deletion vectors, are applied.
-
-**Partition evolution, renaming or retyping a column.** Again actions
-`iceberg-rust` does not have yet; tables another engine changed that way
-read normally.
 
 That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more

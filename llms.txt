@@ -225,18 +225,35 @@ reaches the warehouse.
 - [`icebergr_register_table()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.md)
   : Register an existing table with a catalog
 
+## Versions
+
+Name a snapshot, so that an analysis can say which data it used, and go
+back to an earlier state.
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
+reads any of them.
+
+- [`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+  [`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
+  : Name a snapshot with a tag or a branch
+- [`icebergr_drop_ref()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.md)
+  : Drop a tag or a branch
+- [`icebergr_rollback()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.md)
+  : Go back to an earlier state of a table
+
 ## Maintaining
 
-Metadata-only changes, each one commit: properties, columns, snapshot
-expiry, format version and sort order. And a look at whether every file
-of a table is there and whole.
+Metadata-only changes, each one commit: properties, columns,
+partitioning, snapshot expiry, format version and sort order. And a look
+at whether every file of a table is there and whole.
 
 - [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md)
   : Check that a table is intact
 - [`icebergr_update_properties()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.md)
   : Set and remove table properties
 - [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
-  : Add and drop columns
+  : Change a table's columns
+- [`icebergr_update_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_partitions.md)
+  : Change what a table is partitioned by
 - [`icebergr_expire_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_expire_snapshots.md)
   : Expire old snapshots
 - [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)

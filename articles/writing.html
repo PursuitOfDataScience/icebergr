@@ -73,8 +73,9 @@ Yu<br><span style="font-size:85%;">University of Chicago</span>
 table-format operation, not a query <span class="citation">(The Apache
 Software Foundation 2026)</span>. This package creates namespaces and
 tables, partitioned or not, appends to them, and maintains them:
-properties, columns, snapshot expiry, sort order and format version.
-Everything it will not do, it refuses before writing anything.</p>
+properties, columns, partitioning, tags and branches, snapshot expiry,
+sort order and format version. Everything it will not do, it refuses
+before writing anything.</p>
 <p>Every example here runs against a local warehouse on your own
 machine.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
@@ -169,7 +170,7 @@ on <code>day</code> prunes on:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">plan</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">orders</span>, filter <span class="op">=</span> <span class="va">day</span> <span class="op">&gt;=</span> <span class="fu"><a href="https://rdrr.io/r/base/as.Date.html" class="external-link">as.Date</a></span><span class="op">(</span><span class="st">"2026-07-01"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">plan</span><span class="op">$</span><span class="va">partition</span></span>
-<span><span class="co">#&gt; [1] "day_month=2026-07" "day_month=2026-08"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "day_month=2026-08" "day_month=2026-07"</span></span></code></pre></div>
 <p>Two of the three monthly partitions were planned; the June file was
 skipped without being opened. The transforms agree with the values Java,
 Spark and PyIceberg compute, dates before 1970 and negative numbers
@@ -280,28 +281,57 @@ maintains the table:</p>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> history.expire.min-snapshots-to-keep 2    </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> write.parquet.compression-codec      zstd</span></span></code></pre></div>
-<p><strong>Columns</strong> are added as optional and dropped without
-rewriting any data file: Iceberg tracks columns by id, so rows written
-before a column existed read it as <code>NA</code>.</p>
+<p><strong>Columns</strong> are added, dropped, renamed, widened and
+moved without rewriting any data file: Iceberg tracks columns by id, so
+a renamed column keeps its values, and rows written before a column
+existed read it as <code>NA</code>.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_update_schema.html">icebergr_update_schema</a></span><span class="op">(</span><span class="va">orders</span>, add <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>channel <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"name"</span>, <span class="st">"type"</span>, <span class="st">"required"</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 3</span></span></span>
-<span><span class="co">#&gt;   name    type           required</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id      int            TRUE    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> item    string         FALSE   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> amount  decimal(10, 2) FALSE   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> day     date           FALSE   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> channel string         FALSE</span></span></code></pre></div>
-<p>An append can do the same on the way in, with
-<code>evolve = TRUE</code>.</p>
+<code class="sourceCode R"><span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_update_schema.html">icebergr_update_schema</a></span><span class="op">(</span></span>
+<span>  <span class="va">orders</span>,</span>
+<span>  add <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>channel <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  rename <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>product <span class="op">=</span> <span class="st">"item"</span><span class="op">)</span>,</span>
+<span>  types <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>id <span class="op">=</span> <span class="st">"long"</span><span class="op">)</span>,</span>
+<span>  move <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>channel <span class="op">=</span> <span class="st">"after:id"</span><span class="op">)</span>,</span>
+<span>  doc <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>amount <span class="op">=</span> <span class="st">"In dollars, tax included"</span><span class="op">)</span></span>
+<span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"name"</span>, <span class="st">"type"</span>, <span class="st">"required"</span>, <span class="st">"doc"</span><span class="op">)</span><span class="op">]</span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 4</span></span></span>
+<span><span class="co">#&gt;   name    type           required doc                     </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id      long           TRUE     <span style="color: #BB0000;">NA</span>                      </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> channel string         FALSE    <span style="color: #BB0000;">NA</span>                      </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> product string         FALSE    <span style="color: #BB0000;">NA</span>                      </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> amount  decimal(10, 2) FALSE    In dollars, tax included</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> day     date           FALSE    <span style="color: #BB0000;">NA</span></span></span></code></pre></div>
+<p>It is one commit, so nobody sees the table halfway. An append can add
+columns on the way in, with <code>evolve = TRUE</code>, and that is one
+commit with the rows.</p>
+<p><strong>Partitioning</strong> can change as the table grows. The
+files that are there stay as they are and are still found by their old
+partitions; what is written from now on follows the new ones:</p>
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_update_partitions.html">icebergr_update_partitions</a></span><span class="op">(</span><span class="va">orders</span>, add <span class="op">=</span> <span class="st">"bucket(4, id)"</span><span class="op">)</span></span>
+<span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">orders</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
+<span>  id <span class="op">=</span> <span class="fl">6</span><span class="op">:</span><span class="fl">7</span>, channel <span class="op">=</span> <span class="st">"web"</span>, product <span class="op">=</span> <span class="st">"filter"</span>, amount <span class="op">=</span> <span class="st">"3.50"</span>,</span>
+<span>  day <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/as.Date.html" class="external-link">as.Date</a></span><span class="op">(</span><span class="st">"2026-08-03"</span><span class="op">)</span></span>
+<span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_partitions.html">icebergr_partitions</a></span><span class="op">(</span><span class="va">orders</span>, all <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"spec_id"</span>, <span class="st">"name"</span>, <span class="st">"transform"</span>, <span class="st">"data_files"</span><span class="op">)</span><span class="op">]</span></span>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 3 × 4</span></span></span>
+<span><span class="co">#&gt;   spec_id name        transform data_files</span></span>
+<span><span class="co">#&gt;     <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>       0 day_month   month              4</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>       1 day_month   month              2</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>       1 id_bucket_4 bucket[4]          2</span></span></code></pre></div>
+<p><strong>A bad load</strong> is undone by
+<code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code>, which goes back to an earlier
+snapshot, and <code><a href="../reference/icebergr_create_tag.html">icebergr_create_tag()</a></code> names a state to keep.
+<code><a href="../articles/time-travel.html">vignette("time-travel")</a></code> has both.</p>
 <p><strong>Snapshot expiry</strong> keeps the metadata from growing with
 every commit. It only rewrites metadata: the expired snapshots’ files
 stay on disk, and time travel to them stops working.</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 2</span></span>
+<span><span class="co">#&gt; [1] 3</span></span>
 <span><span class="va">orders</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">orders</span>, retain_last <span class="op">=</span> <span class="fl">1</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span> <span class="op">+</span> <span class="fl">60</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">orders</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
@@ -317,12 +347,12 @@ version 1 table to version 2.</p>
 <code>memory</code> catalog keeps no registry, so a table it did not
 create in this session is added with
 <code><a href="../reference/icebergr_register_table.html">icebergr_register_table()</a></code>, from the table’s directory:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">memory</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"memory"</span>, warehouse <span class="op">=</span> <span class="va">warehouse</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_create_namespace.html">icebergr_create_namespace</a></span><span class="op">(</span><span class="va">memory</span>, <span class="st">"shop"</span><span class="op">)</span></span>
 <span><span class="va">again</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_register_table.html">icebergr_register_table</a></span><span class="op">(</span><span class="va">memory</span>, <span class="st">"shop.orders"</span>, <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">warehouse</span>, <span class="st">"shop"</span>, <span class="st">"orders"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">again</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 5</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 7</span></span></code></pre></div>
 <p>Given a directory, icebergr picks the metadata file with the highest
 version, which is the table’s current state. It goes by the version in
 each file’s name, never by modification time, which copying, syncing or
@@ -339,9 +369,9 @@ file you trust.</p>
 </h3>
 <p>Several write operations are unavailable, and each fails before
 touching the warehouse:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">features</span></span>
-<span><span class="va">writes</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grepl</a></span><span class="op">(</span><span class="st">"delete|merge|overwrite|evolution|rename|compaction|orphan"</span>,</span>
+<span><span class="va">writes</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grepl</a></span><span class="op">(</span><span class="st">"delete|merge|overwrite|compaction|orphan"</span>,</span>
 <span>  <span class="va">features</span><span class="op">$</span><span class="va">feature</span>,</span>
 <span>  ignore.case <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
@@ -349,16 +379,14 @@ touching the warehouse:</p>
 <span>  <span class="va">writes</span> <span class="op">&amp;</span> <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na</a></span><span class="op">(</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span><span class="op">)</span> <span class="op">&amp;</span> <span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span>,</span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span></span>
 <span><span class="op">]</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 7 × 2</span></span></span>
-<span><span class="co">#&gt;   feature                           reason                                      </span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                             <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                       </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Orphan file removal               Not in this version of icebergr: deleting f…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Row-level deletes (write)         iceberg-rust 0.11 can write an equality del…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> MERGE / upsert                    Needs row-level deletes plus an overwrite, …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Overwrite writes                  iceberg-rust 0.11 has no overwrite or rewri…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Partition evolution               iceberg-rust 0.11 has no transaction action…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Compaction / maintenance          Compaction needs a rewrite action iceberg-r…</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 2</span></span></span>
+<span><span class="co">#&gt;   feature                   reason                                              </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                               </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> Orphan file removal       Not in this version of icebergr: deleting files no …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Row-level deletes (write) iceberg-rust 0.11 can write an equality delete file…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> MERGE / upsert            Needs row-level deletes plus an overwrite, neither …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Overwrite writes          iceberg-rust 0.11 has no overwrite or rewrite trans…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Compaction / maintenance  Compaction needs a rewrite action iceberg-rust 0.11…</span></span></code></pre></div>
 <p><strong>Overwrites, row-level deletes and
 <code>MERGE</code>.</strong> <code>fast_append</code> is the only way
 <code>iceberg-rust</code> 0.11 can add files to a table, and although it
@@ -366,9 +394,6 @@ can write an equality delete file, it has no transaction action that
 commits one. Reading merge-on-read tables another engine wrote works:
 positional and equality deletes, and version 3 deletion vectors, are
 applied.</p>
-<p><strong>Partition evolution, renaming or retyping a column.</strong>
-Again actions <code>iceberg-rust</code> does not have yet; tables
-another engine changed that way read normally.</p>
 <p>That split, refusing loudly here while reading whatever anyone else
 wrote, is deliberate. A narrow surface that is correct is worth more
 than a broad one that commits something subtly wrong, and the format is
@@ -379,7 +404,7 @@ Foundation 2026)</span>.</p>
 <div class="section level3">
 <h3 id="checking-before-you-write">Checking before you write<a class="anchor" aria-label="anchor" href="#checking-before-you-write"></a>
 </h3>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_table_exists.html">icebergr_table_exists</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.orders"</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span>
 <span><span class="fu"><a href="../reference/icebergr_table_exists.html">icebergr_table_exists</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.nothing_here"</span><span class="op">)</span></span>

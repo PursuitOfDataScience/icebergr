@@ -58,21 +58,22 @@
 
 
 <dt id="arg-all">all<a class="anchor" aria-label="anchor" href="#arg-all"></a></dt>
-<dd><p>Report every partition spec the table has had, not only the
-current one. A table whose partitioning was changed by another engine keeps
-its old specs, and the files written under them.</p></dd>
+<dd><p>Report every partitioning the table has had, not only the current one,
+with the number of data files that each still has. Files keep the partitioning they
+were written with when it changes.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A tibble with one row per partition field: <code>spec_id</code>, <code>field_id</code>,
-<code>name</code>, <code>transform</code>, <code>source_id</code>, <code>source_name</code> and <code>is_default</code>. An
-unpartitioned table returns zero rows.</p>
+<code>name</code>, <code>transform</code>, <code>source_id</code>, <code>source_name</code> and <code>is_default</code>. With <code>all = TRUE</code>
+also <code>data_files</code>, which counts those of the whole spec. A partitioning without
+fields has no row, so an unpartitioned table returns zero rows.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p><code><a href="icebergr_create_table.html">icebergr_create_table()</a></code>'s <code>partition_by</code> to create a partitioned
-table.</p></div>
+table, and <code><a href="icebergr_update_partitions.html">icebergr_update_partitions()</a></code> to change what it is partitioned by.</p></div>
     </div>
 
     <div class="section level2">

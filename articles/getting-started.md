@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2ed252394142/db/events
+#>   location: <tempdir>/icebergr-warehouse2d246e7ac7c3/db/events
 #>   format:   v2
-#>   snapshot: 7996325149085575909
+#>   snapshot: 7001142575175758503
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -61,14 +61,14 @@ machine does not resolve on another.
 ``` r
 
 icebergr_schema(tbl)
-#> # A tibble: 5 × 5
-#>   field_id name        type        required doc  
-#>      <int> <chr>       <chr>       <lgl>    <chr>
-#> 1        1 id          int         FALSE    NA   
-#> 2        2 event       string      FALSE    NA   
-#> 3        3 amount      double      FALSE    NA   
-#> 4        4 day         date        FALSE    NA   
-#> 5        5 recorded_at timestamptz FALSE    NA
+#> # A tibble: 5 × 6
+#>   field_id name        type        required identifier doc  
+#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
+#> 1        1 id          int         FALSE    FALSE      NA   
+#> 2        2 event       string      FALSE    FALSE      NA   
+#> 3        3 amount      double      FALSE    FALSE      NA   
+#> 4        4 day         date        FALSE    FALSE      NA   
+#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
 ```
 
 `type` is the Iceberg type, not the R type. The mapping to R happens on
@@ -197,8 +197,8 @@ icebergr_scan_plan(icebergr_scan(tbl))[, c("record_count", "file_size_in_bytes")
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4890
-#> 2          200               4985
+#> 1          200               4985
+#> 2          200               4890
 ```
 
 ``` r
@@ -241,8 +241,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 7689573989891502564 append              200           200
-#> 2 7996325149085575909 append              200           400
+#> 1 9038266092816092274 append              200           200
+#> 2 7001142575175758503 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -276,14 +276,14 @@ will show you what those columns were:
 ``` r
 
 icebergr_schema(tbl, snapshot_id = history$snapshot_id[[1]])
-#> # A tibble: 5 × 5
-#>   field_id name        type        required doc  
-#>      <int> <chr>       <chr>       <lgl>    <chr>
-#> 1        1 id          int         FALSE    NA   
-#> 2        2 event       string      FALSE    NA   
-#> 3        3 amount      double      FALSE    NA   
-#> 4        4 day         date        FALSE    NA   
-#> 5        5 recorded_at timestamptz FALSE    NA
+#> # A tibble: 5 × 6
+#>   field_id name        type        required identifier doc  
+#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
+#> 1        1 id          int         FALSE    FALSE      NA   
+#> 2        2 event       string      FALSE    FALSE      NA   
+#> 3        3 amount      double      FALSE    FALSE      NA   
+#> 4        4 day         date        FALSE    FALSE      NA   
+#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
 ```
 
 ### Writing
@@ -402,24 +402,22 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 15 × 2
-#>    feature                           reason                                     
-#>    <chr>                             <chr>                                      
-#>  1 AWS Glue catalog                  Requires the optional 'glue' Cargo feature 
-#>  2 Object storage (S3)               Requires the optional 's3' Cargo feature, …
-#>  3 Google Cloud Storage              Requires the optional 'gcs' Cargo feature,…
-#>  4 Azure Data Lake Storage           Requires the optional 'azure' Cargo featur…
-#>  5 Nested field pushdown             iceberg-rust cannot plan a scan filtered o…
-#>  6 Rename, retype or reorder columns iceberg-rust 0.11's schema action adds and…
-#>  7 Orphan file removal               Not in this version of icebergr: deleting …
-#>  8 Hadoop/filesystem catalog         Not implemented in iceberg-rust; the direc…
-#>  9 Row limit pushdown                iceberg-rust has no row limit in its scan …
-#> 10 Row-level deletes (write)         iceberg-rust 0.11 can write an equality de…
-#> 11 MERGE / upsert                    Needs row-level deletes plus an overwrite,…
-#> 12 Overwrite writes                  iceberg-rust 0.11 has no overwrite or rewr…
-#> 13 Partition evolution               iceberg-rust 0.11 has no transaction actio…
-#> 14 Compaction / maintenance          Compaction needs a rewrite action iceberg-…
-#> 15 Table encryption                  Not exposed by this version of icebergr
+#> # A tibble: 13 × 2
+#>    feature                   reason                                             
+#>    <chr>                     <chr>                                              
+#>  1 AWS Glue catalog          Requires the optional 'glue' Cargo feature         
+#>  2 Object storage (S3)       Requires the optional 's3' Cargo feature, which th…
+#>  3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which t…
+#>  4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which…
+#>  5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or projec…
+#>  6 Orphan file removal       Not in this version of icebergr: deleting files no…
+#>  7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cat…
+#>  8 Row limit pushdown        iceberg-rust has no row limit in its scan API; lim…
+#>  9 Row-level deletes (write) iceberg-rust 0.11 can write an equality delete fil…
+#> 10 MERGE / upsert            Needs row-level deletes plus an overwrite, neither…
+#> 11 Overwrite writes          iceberg-rust 0.11 has no overwrite or rewrite tran…
+#> 12 Compaction / maintenance  Compaction needs a rewrite action iceberg-rust 0.1…
+#> 13 Table encryption          Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this

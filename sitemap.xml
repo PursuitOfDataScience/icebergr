@@ -24,7 +24,9 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_namespace.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_namespace.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_table.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_example_table.html</loc></url>
@@ -41,6 +43,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_register_table.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_reload.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rename_table.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_rollback.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.html</loc></url>
@@ -51,6 +54,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table_exists.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_namespace.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_partitions.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.html</loc></url>

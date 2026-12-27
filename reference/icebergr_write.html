@@ -104,8 +104,9 @@ as <code>compression</code>, <code>properties</code>, <code>evolve</code> and <c
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Creating and appending are two commits, so a table created here has two
-snapshots: the empty table, and the append.</p>
+    <p>Creating the table and adding the rows are two commits. If the rows cannot be added, the
+table is dropped again, so that a failed call leaves no empty table. It stays only if
+nobody can say whether they were added; see <a href="icebergr_errors.html">icebergr_errors</a>.</p>
     </div>
 
     <div class="section level2">

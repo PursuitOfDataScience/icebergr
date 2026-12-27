@@ -105,9 +105,9 @@ have changed since it was opened.</p>
 <dd><p>Reads that need the file fail. If there
 is a backup of it, put it back under the same name. If not, the snapshots that do not
 need the file still read: <code>icebergr_scan(tbl, snapshot_id = )</code> reads one of those that
-are not in <code>snapshots</code>. A damaged <code>"metadata"</code> file is the newest one of a table in a
-<code>directory</code> catalog. Move it out of the directory, and the table is what the file before
-it says.</p></dd>
+are not in <code>snapshots</code>, and <code><a href="icebergr_rollback.html">icebergr_rollback()</a></code> makes it the table's current one. A
+damaged <code>"metadata"</code> file is the newest one of a table in a <code>directory</code> catalog. Move it
+out of the directory, and the table is what the file before it says.</p></dd>
 
 <dt><code>"forked"</code></dt>
 <dd><p>Two writers that did not know of each other each made the next version of
