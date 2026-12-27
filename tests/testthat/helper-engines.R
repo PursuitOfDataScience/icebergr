@@ -13,8 +13,10 @@ engines <- function() {
 as_engine_text <- function(x) {
   if (is.data.frame(x)) {
     fields <- lapply(x, as_engine_text)
+    # R cannot tell a struct that is missing from one that holds nothing but NA.
+    missing <- Reduce(`&`, lapply(fields, is.na))
     fields <- Map(function(name, v) paste0(name, ": ", ifelse(is.na(v), "None", v)), names(x), fields)
-    return(paste0("{", do.call(paste, c(unname(fields), sep = ", ")), "}"))
+    return(ifelse(missing, NA, paste0("{", do.call(paste, c(unname(fields), sep = ", ")), "}")))
   }
   if (inherits(x, "blob")) {
     return(vapply(x, function(v) if (is.null(v)) NA_character_ else paste(v, collapse = ""), ""))
@@ -25,7 +27,10 @@ as_engine_text <- function(x) {
         return(NA_character_)
       }
       if (is.data.frame(v) && identical(names(v), c("key", "value"))) {
-        # A map.
+        # A map. PyIceberg gives an empty one as an empty list.
+        if (!nrow(v)) {
+          return("[]")
+        }
         pairs <- paste0(as_engine_text(v$key), ": ", as_engine_text(v$value))
         return(paste0("{", paste(pairs, collapse = ", "), "}"))
       }
@@ -47,8 +52,11 @@ as_engine_text <- function(x) {
     shape <- if (inherits(x, "hms")) "%H:%M:%S" else "%Y-%m-%dT%H:%M:%S"
     paste0(format(.POSIXct(secs, tz = "UTC"), shape), sprintf(".%06.0f", micros - secs * 1e6))
   } else {
+    # As Python writes numbers.
+    long <- !is.na(x) & abs(x) >= 1e16
     text <- vapply(as.numeric(x), function(v) format(v, digits = 15, scientific = FALSE), "")
-    ifelse(is.finite(x) & x == trunc(x), paste0(text, ".0"), text)
+    text[long] <- sprintf("%.15g", as.numeric(x)[long])
+    ifelse(is.finite(x) & x == trunc(x) & !long, paste0(text, ".0"), text)
   }
   out[is.na(x) & !is.nan(suppressWarnings(as.numeric(x)))] <- NA_character_
   out

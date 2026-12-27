@@ -171,6 +171,32 @@ test_that("nested columns of a migrated table are found by name", {
   expect_equal(got$mp[[1]]$value, 1L)
 })
 
+test_that("files that Spark wrote are added as Spark adds them", {
+  by_id <- function(x) x[order(x$id), ]
+  for (name in c("mig", "mignest")) {
+    theirs <- by_id(icebergr_collect(spark_table(name)))
+    raw <- file.path(engines(), "raw", name)
+    # They belong to the table of the test, which could delete them.
+    dir <- withr::local_tempdir()
+    file.copy(raw, dir, recursive = TRUE)
+    files <- list.files(file.path(dir, name), "[.]parquet$", recursive = TRUE, full.names = TRUE)
+    expect_gt(length(files), 0)
+
+    catalog <- local_directory_catalog()
+    icebergr_create_namespace(catalog, "db")
+    like <- nanoarrow::as_nanoarrow_array_stream(icebergr_scan(spark_table(name)))$get_schema()
+    tbl <- icebergr_create_table(catalog, "db.t", like, partition_by = if (name == "mig") "g")
+    tbl <- suppressMessages(icebergr_add_files(tbl, files))
+    expect_equal(by_id(icebergr_collect(tbl)), theirs)
+    expect_equal(nrow(icebergr_check(tbl)), 0)
+    if (name == "mig") {
+      expect_equal(ids(tbl, filter = g == "a"), 1:2)
+      expect_equal(ids(tbl, filter = is.na(g)), 4)
+      expect_equal(ids(tbl, filter = ts < as.POSIXct("1970-01-01", tz = "UTC")), 2)
+    }
+  }
+})
+
 # --- Partitioning that changed ----------------------------------------------------
 
 test_that("tables whose partitioning changed read and filter", {

@@ -5,6 +5,7 @@
 //! that can be expressed in R -- argument checking, filter translation, tibble
 //! construction -- lives in R, where it is easier to test and to read.
 
+mod add_files;
 mod align;
 mod arrow_bridge;
 mod auth;
@@ -124,5 +125,6 @@ extendr_module! {
     use write;
     use rewrite;
     use upsert;
+    use add_files;
     use arrow_bridge;
 }

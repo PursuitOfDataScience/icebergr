@@ -136,6 +136,39 @@ the table before the first batch is read; a failure after that, such as a value
 in a later batch that does not fit its column, removes every file the append had
 written. A failed append leaves the warehouse as it found it.
 
+### Files that are there already
+
+`icebergr_add_files()` makes Parquet files part of a table where they are. Nothing is
+copied, so a folder that another program filled is a table in seconds:
+
+```{r, include = FALSE}
+export <- tempfile("export")
+dir.create(export)
+for (day in c("2026-08-05", "2026-08-06")) {
+  file <- icebergr_write(catalog, "shop.other", mode = "overwrite", data.frame(
+    id = 1:2, item = c("mug", "scale"), day = as.Date(day)
+  ))
+  file.copy(icebergr_files(file)$file_path, file.path(export, paste0(day, ".parquet")))
+}
+icebergr_drop_table(catalog, "shop.other", purge = TRUE)
+```
+
+```{r}
+files <- list.files(export, "[.]parquet$", full.names = TRUE)
+basename(files)
+
+visits <- icebergr_create_table(
+  catalog, "shop.visits", data.frame(id = integer(), item = character(), day = as.Date(character())),
+  partition_by = "day(day)"
+)
+visits <- icebergr_add_files(visits, files)
+icebergr_count(icebergr_scan(visits, filter = day == as.Date("2026-08-06")))
+```
+
+The end of a Parquet file says which columns it has and between which values they lie,
+which is how each file got its partition. One that does not fit the table is refused
+with the reason, and `icebergr_append()` can take its rows.
+
 ### Values go in as they are
 
 An append does not change a value to make it fit. `2.5` for an `int` column, or a

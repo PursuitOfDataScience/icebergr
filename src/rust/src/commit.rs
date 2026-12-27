@@ -543,7 +543,7 @@ impl Written {
     }
 }
 
-fn some_of(files: &[String]) -> String {
+pub fn some_of(files: &[String]) -> String {
     let named = files[..files.len().min(NAMED)].join(", ");
     match files.len().saturating_sub(NAMED) {
         0 => named,

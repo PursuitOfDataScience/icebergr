@@ -193,6 +193,10 @@ an environment variable says where that program is. The `engines` job in
 | `test-object-storage.R` | S3 and Glue, on a server such as moto | `ICEBERGR_TEST_S3_ENDPOINT`, with a bucket called `icebergr`, and a build with `glue` |
 | `test-faults.R` | Lost answers, full disks, wrong clocks and the user's Ctrl-C | `ICEBERGR_TEST_FAULTS`, the path of `tests/faults`, on Linux with a C compiler and Python |
 
+`tests/testthat/parquet` has small Parquet files as programs without Iceberg write them, for
+`test-add-files.R`. `tests/engines/parquet_files.py` made them, and the `engines` job runs it
+again with the pyarrow and the DuckDB of the day.
+
 The servers in `tests/faults` listen on the loopback interface, and each explains
 itself in its first lines. The three C files there are preloaded in front of the C
 library: one loses the answer of `link()` as NFS can, one fills the disk, and one
@@ -240,7 +244,7 @@ as soon as upstream has it.
 | `7be2cb2e` | Reads specs with two fields on one time column, or a field named after a column | #3972 |
 | `33b5bf4c` | Refuses to read what the catalog restricts and iceberg-rust cannot enforce | #3989 |
 | `5144e07b` | Uses the namespace separator a REST server asks for | #3802 |
-| `224f0a51` | Makes `parquet_files_to_data_files()` public, for registering existing files | |
+| `224f0a51`, `57bf1332` | Describe a Parquet file that is there already as a data file, from its footer alone, for registering existing files | |
 | `8ca04853` | Filters on a `time` column | #3448 |
 | `1663c778` | Reads a `uuid` partition column whose value is only in the metadata | #4027 |
 | `b5d5deb9` | Escapes partition field names in manifests, as Java does | #3956 |

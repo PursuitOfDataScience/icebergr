@@ -20,6 +20,7 @@ feature_matrix <- function() {
     "Snapshot history", TRUE, NA_character_,
     "Metadata tables", TRUE, "Files with column statistics, manifests, references and the metadata log, read from the manifests without opening data files",
     "Append writes", TRUE, NA_character_,
+    "Add existing Parquet files", TRUE, "icebergr_add_files() makes files part of a table where they are, a Hive table's among them",
     "Streaming appends", TRUE, "An Arrow stream is written batch by batch, and a failed append removes the files it wrote",
     "Row-level deletes (write)", TRUE, "icebergr_delete() writes the files that have such rows again without them (copy on write), and writes no delete files",
     "Overwrite writes", TRUE, "icebergr_overwrite() replaces all rows, those that a condition names, or the partitions of the new rows",

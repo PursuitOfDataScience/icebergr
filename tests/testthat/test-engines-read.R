@@ -169,3 +169,48 @@ test_that("the table's settings are those of its Parquet files", {
   expect_gt(as.integer(sub(" .*", "", small)), 1L)
   expect_match(looked(compression = "snappy", properties = c("write.parquet.compression-codec" = "gzip")), "SNAPPY")
 })
+
+test_that("files that were added read the same elsewhere", {
+  python <- Sys.getenv("ICEBERGR_TEST_PYTHON")
+  skip_if(!nzchar(python), "ICEBERGR_TEST_PYTHON names no Python")
+  script <- test_path("..", "engines", "parquet_files.py")
+  skip_if(!file.exists(script), "tests/engines is not in the built package")
+  dir <- withr::local_tempdir()
+  expect_equal(system2(python, shQuote(c("-I", script, dir))), 0)
+
+  catalog <- local_directory_catalog()
+  icebergr_create_namespace(catalog, "db")
+  tables <- list()
+  # `like` has the columns. What `after` makes of the table is what the others are to see.
+  put <- function(name, files, like, ..., after = identity) {
+    tbl <- icebergr_create_table(catalog, name, like, ...)
+    files <- list.files(dir, files, full.names = TRUE)
+    files <- c(files[!dir.exists(files)], list.files(files[dir.exists(files)], recursive = TRUE, full.names = TRUE))
+    tbl <- after(suppressMessages(icebergr_add_files(tbl, files)))
+    expect_equal(nrow(icebergr_check(tbl)), 0)
+    tables[[name]] <<- icebergr_collect(tbl, decimal = "character")
+    tbl
+  }
+
+  put("db.types", "^types", foreign_types())
+  put("db.groups", "^groups", data.frame(id = 1L, name = "", x = 1))
+  put("db.changed", "^groups", data.frame(id = 1L, name = "", x = 1), after = function(tbl) {
+    tbl <- suppressMessages(icebergr_delete(tbl, id == 2))
+    tbl <- icebergr_update_schema(tbl, rename = c(label = "name"), types = c(id = "long"))
+    icebergr_append(tbl, data.frame(id = 7, label = "new", x = NaN))
+  })
+  put("db.spark", "^int96", data.frame(id = 1L, at = Sys.time()))
+  sales <- data.frame(region = "", day = Sys.Date(), id = 1L, amount = 1)
+  for (writer in c("hive", "duckdb")) {
+    tbl <- put(paste0("db.", writer), paste0("^", writer), sales, partition_by = c("region", "day"))
+    expect_setequal(icebergr_collect(tbl)$region, c("north", "a/b=c", NA))
+    expect_equal(sort(icebergr_collect(icebergr_scan(tbl, filter = region == "a/b=c"))$id), 3:4)
+  }
+  put("db.v1", "^hive", sales, partition_by = c("region", "day"), format_version = 1)
+  put("db.part", "^part", data.frame(id = 1L, amount = 1, kind = "", sold = Sys.Date(), gone = ""),
+    partition_by = c("bucket(4, kind)", "month(sold)", "truncate(10, id)")
+  )
+
+  # Spark has no times of day.
+  expect_engines_agree(catalog$warehouse, tables, skip = list(db.types = "Spark"))
+})

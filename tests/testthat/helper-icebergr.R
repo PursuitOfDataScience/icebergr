@@ -277,8 +277,8 @@ local_offline_rest <- function(env = parent.frame()) {
 }
 
 # Every function that changes a table, for the promises that all of them have to keep.
-# `data` is what to append. An upgrade is a change only for a table in format 1, and a
-# rollback one for a table that has two snapshots.
+# `data` is what to append, to a table that has an integer column `id`. An upgrade is a change
+# only for a table in format 1, and a rollback one for a table that has two snapshots.
 table_changes <- function(data) {
   key <- names(data)[[1L]]
   list(
@@ -287,6 +287,7 @@ table_changes <- function(data) {
     delete = function(tbl) suppressMessages(icebergr_delete(tbl, TRUE)),
     overwrite = function(tbl) suppressMessages(icebergr_overwrite(tbl, data)),
     upsert = function(tbl) suppressMessages(icebergr_upsert(tbl, data, by = key)),
+    add_files = function(tbl) suppressMessages(icebergr_add_files(tbl, foreign_file("ids"))),
     # Forward from the first snapshot, to where `main` is.
     fast_forward = function(tbl) icebergr_fast_forward(tbl, "old", to = "main"),
     properties = function(tbl) icebergr_update_properties(tbl, set = c(owner = "me")),
@@ -368,6 +369,35 @@ expect_filters_agree <- function(tbl, data, filters, key = "id") {
     got <- icebergr_collect(icebergr_scan(tbl, filter = !!filter))[[key]]
     testthat::expect_equal(sort(as.numeric(got)), sort(as.numeric(want)), info = rlang::expr_text(filter))
   }
+}
+
+# A copy of a Parquet file that a program without Iceberg wrote; tests/engines/parquet_files.py
+# made them. A file that is added belongs to its table, which may delete it.
+foreign_file <- function(name, to = paste0(name, ".parquet"), dir = withr::local_tempdir(.local_envir = env),
+                         env = parent.frame()) {
+  path <- file.path(dir, to)
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  file.copy(testthat::test_path("parquet", paste0(name, ".parquet")), path)
+  path
+}
+
+# The columns of the file `types` for a table to have, some of them wider than they are in it.
+foreign_types <- function() {
+  flagged <- function(x, flags) nanoarrow::nanoarrow_schema_modify(x, list(flags = flags))
+  optional <- function(x) flagged(x, 2L)
+  nanoarrow::na_struct(list(
+    flag = nanoarrow::na_bool(), tiny = nanoarrow::na_int32(), small = nanoarrow::na_int32(),
+    byte = nanoarrow::na_int32(), count = nanoarrow::na_int64(), n = nanoarrow::na_int64(),
+    big = nanoarrow::na_int64(), single = nanoarrow::na_double(), x = nanoarrow::na_double(),
+    price = nanoarrow::na_decimal128(12, 2), day = nanoarrow::na_date32(),
+    clock = nanoarrow::na_time64("us"), local = nanoarrow::na_timestamp("us", ""),
+    at = nanoarrow::na_timestamp("us", "UTC"), name = nanoarrow::na_string(),
+    long_name = nanoarrow::na_string(), level = nanoarrow::na_string(), raw = nanoarrow::na_binary(),
+    four = nanoarrow::na_fixed_size_binary(4), many = nanoarrow::na_list(nanoarrow::na_int64()),
+    place = optional(nanoarrow::na_struct(list(lat = nanoarrow::na_double(), tag = nanoarrow::na_string()))),
+    # The keys of a map are never missing.
+    scores = nanoarrow::na_map(flagged(nanoarrow::na_string(), 0L), nanoarrow::na_int64())
+  ))
 }
 
 # The data files a table's warehouse holds, relative to it.

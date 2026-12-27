@@ -137,6 +137,18 @@ test_that("a table that icebergr_write() makes is gone again when its rows canno
   expect_equal(icebergr_count(icebergr_write(on$catalog, on$table("t"), data.frame(id = 1L))), 1)
 })
 
+test_that("a file is added together with the names of its columns, and keeps them", {
+  on <- rest_server()
+  tbl <- icebergr_create_table(on$catalog, on$table("t"), data.frame(id = 1L, name = "", x = 1))
+  tbl <- suppressMessages(icebergr_add_files(tbl, foreign_file("groups")))
+  expect_equal(nrow(icebergr_snapshots(tbl)), 1L)
+  before <- icebergr_collect(tbl)
+  icebergr_update_schema(tbl, rename = c(label = "name"))
+  again <- icebergr_table(on$catalog, on$table("t"))
+  expect_equal(icebergr_collect(again), stats::setNames(before, c("id", "label", "x")))
+  expect_error(icebergr_add_files(again, icebergr_files(again)$file_path), class = "icebergr_already_exists")
+})
+
 test_that("a table has the format version that was asked for", {
   on <- rest_server()
   for (version in 1:2) {

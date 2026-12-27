@@ -250,7 +250,7 @@ fn numbered(field: &NestedField, last: &mut i32) -> NestedFieldRef {
 
 /// Whether files with values of type `from` can be read as `to`, by the rules of the
 /// specification for format version 2.
-fn widens(from: &PrimitiveType, to: &PrimitiveType) -> bool {
+pub fn widens(from: &PrimitiveType, to: &PrimitiveType) -> bool {
     use PrimitiveType::{Decimal, Double, Float, Int, Long};
     match (from, to) {
         (Int, Long) | (Float, Double) => true,
@@ -750,7 +750,21 @@ fn check_others(table: &TableMetadata, schema: &Schema) -> RResult<()> {
 }
 
 /// Where a table says which column is which in files that do not number them.
-const NAME_MAPPING: &str = "schema.name-mapping.default";
+pub const NAME_MAPPING: &str = "schema.name-mapping.default";
+
+/// The names that columns have in files that do not number them: those that the table says, and
+/// for every column the one that it has now.
+pub fn name_mapping_of(table: &TableMetadata) -> RResult<NameMapping> {
+    let said = match table.properties().get(NAME_MAPPING) {
+        Some(json) => json
+            .parse::<NameMapping>()
+            .map_err(|e| ctx(&format!("the table's {NAME_MAPPING} cannot be read"), e))?,
+        None => NameMapping::new(Vec::new()),
+    };
+    let entries: Vec<&MappedField> = said.fields().iter().collect();
+    let fields = table.current_schema().as_struct().fields();
+    remap(&entries, fields, &|_| true).map(NameMapping::new)
+}
 
 /// Settings of single columns, whose names are at the end of the key.
 const OF_ONE_COLUMN: [&str; 4] = [

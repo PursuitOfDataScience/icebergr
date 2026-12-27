@@ -226,6 +226,10 @@ rs_table_upsert <- function(tbl, stream_addr, new_columns_addr, settings, by, up
   ))
 }
 
+rs_table_add_files <- function(tbl, files, settings) {
+  rust(.Call(wrap__rs_table_add_files, tbl, files, settings))
+}
+
 rs_same_table <- function(tbl) rust(.Call(wrap__rs_same_table, tbl))
 
 rs_undo_create <- function(tbl) rust(.Call(wrap__rs_undo_create, tbl))

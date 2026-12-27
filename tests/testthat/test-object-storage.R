@@ -104,6 +104,29 @@ test_that("a Glue table changes its columns and partitions, and goes back to an 
   expect_false(icebergr_table_exists(on$open(), paste0(on$database, ".u")))
 })
 
+test_that("files in S3 become part of a table there, and one on this computer does not", {
+  on <- glue_server()
+  data <- data.frame(id = 1:100, g = rep(c("a", "b"), 50))
+  # They are what is left of a table that was dropped.
+  other <- paste0(on$database, ".u")
+  files <- icebergr_files(icebergr_write(on$open(), other, data, partition_by = "g"))$file_path
+  icebergr_drop_table(on$open(), other)
+
+  tbl <- icebergr_create_table(on$open(), on$table, data, partition_by = "g")
+  tbl <- suppressMessages(icebergr_add_files(tbl, files))
+  expect_setequal(icebergr_files(tbl)$file_path, files)
+  got <- icebergr_collect(icebergr_scan(icebergr_table(on$open(), on$table), filter = g == "a"))
+  expect_equal(sort(got$id), data$id[data$g == "a"])
+  expect_equal(nrow(icebergr_check(tbl)), 0L)
+
+  expect_error(icebergr_add_files(tbl, sub("^s3:", "s3a:", files[1])), class = "icebergr_already_exists")
+  expect_error(icebergr_add_files(tbl, sub("[.]parquet$", "x.parquet", files[1])), class = "icebergr_not_found")
+  expect_error(icebergr_add_files(tbl, foreign_file("ids")), "is on this computer, and the table is in s3://icebergr/")
+  expect_equal(nrow(icebergr_snapshots(icebergr_table(on$open(), on$table))), 1L)
+  icebergr_drop_table(on$open(), on$table, purge = TRUE)
+  expect_equal(on$data_files(), character())
+})
+
 test_that("a Glue table and a data frame that the same is done to stay the same", {
   skip_if_not_installed("bit64")
   on <- glue_server()

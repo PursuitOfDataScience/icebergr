@@ -368,7 +368,7 @@ fn can_be_cut(ty: &PrimitiveType) -> bool {
 }
 
 /// The footer of a Parquet file.
-async fn footer(
+pub async fn footer(
     io: &FileIO,
     path: &str,
     size: u64,

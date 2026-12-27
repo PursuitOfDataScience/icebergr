@@ -50,7 +50,13 @@ def text(value):
         # A map, as PyArrow has it.
         value = dict(value)
     if isinstance(value, dict):
-        return "{" + ", ".join(f"{k}: {text(v)}" for k, v in value.items()) + "}"
+        if not value:
+            return "[]"
+        fields = {k: text(v) for k, v in value.items()}
+        if all(v is None for v in fields.values()):
+            # R has no struct that is missing: all of its fields are.
+            return None
+        return "{" + ", ".join(f"{k}: {v}" for k, v in fields.items()) + "}"
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(str(text(v)) for v in value) + "]"
     return str(value)

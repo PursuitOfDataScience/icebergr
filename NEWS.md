@@ -60,6 +60,10 @@ tables that another engine had changed; see "Bug fixes".
   again to the table as it is by then, with `conflict = "retry"`.
 * **Rows can be written to a branch**, with `branch` in every function that writes, and
   looked at before anybody else sees them. `icebergr_fast_forward()` publishes them.
+* **`icebergr_add_files()` makes existing Parquet files part of a table** where they are,
+  without copying a row: a folder that `arrow::write_dataset()` wrote, or the files of a
+  Hive table. Only the end of each file is read, and one that not every engine could read
+  as part of the table is refused, with the reason.
 * `icebergr_check()` says whether a table is intact: it reports each file that is
   missing, damaged or not of the size that the table has for it, two versions made at
   the same time, and what an earlier release of icebergr left wrong. It works on a table

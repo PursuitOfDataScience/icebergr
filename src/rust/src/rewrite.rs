@@ -53,7 +53,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    fn everything(branch: &Option<String>) -> Self {
+    pub fn everything(branch: &Option<String>) -> Self {
         Self {
             branch: branch.clone(),
             filter: None,
@@ -62,7 +62,7 @@ impl Scope {
     }
 
     /// The data files of `table` that may have such rows, in the order of their paths.
-    async fn files(&self, table: &Table) -> iceberg::Result<Vec<FileScanTask>> {
+    pub async fn files(&self, table: &Table) -> iceberg::Result<Vec<FileScanTask>> {
         // See `configure()` in scan.rs for the case.
         let mut scan = table.scan().with_case_sensitive(true).select_all();
         if let Some(branch) = &self.branch {
@@ -148,7 +148,7 @@ impl Base {
 }
 
 /// The snapshot that a branch is at, or the table, if it has one.
-fn head(metadata: &TableMetadata, branch: &Option<String>) -> Option<i64> {
+pub fn head(metadata: &TableMetadata, branch: &Option<String>) -> Option<i64> {
     match branch {
         Some(name) => metadata.refs().get(name).map(|branch| branch.snapshot_id),
         None => metadata.current_snapshot_id(),

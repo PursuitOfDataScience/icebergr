@@ -120,6 +120,7 @@ reference:
   - icebergr_upsert
   - icebergr_delete
   - icebergr_create_table
+  - icebergr_add_files
   - icebergr_register_table
 - title: Versions
   desc: >
