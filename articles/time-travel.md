@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 5
 #>   snapshot_id         parent_snapshot_id  operation added_records total_records
 #>   <chr>               <chr>               <chr>             <dbl>         <dbl>
-#> 1 5333447682655411865 NA                  append              200           200
-#> 2 71276126686878963   5333447682655411865 append              200           400
+#> 1 4289704186361468873 NA                  append              200           200
+#> 2 4793625198444849486 4289704186361468873 append              200           400
 ```
 
 The example table was built with two appends, so there are two snapshots
@@ -167,10 +167,10 @@ data it used, and it keeps them from being expired:
 tbl <- icebergr_create_tag(tbl, "paper-v1", keep_for = as.difftime(3650, units = "days"))
 icebergr_refs(tbl)
 #> # A tibble: 2 × 6
-#>   name     type   snapshot_id       min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr>    <chr>  <chr>                             <dbl>               <dbl>
-#> 1 main     branch 71276126686878963                    NA                  NA
-#> 2 paper-v1 tag    71276126686878963                    NA                  NA
+#>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr>    <chr>  <chr>                               <dbl>               <dbl>
+#> 1 main     branch 4793625198444849486                    NA                  NA
+#> 2 paper-v1 tag    4793625198444849486                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -230,7 +230,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "71276126686878963"
+#> [1] "4793625198444849486"
 ```
 
 It rewrites metadata only: the files only expired snapshots referenced
@@ -240,8 +240,8 @@ stay on disk, and time travel to an expired snapshot stops working.
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 5333447682655411865 is not in this table's history.
-#> ℹ Available: 71276126686878963.
+#> ! Snapshot 4289704186361468873 is not in this table's history.
+#> ℹ Available: 4793625198444849486.
 ```
 
 The current snapshot and every branch and tag head are never expired.

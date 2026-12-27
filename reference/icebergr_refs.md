@@ -44,6 +44,6 @@ icebergr_refs(tbl)
 #> # A tibble: 1 × 6
 #>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr> <chr>  <chr>                               <dbl>               <dbl>
-#> 1 main  branch 2079560694898878802                    NA                  NA
+#> 1 main  branch 4049631158913845053                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```

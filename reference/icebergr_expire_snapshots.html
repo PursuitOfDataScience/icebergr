@@ -96,13 +96,16 @@ unchanged, so reassign it.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Three things to know:</p><ul><li><p>Only metadata changes. The data and manifest files of expired snapshots
+    <p>Four things to know:</p><ul><li><p>Only metadata changes. The data and manifest files of expired snapshots
 stay on disk; deleting the ones no remaining snapshot needs is orphan-file
 cleanup, a separate step.</p></li>
 <li><p>The current snapshot and the head of every branch and tag are never
 expired; naming one in <code>snapshot_ids</code> is an error.</p></li>
 <li><p>Naming <code>snapshot_ids</code> alone expires exactly those. Age-based expiry runs
 only when <code>older_than</code> says so, or when nothing is named at all.</p></li>
+<li><p>A tag or branch that another writer puts on an old snapshot in the very
+moment in which it is expired can be lost with it if the catalog is a REST
+server, since Iceberg's protocol has no check for that.</p></li>
 </ul><p>A table with <code>gc.enabled = false</code> refuses, as it does in every engine.</p>
     </div>
 
