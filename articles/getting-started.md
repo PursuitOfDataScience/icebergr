@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2e2b748a023c/db/events
+#>   location: <tempdir>/icebergr-warehouse2e7118099393/db/events
 #>   format:   v2
-#>   snapshot: 6957442510207399059
+#>   snapshot: 1252264065860900114
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -197,8 +197,8 @@ icebergr_scan_plan(icebergr_scan(tbl))[, c("record_count", "file_size_in_bytes")
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4890
-#> 2          200               4985
+#> 1          200               4985
+#> 2          200               4890
 ```
 
 ``` r
@@ -212,11 +212,9 @@ icebergr_scan_plan(icebergr_scan(tbl, filter = id > 1000))[, c("record_count")]
 
 Fewer files, and fewer records, than the table holds.
 
-#### One caveat about `limit`
-
-`limit` is **not** pushdown. `iceberg-rust` has no row limit in its scan
-API, so the same files are planned and rows are counted as batches
-arrive. It bounds how much is decoded, not how much is planned.
+A `limit` opens no more files than it takes to have so many rows. With a
+`filter` nobody knows how many rows match before they are read, so files
+are read until there are enough of them, and
 [`print()`](https://rdrr.io/r/base/print.html) says so:
 
 ``` r
@@ -226,7 +224,7 @@ icebergr_scan(tbl, filter = id > 1000, limit = 10)
 #>   table:    db.events
 #>   select:   <all columns>
 #>   filter:   id > 1000 (pushed down)
-#>   limit:    10 (applied after the scan, not pushed down)
+#>   limit:    10 (reads on until so many rows match)
 #>   Use icebergr_collect() to read it.
 ```
 
@@ -241,8 +239,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 7010079975269969219 append              200           200
-#> 2 6957442510207399059 append              200           400
+#> 1 5895204798633941485 append              200           200
+#> 2 1252264065860900114 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -403,19 +401,18 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 10 × 2
-#>    feature                   reason                                             
-#>    <chr>                     <chr>                                              
-#>  1 AWS Glue catalog          Requires the optional 'glue' Cargo feature         
-#>  2 Object storage (S3)       Requires the optional 's3' Cargo feature, which th…
-#>  3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which t…
-#>  4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which…
-#>  5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or projec…
-#>  6 Orphan file removal       Not in this version of icebergr: deleting files no…
-#>  7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cat…
-#>  8 Row limit pushdown        iceberg-rust has no row limit in its scan API; lim…
-#>  9 Compaction / maintenance  Not in this version of icebergr: small files stay …
-#> 10 Table encryption          Not exposed by this version of icebergr
+#> # A tibble: 9 × 2
+#>   feature                   reason                                              
+#>   <chr>                     <chr>                                               
+#> 1 AWS Glue catalog          Requires the optional 'glue' Cargo feature          
+#> 2 Object storage (S3)       Requires the optional 's3' Cargo feature, which the…
+#> 3 Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…
+#> 4 Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …
+#> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
+#> 6 Orphan file removal       Not in this version of icebergr: deleting files no …
+#> 7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
+#> 8 Compaction / maintenance  Not in this version of icebergr: small files stay a…
+#> 9 Table encryption          Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this

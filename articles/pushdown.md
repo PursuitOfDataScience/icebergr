@@ -156,20 +156,23 @@ it, and `!(x %in% c(1, 2))` keeps the rows where `x` is `NA`.
 [`?icebergr_scan`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 names the one exception, string ordering.
 
-### Two things that do not push down
+### The first rows
 
-**`limit` bounds decoding, not planning.** `iceberg-rust` has no row
-limit in its scan API, so every file the predicate admits is still
-planned:
+`limit` is pushed down as well. The manifests say how many rows each
+file has, so no more files are planned than it takes, and of those only
+the pages with the first rows are read:
 
 ``` r
 
 nrow(icebergr_scan_plan(icebergr_scan(tbl, limit = 1)))
-#> [1] 2
+#> [1] 1
 ```
 
-The rows are counted as batches arrive, which does save conversion into
-R, but not I/O. Use a predicate to reduce I/O.
+With a `filter`, only reading shows how many rows of a file match. The
+plan then has every file that the filter admits, and reading stops once
+there are enough rows.
+
+### What does not push down
 
 **A filter on a nested field.** Iceberg cannot push a predicate onto a
 field inside a `struct`; read the parent column and subset it in R.
@@ -252,8 +255,8 @@ icebergr_collect(icebergr_scan(tbl,
 #> # A tibble: 2 × 1
 #>      id
 #>   <int>
-#> 1  1001
-#> 2  1002
+#> 1     1
+#> 2     2
 ```
 
 ### Reading a plan for cost, not just count
@@ -286,17 +289,17 @@ files[, c("record_count", "file_size_in_bytes")]
 #> # A tibble: 2 × 2
 #>   record_count file_size_in_bytes
 #>          <dbl>              <dbl>
-#> 1          200               4985
-#> 2          200               4890
+#> 1          200               4890
+#> 2          200               4985
 files$column_stats[[1]][, c("column", "lower_bound", "upper_bound")]
 #> # A tibble: 5 × 3
 #>   column      lower_bound             upper_bound            
 #>   <chr>       <chr>                   <chr>                  
-#> 1 id          1                       200                    
-#> 2 event       click                   view                   
-#> 3 amount      0.5                     250                    
-#> 4 day         2024-01-01              2024-03-30             
-#> 5 recorded_at 2024-01-01 00:00:00 UTC 2024-01-09 07:00:00 UTC
+#> 1 id          1001                    1200                   
+#> 2 event       purchase                refund                 
+#> 3 amount      500                     1000                   
+#> 4 day         2024-06-01              2024-07-30             
+#> 5 recorded_at 2024-06-01 00:00:00 UTC 2024-06-09 07:00:00 UTC
 ```
 
 ## References

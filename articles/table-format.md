@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 5681042784547023014 append              200
-#> 2 8956918975612074009 append              200
+#> 1 562846787779045386  append              200
+#> 2 5840334511050922180 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening
@@ -188,7 +188,7 @@ head(features[
 #> 5 Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…
 #> 6 Orphan file removal       Not in this version of icebergr: deleting files no …
 #> 7 Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…
-#> 8 Row limit pushdown        iceberg-rust has no row limit in its scan API; limi…
+#> 8 Compaction / maintenance  Not in this version of icebergr: small files stay a…
 ```
 
 Reading a table another engine wrote with features this package does not

@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+57bf133
+#>   iceberg-rust:   0.11.0+bca6d4d
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (53):
+#>   Supported (54):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Predicate pushdown
@@ -118,6 +118,7 @@ support
 #>     + Sort order replacement
 #>     + dplyr verbs
 #>     + Handles survive serialisation
+#>     + Row limit pushdown
 #>     + Spec v1 tables
 #>     + Spec v2 tables
 #> 
@@ -125,7 +126,7 @@ support
 #>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
 #>         0.11; writing to one is not supported
 #> 
-#>   Not supported (10):
+#>   Not supported (9):
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
 #>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
 #>         r-universe binaries include
@@ -140,8 +141,6 @@ support
 #>         writes in flight
 #>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the
 #>         directory catalog reads and writes Spark's Hadoop layout
-#>     - Row limit pushdown - iceberg-rust has no row limit in its scan API; limit
-#>         is applied after the scan
 #>     - Compaction / maintenance - Not in this version of icebergr: small files
 #>         stay as they are until another engine compacts them
 #>     - Table encryption - Not exposed by this version of icebergr

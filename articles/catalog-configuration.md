@@ -327,18 +327,18 @@ no recipe and says so instead.
   with
   [`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md).
 
-- **`limit` is not pushdown.** `iceberg-rust` has no row limit in its
-  scan API, so `limit` bounds decoding, not planning. To read less,
-  filter.
+- **`limit` is pushed down too.** Without a filter it opens only the
+  files that have the first rows, and reads only the pages of them that
+  do.
 
 - **Batches fit most tables as they are.** They have 8,192 rows, or
   1,024 where rows are large. With
   [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
   set `batch_size` to what your function handles best.
 
-- **Worker threads.** The tokio runtime uses 2 worker threads, which
-  keeps parallelism within CRAN’s limits for checks. For large scans
-  over object storage, raise it before loading the package:
+- **Give it the cores that you have.** Files are read and decoded by 2
+  threads, because a package may not take more by itself. Set another
+  number before the first call, up to 64:
 
   ``` r
 
@@ -346,8 +346,14 @@ no recipe and says so instead.
   library(icebergr)
   ```
 
-  The runtime starts on first use, so this has no effect once you have
-  connected.
+  Making R’s vectors stays the work of one thread, so what this gains
+  depends on where the rows go. With 8 threads instead of 2, on 2
+  million rows in 10 columns, an Arrow stream took less than half the
+  time (2.2 times faster), and
+  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
+  was 1.3 times faster. On a machine that others use as well, take the
+  number that you were given, for example
+  `Sys.getenv("SLURM_CPUS_PER_TASK")`.
 
 - **Parallelise with a PSOCK cluster, not with `fork`.** `icebergr`
   drives an async runtime whose worker threads do not survive `fork()`,

@@ -226,16 +226,21 @@ rules differ: <code>NaN</code> matches no comparison,
 string ordering.</p>
 </div>
 <div class="section level3">
-<h3 id="two-things-that-do-not-push-down">Two things that do not push down<a class="anchor" aria-label="anchor" href="#two-things-that-do-not-push-down"></a>
+<h3 id="the-first-rows">The first rows<a class="anchor" aria-label="anchor" href="#the-first-rows"></a>
 </h3>
-<p><strong><code>limit</code> bounds decoding, not planning.</strong>
-<code>iceberg-rust</code> has no row limit in its scan API, so every
-file the predicate admits is still planned:</p>
+<p><code>limit</code> is pushed down as well. The manifests say how many
+rows each file has, so no more files are planned than it takes, and of
+those only the pages with the first rows are read:</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, limit <span class="op">=</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 2</span></span></code></pre></div>
-<p>The rows are counted as batches arrive, which does save conversion
-into R, but not I/O. Use a predicate to reduce I/O.</p>
+<span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
+<p>With a <code>filter</code>, only reading shows how many rows of a
+file match. The plan then has every file that the filter admits, and
+reading stops once there are enough rows.</p>
+</div>
+<div class="section level3">
+<h3 id="what-does-not-push-down">What does not push down<a class="anchor" aria-label="anchor" href="#what-does-not-push-down"></a>
+</h3>
 <p><strong>A filter on a nested field.</strong> Iceberg cannot push a
 predicate onto a field inside a <code>struct</code>; read the parent
 column and subset it in R.</p>
@@ -314,8 +319,8 @@ and neither exactly is an error rather than a silent choice.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 1</span></span></span>
 <span><span class="co">#&gt;      id</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     1</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     2</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="reading-a-plan-for-cost-not-just-count">Reading a plan for cost, not just count<a class="anchor" aria-label="anchor" href="#reading-a-plan-for-cost-not-just-count"></a>
@@ -340,17 +345,17 @@ bounds and null counts, read from the manifests:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>890</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
 <span><span class="va">files</span><span class="op">$</span><span class="va">column_stats</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"column"</span>, <span class="st">"lower_bound"</span>, <span class="st">"upper_bound"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 3</span></span></span>
 <span><span class="co">#&gt;   column      lower_bound             upper_bound            </span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                  </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id          1                       200                    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> event       click                   view                   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> amount      0.5                     250                    </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> day         2024-01-01              2024-03-30             </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> recorded_at 2024-01-01 00:00:00 UTC 2024-01-09 07:00:00 UTC</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> id          1001                    1200                   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> event       purchase                refund                 </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> amount      500                     1000                   </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> day         2024-06-01              2024-07-30             </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> recorded_at 2024-06-01 00:00:00 UTC 2024-06-09 07:00:00 UTC</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 class="unnumbered" id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>

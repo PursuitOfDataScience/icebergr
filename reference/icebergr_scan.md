@@ -85,9 +85,12 @@ icebergr_scan(
 
 - concurrency:
 
-  How many manifests and data files to read at once, or `NULL` for
-  `iceberg-rust`'s default (the number of CPU cores). A tuning knob for
-  large scans on fast storage; it affects speed, not results.
+  How many manifests and data files to read at the same time, or `NULL`
+  for the default: a manifest for each CPU core, and eight files. More
+  of them help where a request takes long and there are many small
+  files. It affects speed, not results. How many threads decode what has
+  been read is for `ICEBERGR_WORKER_THREADS` to say; see
+  [`vignette("catalog-configuration", package = "icebergr")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md).
 
 ## Value
 
@@ -111,10 +114,10 @@ manifests carry per-file statistics, so entire files and row groups are
 skipped before any bytes are read. Inspect the effect with
 [`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md).
 
-`limit` is **not** pushed down: `iceberg-rust` has no row limit in its
-scan API, so the same files are planned and rows are counted as batches
-arrive. It bounds how much is decoded and converted, not how much is
-planned. Whatever reads the scan gets that many rows, another table's
+`limit` is pushed down as well: no more files are opened than it takes
+to have so many rows, and of each only the pages with its first rows are
+read. With a `filter`, files are read until enough rows have matched.
+Whatever reads the scan gets that many rows, another table's
 [`icebergr_append()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.md)
 and an Arrow stream included.
 
@@ -238,9 +241,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1  1001 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…
-#> 2  1002 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…
-#> 3  1003 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…
+#> 2     2 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…
+#> 3     3 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…
 
 # Time travel, to the state before the second append
 history <- icebergr_snapshots(tbl)

@@ -88,8 +88,8 @@ cooperation from whoever wrote it.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         parent_snapshot_id operation added_records deleted_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 7808883505670833433 <span style="color: #BB0000;">NA</span>                 append              200               0</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 3380430690991168748 78088835056708334… append              200               0</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1438721689500638606 <span style="color: #BB0000;">NA</span>                 append              200               0</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 6581929104489767109 14387216895006386… append              200               0</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: total_records &lt;dbl&gt;</span></span></span></code></pre></div>
 <p>The example table was built with two appends, so there are two
 snapshots and the second’s parent is the first.
@@ -215,8 +215,8 @@ expired:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
 <span><span class="co">#&gt;   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main     branch 3380430690991168748                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> paper-v1 tag    3380430690991168748                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main     branch 6581929104489767109                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> paper-v1 tag    6581929104489767109                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span></span></code></pre></div>
 <p>Any reference reads by name, whoever made it, and <code>as_of</code>
 with a reference follows that branch’s own history rather than the
@@ -264,15 +264,15 @@ minimum number, or by id:</p>
 <code class="sourceCode R"><span><span class="va">first</span> <span class="op">&lt;-</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
 <span><span class="va">trimmed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_ids <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">trimmed</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span></span>
-<span><span class="co">#&gt; [1] "3380430690991168748"</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] "6581929104489767109"</span></span></code></pre></div>
 <p>It rewrites metadata only: the files only expired snapshots
 referenced stay on disk, and time travel to an expired snapshot stops
 working.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">trimmed</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 7808883505670833433 is not in this table's history.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 3380430690991168748.</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Snapshot 1438721689500638606 is not in this table's history.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Available: 6581929104489767109.</span></span></code></pre></div>
 <p>The current snapshot and every branch and tag head are never
 expired.</p>
 </div>

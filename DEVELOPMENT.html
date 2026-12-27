@@ -288,6 +288,31 @@
 </tr><tr><td><code>5eaf37fb</code></td>
 <td>A file of a scan says whether all of its rows match the filter by its partition alone, and can be read with other columns or without the filter</td>
 <td></td>
+</tr><tr><td><code>98419ea6</code></td>
+<td>Lists the manifests of a new snapshot newest first, as Java does; DuckDB goes by the order</td>
+<td>#3970</td>
+</tr><tr><td><code>cd19c8ac</code></td>
+<td>Puts small manifests together when a commit goes through the merging producer</td>
+<td>#3978</td>
+</tr><tr><td><code>9959cd35</code></td>
+<td>Reads the manifests that a commit looks through at the same time</td>
+<td></td>
+</tr><tr><td><code>c4342b70</code></td>
+<td>An overwrite that leaves the rows as they are is recorded as <code>replace</code>
+</td>
+<td></td>
+</tr><tr><td><code>e0f3856d</code></td>
+<td>Lists the files under a prefix, which finding the ones that belong to no snapshot takes</td>
+<td>#2754</td>
+</tr><tr><td><code>cd24288c</code></td>
+<td>The files of a plan share its filter, so that a plan with many files fits in memory</td>
+<td></td>
+</tr><tr><td><code>dedfa4cf</code></td>
+<td>A file of a scan can be split at its row groups, for several threads to read</td>
+<td></td>
+</tr><tr><td><code>bca6d4d9</code></td>
+<td>A scan can be told to read no more than so many rows of each file, and only their pages</td>
+<td></td>
 </tr></tbody></table><p><code>src/rust/vendor-config.toml</code> names the same repository and revision, because cargo replaces a git source only by an entry that matches it exactly. <code>tools/vendor.R</code> checks that it does.</p>
 <p><strong>Moving to another revision.</strong> Push it to the fork, put it in <code>Cargo.toml</code> (four times) and <code>vendor-config.toml</code>, run <code>cargo update</code> for the four crates, and set <code>AFTER_RELEASE</code> in <code>build.rs</code> if a release has come out since. <strong>A revision that a CRAN release was built from is tagged <code>icebergr-&lt;version&gt;</code> in the fork and is never removed</strong>, or that release could no longer be built with its optional features.</p>
 <p><strong>When upstream releases what is above</strong>, go back to the release on crates.io: four version numbers in <code>Cargo.toml</code>, and no git entry in <code>vendor-config.toml</code>. <code>tools/config.R</code> then needs only crates.io to answer.</p>

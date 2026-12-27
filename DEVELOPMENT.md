@@ -273,6 +273,14 @@ comes from, and is written so that it can go as soon as upstream has it.
 | `851f5570` | An overwrite can remove the delete files that apply to no other data file |  |
 | `f19dfa88` | An action of the caller’s can look at the table of each attempt, and refuse the commit if the files it was worked out from have changed |  |
 | `5eaf37fb` | A file of a scan says whether all of its rows match the filter by its partition alone, and can be read with other columns or without the filter |  |
+| `98419ea6` | Lists the manifests of a new snapshot newest first, as Java does; DuckDB goes by the order | \#3970 |
+| `cd19c8ac` | Puts small manifests together when a commit goes through the merging producer | \#3978 |
+| `9959cd35` | Reads the manifests that a commit looks through at the same time |  |
+| `c4342b70` | An overwrite that leaves the rows as they are is recorded as `replace` |  |
+| `e0f3856d` | Lists the files under a prefix, which finding the ones that belong to no snapshot takes | \#2754 |
+| `cd24288c` | The files of a plan share its filter, so that a plan with many files fits in memory |  |
+| `dedfa4cf` | A file of a scan can be split at its row groups, for several threads to read |  |
+| `bca6d4d9` | A scan can be told to read no more than so many rows of each file, and only their pages |  |
 
 `src/rust/vendor-config.toml` names the same repository and revision,
 because cargo replaces a git source only by an entry that matches it

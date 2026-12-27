@@ -103,9 +103,9 @@ travel through and more than one data file for a filter to prune.</p>
 <span><span class="fu">show</span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; &lt;icebergr_table&gt;</span></span>
 <span><span class="co">#&gt;   table:    db.events</span></span>
-<span><span class="co">#&gt;   location: &lt;tempdir&gt;/icebergr-warehouse2e2b748a023c/db/events</span></span>
+<span><span class="co">#&gt;   location: &lt;tempdir&gt;/icebergr-warehouse2e7118099393/db/events</span></span>
 <span><span class="co">#&gt;   format:   v2</span></span>
-<span><span class="co">#&gt;   snapshot: 6957442510207399059</span></span>
+<span><span class="co">#&gt;   snapshot: 1252264065860900114</span></span>
 <span><span class="co">#&gt;   columns:  5</span></span>
 <span><span class="co">#&gt;     id &lt;int&gt;</span></span>
 <span><span class="co">#&gt;     event &lt;string&gt;</span></span>
@@ -232,8 +232,8 @@ to be read.</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>890</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>985</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span></code></pre></div>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span><span class="op">)</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 1</span></span></span>
@@ -241,22 +241,17 @@ to be read.</p>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200</span></span></code></pre></div>
 <p>Fewer files, and fewer records, than the table holds.</p>
-</div>
-<div class="section level4">
-<h4 id="one-caveat-about-limit">One caveat about <code>limit</code><a class="anchor" aria-label="anchor" href="#one-caveat-about-limit"></a>
-</h4>
-<p><code>limit</code> is <strong>not</strong> pushdown.
-<code>iceberg-rust</code> has no row limit in its scan API, so the same
-files are planned and rows are counted as batches arrive. It bounds how
-much is decoded, not how much is planned. <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> says
-so:</p>
+<p>A <code>limit</code> opens no more files than it takes to have so
+many rows. With a <code>filter</code> nobody knows how many rows match
+before they are read, so files are read until there are enough of them,
+and <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> says so:</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span>, limit <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span>
 <span><span class="co">#&gt; &lt;icebergr_scan&gt;</span></span>
 <span><span class="co">#&gt;   table:    db.events</span></span>
 <span><span class="co">#&gt;   select:   &lt;all columns&gt;</span></span>
 <span><span class="co">#&gt;   filter:   id &gt; 1000 (pushed down)</span></span>
-<span><span class="co">#&gt;   limit:    10 (applied after the scan, not pushed down)</span></span>
+<span><span class="co">#&gt;   limit:    10 (reads on until so many rows match)</span></span>
 <span><span class="co">#&gt;   Use icebergr_collect() to read it.</span></span></code></pre></div>
 </div>
 </div>
@@ -270,8 +265,8 @@ so:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 4</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records total_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 7010079975269969219 append              200           200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 6957442510207399059 append              200           400</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 5895204798633941485 append              200           200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 1252264065860900114 append              200           400</span></span></code></pre></div>
 <p>Snapshot ids are <strong>character</strong>, not numeric. Iceberg
 assigns them as random 64-bit integers, and an R numeric carries only 53
 bits, so passing one through a double would silently select the wrong
@@ -403,19 +398,18 @@ a gap at runtime, ask:</p>
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="va">support</span><span class="op">$</span><span class="va">features</span></span>
 <span><span class="va">unsupported</span> <span class="op">&lt;-</span> <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na</a></span><span class="op">(</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span><span class="op">)</span> <span class="op">&amp;</span> <span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span></span>
 <span><span class="va">features</span><span class="op">[</span><span class="va">unsupported</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span><span class="op">]</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 10 × 2</span></span></span>
-<span><span class="co">#&gt;    feature                   reason                                             </span></span>
-<span><span class="co">#&gt;    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                              </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 1</span> AWS Glue catalog          Requires the optional 'glue' Cargo feature         </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 2</span> Object storage (S3)       Requires the optional 's3' Cargo feature, which th…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 3</span> Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which t…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 4</span> Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 5</span> Nested field pushdown     iceberg-rust cannot plan a scan filtered or projec…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 6</span> Orphan file removal       Not in this version of icebergr: deleting files no…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 7</span> Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cat…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 8</span> Row limit pushdown        iceberg-rust has no row limit in its scan API; lim…</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;"> 9</span> Compaction / maintenance  Not in this version of icebergr: small files stay …</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">10</span> Table encryption          Not exposed by this version of icebergr</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 9 × 2</span></span></span>
+<span><span class="co">#&gt;   feature                   reason                                              </span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                     <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                               </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> AWS Glue catalog          Requires the optional 'glue' Cargo feature          </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> Object storage (S3)       Requires the optional 's3' Cargo feature, which the…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span> Google Cloud Storage      Requires the optional 'gcs' Cargo feature, which th…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span> Azure Data Lake Storage   Requires the optional 'azure' Cargo feature, which …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span> Nested field pushdown     iceberg-rust cannot plan a scan filtered or project…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span> Orphan file removal       Not in this version of icebergr: deleting files no …</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span> Hadoop/filesystem catalog Not implemented in iceberg-rust; the directory cata…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span> Compaction / maintenance  Not in this version of icebergr: small files stay a…</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">9</span> Table encryption          Not exposed by this version of icebergr</span></span></code></pre></div>
 <p>Some of those are absent from <code>iceberg-rust</code> itself, not
 just from this package; the <code>reason</code> column says which.</p>
 </div>

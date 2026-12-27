@@ -122,9 +122,11 @@ silent choice between them.</p></dd>
 
 
 <dt id="arg-concurrency">concurrency<a class="anchor" aria-label="anchor" href="#arg-concurrency"></a></dt>
-<dd><p>How many manifests and data files to read at once, or
-<code>NULL</code> for <code>iceberg-rust</code>'s default (the number of CPU cores). A tuning
-knob for large scans on fast storage; it affects speed, not results.</p></dd>
+<dd><p>How many manifests and data files to read at the same time, or <code>NULL</code>
+for the default: a manifest for each CPU core, and eight files. More of them help where
+a request takes long and there are many small files. It affects speed, not results.
+How many threads decode what has been read is for <code>ICEBERGR_WORKER_THREADS</code> to say; see
+<code><a href="../articles/catalog-configuration.html">vignette("catalog-configuration", package = "icebergr")</a></code>.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -144,11 +146,10 @@ Arrow, DuckDB or anything else that reads an Arrow stream with
 performance argument for Iceberg over reading raw Parquet: manifests carry
 per-file statistics, so entire files and row groups are skipped before any
 bytes are read. Inspect the effect with <code><a href="icebergr_scan_plan.html">icebergr_scan_plan()</a></code>.</p>
-<p><code>limit</code> is <strong>not</strong> pushed down: <code>iceberg-rust</code> has no row limit in its scan
-API, so the same files are planned and rows are counted as batches arrive.
-It bounds how much is decoded and converted, not how much is planned. Whatever
-reads the scan gets that many rows, another table's <code><a href="icebergr_append.html">icebergr_append()</a></code> and an
-Arrow stream included.</p>
+<p><code>limit</code> is pushed down as well: no more files are opened than it takes to have so many
+rows, and of each only the pages with its first rows are read. With a <code>filter</code>, files are
+read until enough rows have matched. Whatever reads the scan gets that many rows, another
+table's <code><a href="icebergr_append.html">icebergr_append()</a></code> and an Arrow stream included.</p>
 <p>Filters may use <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>, <code>|</code>, <code>!</code>, <code>%in%</code>,
 <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code> and <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>, and a boolean column on its own
 (<code>filter = active</code> or <code>!active</code>). A bare name is read as a column when the
@@ -261,9 +262,9 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>  <span style="text-decoration: underline;">1</span>001 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>  <span style="text-decoration: underline;">1</span>002 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>  <span style="text-decoration: underline;">1</span>003 /tmp/RtmpDrhVbU/icebergr-warehouse29eb63aed483/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpHLb1Uz/icebergr-warehouse2a36500950e5/db/events/data/icebergr-…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Time travel, to the state before the second append</span></span></span>
 <span class="r-in"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>

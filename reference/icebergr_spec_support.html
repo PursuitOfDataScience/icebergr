@@ -99,14 +99,14 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu">icebergr_spec_support</span><span class="op">(</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">support</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_spec_support&gt;</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+57bf133</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   iceberg-rust:   0.11.0+bca6d4d</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   arrow (Rust):   60.3.0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   spec versions:  v1, v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   catalogs:       rest, memory, directory</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   storage:        local</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   cargo features: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (53):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Supported (54):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Read table (Arrow)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Arrow stream out</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Predicate pushdown</span>
@@ -158,6 +158,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Sort order replacement</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + dplyr verbs</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Handles survive serialisation</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     + Row limit pushdown</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Spec v1 tables</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     + Spec v2 tables</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
@@ -165,7 +166,7 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         0.11; writing to one is not supported</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (10):</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   Not supported (9):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         r-universe binaries include</span>
@@ -180,8 +181,6 @@ it is <code>TRUE</code> or <code>FALSE</code> here and never <code>NA</code>.</p
 <span class="r-out co"><span class="r-pr">#&gt;</span>         writes in flight</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Hadoop/filesystem catalog - Not implemented in iceberg-rust; the</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         directory catalog reads and writes Spark's Hadoop layout</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     - Row limit pushdown - iceberg-rust has no row limit in its scan API; limit</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         is applied after the scan</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Compaction / maintenance - Not in this version of icebergr: small files</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         stay as they are until another engine compacts them</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     - Table encryption - Not exposed by this version of icebergr</span>
