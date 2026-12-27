@@ -942,14 +942,19 @@ fn rs_table_add_files(
             1 => "this file".to_string(),
             n => format!("{n} of these files"),
         };
+        // As R has them: relative, or with the other slashes on Windows.
+        let files = match is_local(&there[0]) {
+            true => "normalizePath(files, \"/\")",
+            false => "files",
+        };
         return Err(RError::new(format!(
             "the table has {which} already: {}",
             some_of(&there)
         ))
-        .with_line(
+        .with_line(format!(
             "Adding a file again would show its rows twice. To add only what is new: \
-                    setdiff(files, icebergr_files(tbl)$file_path)",
-        )
+             setdiff({files}, icebergr_files(tbl)$file_path)"
+        ))
         .with_kind(Kind::AlreadyExists));
     }
 

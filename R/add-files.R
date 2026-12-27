@@ -38,7 +38,9 @@
 #'
 #' A file that does not fit is an error that says why, and none of the files is added then.
 #' [icebergr_append()] takes the rows of such a file, and converts and sorts them as the table
-#' needs it. An error of class `icebergr_already_exists` is for a file that the table has.
+#' needs it. An error of class `icebergr_already_exists` is for a file that the table has. To
+#' add what is new in a directory that grows, take those out before:
+#' `setdiff(normalizePath(files, "/"), icebergr_files(tbl)$file_path)`.
 #'
 #' Most Parquet files have only names for their columns, where Iceberg goes by numbers. The table
 #' property `schema.name-mapping.default` says which is which, and is set when such files are

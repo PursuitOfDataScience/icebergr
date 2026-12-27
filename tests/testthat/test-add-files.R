@@ -240,8 +240,14 @@ test_that("no file is in a table twice", {
   error <- expect_error(add(tbl, c(foreign_file("ids"), file)), "The table has this file already",
     class = "icebergr_already_exists"
   )
-  expect_match(conditionMessage(error), "setdiff(files, icebergr_files(tbl)$file_path)", fixed = TRUE)
-  expect_error(add(tbl, setdiff(normalizePath(file), icebergr_files(tbl)$file_path)), NA)
+  # What the message says to do instead works, however the paths are written.
+  advice <- regmatches(conditionMessage(error), regexpr("setdiff[(].*", conditionMessage(error)))
+  for (files in c(file, normalizePath(file), file.path(dirname(file), ".", basename(file)))) {
+    expect_equal(eval(parse(text = advice)), character(), info = files)
+  }
+  files <- basename(c(file, foreign_file("more", dir = dirname(file))))
+  new <- withr::with_dir(dirname(file), eval(parse(text = advice)))
+  expect_equal(basename(new), files[[2]])
   # Once its rows are gone it can come again.
   tbl <- suppressMessages(icebergr_delete(tbl, TRUE))
   expect_equal(rows(add(tbl, file))$id, 1:3)
