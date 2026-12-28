@@ -20,6 +20,7 @@
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -152,6 +153,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
 <li>
 <code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>. <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> has the columns <code>identifier</code>, <code>initial_default</code> and <code>write_default</code>.</li>
+<li>
+<strong><code><a href="../reference/icebergr_sitrep.html">icebergr_sitrep()</a></code> shows what a report of a problem should say</strong>: versions, what this build has, threads, time limit, whether HTTPS works, and the names of the settings that are set, never what they hold.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="faster-development-version">Faster<a class="anchor" aria-label="anchor" href="#faster-development-version"></a></h3>
@@ -272,7 +275,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <code>evolve = TRUE</code> adds the new columns of an Arrow stream and of a scan too.</li>
 <li>
 <code>types</code>, <code>required</code> and <code>doc</code> reach the fields inside a column: <code>"place.lat"</code>, <code>"tags.element"</code>, <code>"scores.value"</code>. A name in one of them that is in neither the data nor the table is an error, where <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code> ignored it.</li>
-<li>Text that is not UTF-8 is refused by its column and row, and in a column’s name as well. A name used to end in a Rust panic.</li>
+<li>Text that is not UTF-8 is refused by its column and row, and in a column’s name as well. A name used to end in a Rust panic, and R 4.2 had each such byte stored as its number, <code>&lt;e9&gt;</code>.</li>
 <li>Row names were dropped without a word, and are now with one.</li>
 <li>
 <code><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select()</a></code> on a table knows the columns’ types, so <code>where(is.numeric)</code> works in it. <code>filter(.by =)</code> and <code>slice_head(by =)</code> are refused instead of ignored.</li>
@@ -292,6 +295,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <code>{{ }}</code> works in <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/pull.html" class="external-link">pull()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/count.html" class="external-link">count()</a></code>, so they can be called from a function. <code>pull(name = )</code> could pair a value with another row’s name, and <code>count(wt = )</code> takes an expression.</li>
 <li>A filter works where <code>options(OutDec = ",")</code> is set.</li>
+<li>
+<strong>Several processes can write their first tables at the same moment</strong>, into a namespace or a table that is not there yet. All but one of them failed with “File exists” or “already exists”, because the first had made it after they had looked.</li>
 <li>Dropping a table from a <code>directory</code> catalog removes what expired snapshots and failed writes had left, so that a table of that name can be created again. A file that is not Iceberg’s stays and is named.</li>
 <li>A local path can be written as <code>file:/dir</code>, as Java does it, or <code>file:///dir</code>.</li>
 <li>A local warehouse can have a backslash in its name, where the system allows that.</li>

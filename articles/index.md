@@ -9,6 +9,8 @@ deeper on a single theme.
   icebergr](https://pursuitofdatascience.github.io/icebergr/articles/getting-started.md):
 - [What Iceberg Is, and What It
   Fixes](https://pursuitofdatascience.github.io/icebergr/articles/table-format.md):
+- [Coming From Python, Spark or
+  DuckDB](https://pursuitofdatascience.github.io/icebergr/articles/coming-from.md):
 - [Predicate and Projection
   Pushdown](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):
 - [Time Travel: Snapshots, Timestamps and

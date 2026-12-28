@@ -20,6 +20,7 @@
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -500,7 +501,7 @@
       </dl></div><div class="section level2">
       <h2 id="knowing-the-boundary">Knowing the boundary<a class="anchor" aria-label="anchor" href="#knowing-the-boundary"></a></h2>
 
-      <div class="section-desc"><p>Which parts of the Iceberg spec this build supports, and for each gap, whether it is missing here or missing in <code>iceberg-rust</code>. What an error’s class says, and what happens when a commit’s answer is lost.</p></div>
+      <div class="section-desc"><p>Which parts of the Iceberg spec this build supports, and for each gap, whether it is missing here or missing in <code>iceberg-rust</code>. What an error’s class says, and what happens when a commit’s answer is lost. What to put into a report of a problem.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -520,6 +521,13 @@
 
         </dt>
         <dd>Errors that icebergr raises</dd>
+
+        <dt>
+
+          <code><a href="icebergr_sitrep.html">icebergr_sitrep()</a></code>
+
+        </dt>
+        <dd>What a report of a problem should say</dd>
       </dl></div><div class="section level2">
       <h2 id="examples-and-package-overview">Examples and package overview<a class="anchor" aria-label="anchor" href="#examples-and-package-overview"></a></h2>
 

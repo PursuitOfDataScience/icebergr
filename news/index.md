@@ -277,6 +277,10 @@ see “Bug fixes”.
   it was zero is 0, and no longer `NA`.
   [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
   has the columns `identifier`, `initial_default` and `write_default`.
+- **[`icebergr_sitrep()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sitrep.md)
+  shows what a report of a problem should say**: versions, what this
+  build has, threads, time limit, whether HTTPS works, and the names of
+  the settings that are set, never what they hold.
 
 ### Faster
 
@@ -521,7 +525,8 @@ see “Bug fixes”.
   [`icebergr_update_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_schema.md)
   ignored it.
 - Text that is not UTF-8 is refused by its column and row, and in a
-  column’s name as well. A name used to end in a Rust panic.
+  column’s name as well. A name used to end in a Rust panic, and R 4.2
+  had each such byte stored as its number, `<e9>`.
 - Row names were dropped without a word, and are now with one.
 - [`select()`](https://dplyr.tidyverse.org/reference/select.html) on a
   table knows the columns’ types, so `where(is.numeric)` works in it.
@@ -552,6 +557,10 @@ see “Bug fixes”.
   can be called from a function. `pull(name = )` could pair a value with
   another row’s name, and `count(wt = )` takes an expression.
 - A filter works where `options(OutDec = ",")` is set.
+- **Several processes can write their first tables at the same moment**,
+  into a namespace or a table that is not there yet. All but one of them
+  failed with “File exists” or “already exists”, because the first had
+  made it after they had looked.
 - Dropping a table from a `directory` catalog removes what expired
   snapshots and failed writes had left, so that a table of that name can
   be created again. A file that is not Iceberg’s stays and is named.

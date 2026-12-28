@@ -24,6 +24,7 @@ snapshot from being expired."><meta property="og:image" content="https://pursuit
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -141,9 +142,9 @@ unchanged, so reassign it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 6</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> audit    branch 7339157266763806013                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> main     branch 7339157266763806013                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> paper-v1 tag    7121777063173485969                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> audit    branch 6344025962816105864                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> main     branch 6344025962816105864                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> paper-v1 tag    6690472556928521903                    <span style="color: #BB0000;">NA</span>                  <span style="color: #BB0000;">NA</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># ℹ 1 more variable: max_ref_age_ms &lt;dbl&gt;</span></span>
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_drop_ref.html">icebergr_drop_ref</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="st">"audit"</span><span class="op">)</span></span></span>
 </code></pre></div>

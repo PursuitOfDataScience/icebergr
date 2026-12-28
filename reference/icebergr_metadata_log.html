@@ -24,6 +24,7 @@ given moment, and how to see where two writers forked a table."><meta property="
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -79,9 +80,9 @@ the table's <code>write.metadata.previous-versions-max</code>.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   metadata_file                                              timestamp          </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                      <span style="color: #949494; font-style: italic;">&lt;dttm&gt;</span>             </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpccYSTJ/icebergr-warehouse2a7453d9cff2/db/events/… 2026-12-28 <span style="color: #949494;">08:16:14</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> /tmp/RtmpccYSTJ/icebergr-warehouse2a7453d9cff2/db/events/… 2026-12-28 <span style="color: #949494;">08:16:14</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> /tmp/RtmpccYSTJ/icebergr-warehouse2a7453d9cff2/db/events/… 2026-12-28 <span style="color: #949494;">08:16:14</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 <span style="color: #949494;">09:13:01</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 <span style="color: #949494;">09:13:01</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span> /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 <span style="color: #949494;">09:13:01</span></span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

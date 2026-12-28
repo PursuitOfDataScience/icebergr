@@ -26,6 +26,7 @@ credentials are involved."><meta property="og:image" content="https://pursuitofd
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -92,9 +93,9 @@ one machine does not resolve on another.</p>
 <span class="r-in"><span><span class="va">tbl</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpccYSTJ/icebergr-warehouse2a745f4c145d/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpRuQJrv/icebergr-warehouse2dc777e1e344/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: 5546340543362776020 (append, 2026-12-28 08:16:12 UTC)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: 6788074222710019026 (append, 2026-12-28 09:12:59 UTC)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   rows:     100 in 2 files</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  5</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     id &lt;int&gt;</span>
@@ -124,8 +125,8 @@ one machine does not resolve on another.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 3</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot_id         operation added_records</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 6665947533076900422 append               50</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 5546340543362776020 append               50</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> 8944411257507919106 append               50</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span> 6788074222710019026 append               50</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

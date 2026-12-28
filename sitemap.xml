@@ -4,6 +4,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/FEASIBILITY.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/LICENSE.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/articles/coming-from.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/getting-started.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/index.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/pushdown.html</loc></url>
@@ -59,6 +60,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sitrep.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_snapshots.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sort_order.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.html</loc></url>

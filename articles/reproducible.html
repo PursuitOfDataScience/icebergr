@@ -34,6 +34,7 @@
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes">
 <li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -114,7 +115,7 @@ the same rows.</p>
 <span><span class="op">)</span></span>
 <span><span class="va">cited</span></span>
 <span><span class="co">#&gt; Smith A (2026). "Change under treatment." Apache Iceberg table.</span></span>
-<span><span class="co">#&gt; Snapshot 5697030433227834059 of 2026-12-28 08:16:30 UTC, 3 rows,</span></span>
+<span><span class="co">#&gt; Snapshot 7514289150363153790 of 2026-12-28 09:13:24 UTC, 3 rows,</span></span>
 <span><span class="co">#&gt; checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265.</span></span></code></pre></div>
 <p><code>tag</code> gives the snapshot a name. Without one, the next
 clean-up of the table may remove it, and nobody could read the cited
@@ -130,19 +131,19 @@ again:</p>
 <span><span class="co">#&gt;   title = {Change under treatment},</span></span>
 <span><span class="co">#&gt;   year = {2026},</span></span>
 <span><span class="co">#&gt;   howpublished = {Apache Iceberg table},</span></span>
-<span><span class="co">#&gt;   note = {Snapshot 5697030433227834059 of 2026-12-28 08:16:30 UTC, 3 rows, checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265},</span></span>
+<span><span class="co">#&gt;   note = {Snapshot 7514289150363153790 of 2026-12-28 09:13:24 UTC, 3 rows, checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265},</span></span>
 <span><span class="co">#&gt;   accessed = {2026-12-28},</span></span>
 <span><span class="co">#&gt;   table = {study.trial},</span></span>
-<span><span class="co">#&gt;   snapshot = {5697030433227834059},</span></span>
+<span><span class="co">#&gt;   snapshot = {7514289150363153790},</span></span>
 <span><span class="co">#&gt;   tag = {smith-2027},</span></span>
 <span><span class="co">#&gt;   rows = {3},</span></span>
 <span><span class="co">#&gt;   checksum = {icebergr-1:02d3b71a84e5081da023c073d8f1c265},</span></span>
-<span><span class="co">#&gt;   code = {icebergr_catalog("directory", warehouse = "&lt;tempdir&gt;/warehouse2fa95bc193c9") |&gt;</span></span>
+<span><span class="co">#&gt;   code = {icebergr_catalog("directory", warehouse = "&lt;tempdir&gt;/warehouse335a220aafd8") |&gt;</span></span>
 <span><span class="co">#&gt;   icebergr_table("study.trial") |&gt;</span></span>
 <span><span class="co">#&gt;   icebergr_scan(</span></span>
 <span><span class="co">#&gt;     filter = arm == "drug",</span></span>
 <span><span class="co">#&gt;     select = c("patient", "change"),</span></span>
-<span><span class="co">#&gt;     snapshot_id = "5697030433227834059"</span></span>
+<span><span class="co">#&gt;     snapshot_id = "7514289150363153790"</span></span>
 <span><span class="co">#&gt;   ) |&gt;</span></span>
 <span><span class="co">#&gt;   icebergr_collect()},</span></span>
 <span><span class="co">#&gt; }</span></span></code></pre></div>
@@ -225,8 +226,8 @@ that will do. <code><a href="../reference/icebergr_refs.html">icebergr_refs()</a
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
 <span><span class="co">#&gt;   name       type   snapshot_id        </span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>              </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main       branch 9029695841674178206</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> smith-2027 tag    5697030433227834059</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> main       branch 6969751927900561150</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> smith-2027 tag    7514289150363153790</span></span></code></pre></div>
 <p><code><a href="../articles/time-travel.html">vignette("time-travel")</a></code> has more on snapshots, and
 <code><a href="../articles/upkeep.html">vignette("upkeep")</a></code> on what goes when they are expired.</p>
 </div>

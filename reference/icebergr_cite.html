@@ -24,6 +24,7 @@ read of it, and has to let others see that they have the same rows (Rauber and o
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-vignettes" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Vignettes</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-vignettes"><li><a class="dropdown-item" href="../articles/getting-started.html">Getting started with icebergr</a></li>
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
+    <li><a class="dropdown-item" href="../articles/coming-from.html">Coming from Python, Spark or DuckDB</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
     <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
@@ -149,15 +150,15 @@ protect from.</p></div>
 <span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">cited</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Smith A (2026). “Events with a large amount.” Apache Iceberg table.</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Snapshot 5980256057441565127 of 2026-12-28 08:16:09 UTC, 20 rows,</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Snapshot 7440406668258661836 of 2026-12-28 09:12:56 UTC, 20 rows,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> checksum icebergr-1:e463aea504152dbb8516a14e9720ad04.</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/cat.html" class="external-link">cat</a></span><span class="op">(</span><span class="va">cited</span><span class="op">$</span><span class="va">code</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> icebergr_catalog("memory", warehouse = "/tmp/RtmpccYSTJ/icebergr-warehouse2a745b9c1196") |&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> icebergr_catalog("memory", warehouse = "/tmp/RtmpRuQJrv/icebergr-warehouse2dc74ae7883b") |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_table("db.events") |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_scan(</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     filter = amount &gt; 900,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     select = c("id", "amount"),</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     snapshot_id = "5980256057441565127"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     snapshot_id = "7440406668258661836"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   ) |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_collect()</span>
 <span class="r-in"><span></span></span>

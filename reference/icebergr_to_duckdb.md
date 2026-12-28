@@ -74,6 +74,9 @@ as it comes from DuckDB, without a data frame in between:
 For a dplyr pipeline on a table of DuckDB, the query is
 `dbplyr::sql_render(pipeline)`.
 
+Use duckdb 2.0.0 or later for this: with it, lists, maps, variants and
+geometries come as they are.
+
 ## DuckDB's own extension for Iceberg
 
 DuckDB can read an Iceberg table where it is, with
@@ -95,7 +98,7 @@ for everything else that reads Arrow.
 tbl <- icebergr_example_table(rows = 100)
 con <- DBI::dbConnect(duckdb::duckdb())
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpccYSTJ/duckdb
+#> ℹ /tmp/RtmpRuQJrv/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.

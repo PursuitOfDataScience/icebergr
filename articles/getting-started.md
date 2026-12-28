@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2f3410d5f4aa/db/events
+#>   location: <tempdir>/icebergr-warehouse32e264fe8070/db/events
 #>   format:   v2
-#>   snapshot: 3094771710173683629 (append, 2026-12-28 08:16:24 UTC)
+#>   snapshot: 5209399592132346514 (append, 2026-12-28 09:13:17 UTC)
 #>   rows:     400 in 2 files
 #>   columns:  5
 #>     id <int>
@@ -256,8 +256,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 7877529466519079381 append              200           200
-#> 2 3094771710173683629 append              200           400
+#> 1 5635748174698139460 append              200           200
+#> 2 5209399592132346514 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -437,8 +437,10 @@ package; the `reason` column says which.
 
 ### Where next
 
-Eight vignettes go deeper on one theme each:
+Nine vignettes go deeper on one theme each:
 
+- [`vignette("coming-from")`](https://pursuitofdatascience.github.io/icebergr/articles/coming-from.md):
+  what you know from PyIceberg, Spark or DuckDB, in icebergr
 - [`vignette("table-format")`](https://pursuitofdatascience.github.io/icebergr/articles/table-format.md):
   what Iceberg is, and what it fixes
 - [`vignette("pushdown")`](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):

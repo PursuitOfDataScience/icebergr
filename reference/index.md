@@ -183,12 +183,15 @@ puts them in order.
 
 Which parts of the Iceberg spec this build supports, and for each gap,
 whether it is missing here or missing in `iceberg-rust`. What an error’s
-class says, and what happens when a commit’s answer is lost.
+class says, and what happens when a commit’s answer is lost. What to put
+into a report of a problem.
 
 - [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
   : What this build of icebergr supports
 - [`icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md)
   : Errors that icebergr raises
+- [`icebergr_sitrep()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sitrep.md)
+  : What a report of a problem should say
 
 ## Examples and package overview
 
