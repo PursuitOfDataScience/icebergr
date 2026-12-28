@@ -403,7 +403,8 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       schema <- now()
       new <- setdiff(names(model_types), c(schema$names, "i", "l", "s"))
       new <- new[sample.int(length(new), min(length(new), 1))]
-      used <- c(icebergr_partitions(tbl)$source_name, icebergr_sort_order(tbl)$source_name)
+      # A `void` field, which version 1 keeps of one that was dropped, does not need its column.
+      used <- c(with(icebergr_partitions(tbl), source_name[transform != "void"]), icebergr_sort_order(tbl)$source_name)
       # A column that a condition can be about stays.
       last <- schema$names[schema$ids %in% plain(schema$ids)]
       free <- setdiff(schema$names, c(used, if (length(last) == 1) last))
@@ -439,7 +440,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
         tbl <<- icebergr_update_schema(tbl, drop = one_of(free))
       } else if (change == "rename") {
         old <- one_of(schema$names)
-        tbl <<- icebergr_update_schema(tbl, rename = stats::setNames(old, paste0("c", nrow(icebergr_snapshots(tbl)), "_", old)))
+        renamed <- paste0("c", nrow(icebergr_snapshots(tbl)), "_", old)
+        renamed <- utils::tail(make.unique(c(schema$names, renamed), "_"), 1)
+        tbl <<- icebergr_update_schema(tbl, rename = stats::setNames(old, renamed))
       } else if (change == "widen") {
         can <- schema$ids[types[schema$ids] %in% c("int", "float")]
         if (length(can)) {
@@ -512,6 +515,8 @@ play_with_a_table <- function(catalog, name, seed, steps) {
     }
   )
   often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, compact = 3, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.6, sweep = 0.4, upgrade = 0.3)
+  # What a table was partitioned by, and columns that it has lost, stay with it.
+  if (chance(0.3)) often[c("columns", "partitions")] <- c(9, 7)
 
   agrees <- function(scan, rows, names, what) {
     got <- icebergr_collect(scan)

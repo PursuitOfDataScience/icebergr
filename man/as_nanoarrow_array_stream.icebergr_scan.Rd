@@ -33,6 +33,9 @@ R conversion does not. \code{\link[=icebergr_collect]{icebergr_collect()}} conve
 
 If R evaluates a part of the scan's filter (see \code{unsupported} in \code{\link[=icebergr_scan]{icebergr_scan()}}), all of
 the rows are read before this returns, and are held in memory.
+
+To look at one batch after the other in R itself, use \code{\link[=icebergr_scan_batches]{icebergr_scan_batches()}} with \code{as = "arrow"}. R does not know how large a batch is, and a loop over \code{stream$get_next()} would
+keep many that it has no more use for.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

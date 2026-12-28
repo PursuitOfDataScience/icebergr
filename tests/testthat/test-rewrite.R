@@ -149,6 +149,26 @@ test_that("a file that is written again is still in its order, and in its partit
   expect_equal(icebergr_check(tbl)$problem, character())
 })
 
+test_that("rows whose partition was of missing values stay in a table without that column", {
+  rows <- data.frame(id = 1:6, g = c("a", "a", NA, NA, "b", "b"), day = as.Date("2026-01-01") + c(0, NA, 0, NA, 0, NA))
+  for (catalog in list(local_directory_catalog(), local_catalog())) {
+    for (version in c(2, 3)) {
+      name <- paste0("db.gone", version)
+      tbl <- suppressMessages(icebergr_write(catalog, name, rows,
+        partition_by = c("g", "days(day)"), format_version = version
+      ))
+      tbl <- icebergr_update_partitions(tbl, add = "bucket(2, id)", drop = c("g", "day_day"))
+      tbl <- icebergr_update_schema(tbl, drop = c("g", "day"))
+      tbl <- icebergr_append(tbl, data.frame(id = 7:9))
+      for (id in c(3, 4, 6)) tbl <- suppressMessages(icebergr_delete(tbl, id == !!id))
+      tbl <- suppressMessages(icebergr_upsert(tbl, data.frame(id = c(1L, 10L)), by = "id"))
+      tbl <- icebergr_table(catalog, name)
+      expect_equal(in_order(tbl)$id, c(1:2, 5L, 7:10))
+      expect_equal(icebergr_check(tbl)$problem, character())
+    }
+  }
+})
+
 test_that("how the files are written is up to the table and the call", {
   tbl <- local_sales(properties = c("write.parquet.compression-codec" = "gzip", "write.data.path" = NULL))
   tbl <- suppressMessages(icebergr_delete(tbl, id == 1, properties = c(reason = "asked for")))

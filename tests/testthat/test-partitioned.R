@@ -341,6 +341,42 @@ test_that("a change of the partitioning is one that Iceberg can make, or says wh
   expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = Species == "setosa"))), 4L)
 })
 
+test_that("columns change after the one that a table was partitioned by is gone", {
+  data <- data.frame(id = 1:4, x = c("a", "b", "a", "b"))
+  # Manifests are put together with every commit. A change that leaves a table that cannot be read
+  # is refused in a directory, and goes through in memory.
+  often <- c("commit.manifest.min-count-to-merge" = "2")
+  for (catalog in list(local_directory_catalog(), local_catalog())) {
+    for (version in 1:3) {
+      tbl <- icebergr_write(catalog, paste0("db.wider", version), data,
+        partition_by = "x", format_version = version, properties = often
+      )
+      for (i in 1:2) tbl <- icebergr_append(tbl, transform(data, id = id + 4L * i))
+      tbl <- icebergr_update_partitions(tbl, drop = "x")
+      tbl <- icebergr_update_schema(tbl, drop = "x")
+      tbl <- icebergr_update_schema(tbl, types = c(id = "long"))
+      for (i in 13:14) tbl <- icebergr_append(tbl, data.frame(id = i))
+      expect_equal(sort(as.numeric(icebergr_collect(tbl)$id)), 1:14)
+      expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = id == 14))), 1L)
+      expect_equal(icebergr_check(tbl)$problem, character())
+
+      # Its name is free for another column, and for a partition by that one.
+      tbl <- icebergr_update_schema(tbl, add = data.frame(x = integer()))
+      tbl <- icebergr_append(tbl, data.frame(id = 15, x = 15L))
+      tbl <- icebergr_update_partitions(tbl, add = "bucket(2, id)")
+      tbl <- icebergr_append(tbl, data.frame(id = 16, x = 16L))
+      tbl <- icebergr_update_partitions(tbl, add = "x", drop = "bucket(2, id)")
+      tbl <- icebergr_append(tbl, data.frame(id = 17, x = 17L))
+      expect_equal(subset(icebergr_partitions(tbl), transform != "void")$name, "x")
+      tbl <- suppressMessages(icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE))
+      got <- icebergr_collect(tbl)
+      expect_equal(got$x[order(as.numeric(got$id))], c(rep(NA, 14), 15:17))
+      expect_equal(as.numeric(icebergr_collect(icebergr_scan(tbl, filter = x == 16L))$id), 16)
+      expect_equal(icebergr_check(tbl)$problem, character())
+    }
+  }
+})
+
 test_that("rows go where the table is partitioned when they were read, whoever changed it since", {
   catalog <- local_directory_catalog()
   opened <- icebergr_write(catalog, "db.t", data.frame(id = 1:2, x = c("a", "b")), partition_by = "x")

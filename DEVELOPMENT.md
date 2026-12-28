@@ -333,6 +333,9 @@ as soon as upstream has it.
 | `35001917` | Makes the Parquet schema of a table with variants public, for handing such a table to DuckDB | |
 | `1460bef9` | A file keeps the numbers of its rows when a commit writes its manifest twice | |
 | `7e035cce` | Reads a format version 3 table that was a version 1 table once | |
+| `3ead9377` | Says at the top of each changed file that it was changed, as section 4(b) of the Apache License asks | |
+| `d8b3ee90`, `3a698d61` | Reads the manifests that Java writes of files whose partition column was dropped since, and leaves those alone that still know the value | |
+| `2d9341fb`, `873c60a4` | Writes to a version 1 table whose old partition column was dropped, and lets another column have its name | |
 
 `src/rust/vendor-config.toml` names the same repository and revision, because cargo
 replaces a git source only by an entry that matches it exactly. `tools/vendor.R`
@@ -340,7 +343,8 @@ checks that it does.
 
 **Moving to another revision.** Push it to the fork, put it in `Cargo.toml` (four
 times) and `vendor-config.toml`, run `cargo update` for the four crates, and set
-`AFTER_RELEASE` in `build.rs` if a release has come out since. **A revision that a
+`AFTER_RELEASE` in `build.rs` if a release has come out since. A file that is changed for
+the first time gets the notice at its top that the others have. **A revision that a
 CRAN release was built from is tagged `icebergr-<version>` in the fork and is never
 removed**, or that release could no longer be built with its optional features.
 

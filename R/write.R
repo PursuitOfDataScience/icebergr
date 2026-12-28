@@ -885,7 +885,7 @@ note_row_names <- function(data) {
 #' The installed version of this package, as a string
 #' @noRd
 package_version_string <- function() {
-  as.character(utils::packageVersion("icebergr"))
+  getNamespaceVersion("icebergr")[["version"]]
 }
 
 #' Write rows to a table, creating it if there is none

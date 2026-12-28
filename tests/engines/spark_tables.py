@@ -53,12 +53,12 @@ def sql(text):
     return spark.sql(text)
 
 
-def java(name):
-    """The Iceberg table behind h.db.<name>, for what Spark has no SQL for."""
+def java(name, namespace="db"):
+    """The Iceberg table behind h.<namespace>.<name>, for what Spark has no SQL for."""
     catalog = jvm.org.apache.iceberg.hadoop.HadoopCatalog(
         spark.sparkContext._jsc.hadoopConfiguration(), str(warehouse)
     )
-    return catalog.loadTable(jvm.org.apache.iceberg.catalog.TableIdentifier.parse(f"db.{name}"))
+    return catalog.loadTable(jvm.org.apache.iceberg.catalog.TableIdentifier.parse(f"{namespace}.{name}"))
 
 
 sql("CREATE NAMESPACE h.db")
@@ -139,6 +139,37 @@ sql("INSERT INTO h.db.dropsrc VALUES (1, 'a'), (2, 'b')")
 sql("ALTER TABLE h.db.dropsrc DROP PARTITION FIELD g")
 sql("ALTER TABLE h.db.dropsrc DROP COLUMN g")
 sql("INSERT INTO h.db.dropsrc VALUES (3)")
+
+# The same, and then Java writes the manifest of the old files again, with the schema that lacks the
+# column and with null for what was made of it.
+for version in [1, 2, 3]:
+    name = f"h.db.dropsrc_v{version}"
+    sql(
+        f"CREATE TABLE {name} (id INT, g STRING, d DATE) USING iceberg PARTITIONED BY (g, days(d)) "
+        f"TBLPROPERTIES ('format-version' = '{version}')"
+    )
+    sql(
+        f"INSERT INTO {name} VALUES (1, 'a', DATE '2026-01-01'), (2, 'a', DATE '2026-01-01'), "
+        "(3, 'b', DATE '2026-01-01'), (4, 'b', NULL), (5, NULL, NULL)"
+    )
+    sql(f"ALTER TABLE {name} DROP PARTITION FIELD g")
+    sql(f"ALTER TABLE {name} DROP PARTITION FIELD days(d)")
+    sql(f"ALTER TABLE {name} DROP COLUMNS g, d")
+    sql(f"DELETE FROM {name} WHERE id = 1")
+
+# Another column has the name of the one that is gone. The field of that name is still there in
+# version 1, as a `void` one.
+for version in [1, 2]:
+    name = f"h.db.again_v{version}"
+    sql(
+        f"CREATE TABLE {name} (id INT, g STRING) USING iceberg PARTITIONED BY (g) "
+        f"TBLPROPERTIES ('format-version' = '{version}')"
+    )
+    sql(f"INSERT INTO {name} VALUES (1, 'a'), (2, 'b')")
+    sql(f"ALTER TABLE {name} DROP PARTITION FIELD g")
+    sql(f"ALTER TABLE {name} DROP COLUMN g")
+    sql(f"ALTER TABLE {name} ADD COLUMN g INT")
+    sql(f"INSERT INTO {name} VALUES (3, 3)")
 
 # --- names that Avro cannot hold, as partition columns ----------------------------
 for name, column in [("dash", "event-type"), ("dot", "event.type"), ("digit", "9col"), ("accent", "été")]:
@@ -247,6 +278,33 @@ once = (
 sql(once)
 sql("DELETE FROM h.odd.twice WHERE id = 1")
 sql(once)
+
+# The delete files are from before the column of their partitions was dropped, and the manifest of
+# the data files is from after it, when one of them went. So only the former have the partition in
+# it. Java itself does not get along with that, so these are not of `db` either.
+for version in [2, 3]:
+    name = f"h.odd.dropsrc_v{version}"
+    sql(
+        f"CREATE TABLE {name} (id INT, g STRING) USING iceberg PARTITIONED BY (g) TBLPROPERTIES "
+        f"('format-version' = '{version}', 'write.delete.mode' = 'merge-on-read', "
+        "'write.delete.granularity' = 'partition')"
+    )
+    for first in [1, 11]:
+        rows = [(first, "'a'"), (first + 1, "'a'"), (first + 2, "'b'"), (first + 3, "'b'"), (first + 4, "NULL")]
+        sql(f"INSERT INTO {name} VALUES " + ", ".join(f"({i}, {g})" for i, g in rows))
+    sql(f"DELETE FROM {name} WHERE id IN (1, 3, 11)")
+    gone = sql(f"SELECT _file FROM {name} WHERE id = 15").first()[0]
+    sql(f"ALTER TABLE {name} DROP PARTITION FIELD g")
+    sql(f"ALTER TABLE {name} DROP COLUMN g")
+    table = java(f"dropsrc_v{version}", "odd")
+    change = table.newDelete()
+    for manifest in table.currentSnapshot().dataManifests(table.io()):
+        files = jvm.org.apache.iceberg.ManifestFiles.read(manifest, table.io(), table.specs()).iterator()
+        while files.hasNext():
+            file = files.next().copy()
+            if file.location() == gone:
+                change.deleteFile(file)
+    change.commit()
 
 # When Spark compacts a table, the delete files stay, and apply to nothing.
 sql(

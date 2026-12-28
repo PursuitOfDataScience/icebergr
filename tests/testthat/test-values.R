@@ -402,6 +402,16 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
 
   expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", "a"))), "more than one column named \"a\"")
   expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", ""))), "Column 2 of the data has no name")
+  # Some code makes data frames by hand, and then a column can be too short.
+  broken <- function(columns, rows) structure(columns, class = "data.frame", row.names = seq_len(rows))
+  expect_error(
+    icebergr_write(catalog, "db.t", broken(list(a = 1:3, b = 1:2), 3L)),
+    "Column `b` has 2 values, and the data has 3 rows."
+  )
+  expect_error(
+    icebergr_write(catalog, "db.t", broken(list(a = 1:2, s = broken(list(u = 1:2, v = 1), 2L)), 2L)),
+    "Column `s.v` has 1 value, and column `s` has 2 rows."
+  )
   expect_error(icebergr_write(catalog, "db.t", data.frame()), "has no columns")
   expect_false(icebergr_table_exists(catalog, "db.t"))
 

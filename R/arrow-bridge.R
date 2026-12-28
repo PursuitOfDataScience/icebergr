@@ -51,11 +51,15 @@ retype <- function(ptype, schema, decimal) {
     if (decimal == "character") character() else ptype
   } else if (startsWith(format, "ts")) {
     if (sub("^ts.:", "", format) %in% utc_synonyms) .POSIXct(double(), tz = "UTC") else ptype
-  } else if (is.data.frame(ptype) && length(ptype) == length(schema$children)) {
-    for (i in seq_along(ptype)) {
-      ptype[[i]] <- retype(ptype[[i]], schema$children[[i]], decimal)
+  } else if (is.data.frame(ptype)) {
+    # Asked for once, since that makes an object of each of them.
+    children <- schema$children
+    if (length(ptype) != length(children)) {
+      return(ptype)
     }
-    ptype
+    columns <- .mapply(retype, list(ptype, children), list(decimal = decimal))
+    attributes(columns) <- attributes(ptype)
+    columns
   } else if (inherits(ptype, "vctrs_list_of") && length(schema$children) == 1L) {
     attr(ptype, "ptype") <- retype(attr(ptype, "ptype"), schema$children[[1L]], decimal)
     ptype
@@ -74,14 +78,15 @@ has_integer64 <- function() requireNamespace("bit64", quietly = TRUE)
 decimal_columns <- function(schema, prefix = "") {
   out <- character()
   for (child in schema$children) {
-    path <- paste0(prefix, child$name)
-    if (startsWith(child$format, "d:")) {
-      precision <- as.integer(strsplit(sub("^d:", "", child$format), ",")[[1L]][[1L]])
+    format <- child$format
+    if (startsWith(format, "d:")) {
+      precision <- as.integer(strsplit(sub("^d:", "", format), ",")[[1L]][[1L]])
       if (!is.na(precision) && precision > 15L) {
-        out <- c(out, paste0(path, " (decimal ", precision, ")"))
+        out <- c(out, paste0(prefix, child$name, " (decimal ", precision, ")"))
       }
-    } else if (length(child$children)) {
-      out <- c(out, decimal_columns(child, paste0(path, ".")))
+    } else if (startsWith(format, "+")) {
+      # Structs, lists and maps.
+      out <- c(out, decimal_columns(child, paste0(prefix, child$name, ".")))
     }
   }
   out
@@ -107,23 +112,40 @@ note_decimal_precision <- function(schema, decimal) {
   ))
 }
 
-#' Convert one batch into a tibble
+#' Convert one batch into a tibble, and let go of the batch
+#'
+#' Text stays where Arrow has it until it is used, and nanoarrow moves it out of the batch,
+#' which gets a reference to it instead. Any other column is a copy. The batch has to go here,
+#' and not when R collects its garbage: what it refers to would then be found to be garbage as
+#' well, but only by one of the rare collections that look at everything, and a scan of a
+#' large table kept hundreds of megabytes of it until then.
 #' @noRd
 convert_batch <- function(array, ptype) {
   if (is.null(ptype)) {
     return(any_tibble(nanoarrow::convert_array(array)))
   }
-  any_tibble(nearest_times(nanoarrow::convert_array(array, to = ptype), ptype))
+  data <- any_tibble(nearest_times(nanoarrow::convert_array(array, to = ptype), ptype))
+  nanoarrow::nanoarrow_pointer_release(array)
+  data
 }
 
 #' The next batch of a stream, or `NULL` after the last
 #'
 #' A batch is Arrow's memory, and R, which does not know how large it is, would keep hundreds
-#' that nothing uses any more before it collected its garbage.
+#' that nothing uses any more before it collected its garbage. After the last one of many, the
+#' memory goes back to the system.
 #' @noRd
 next_batch <- function(stream) {
-  if (rs_should_collect_garbage()) gc(full = FALSE)
+  if (rs_should_collect_garbage()) {
+    gc(full = FALSE)
+    the$many_batches <- TRUE
+  }
   batch <- read_batches(stream$get_next())
+  if (is.null(batch) && isTRUE(the$many_batches)) {
+    the$many_batches <- NULL
+    gc(full = FALSE)
+    rs_release_memory()
+  }
   if (!is.null(the$warnings_kept)) give_warnings()
   batch
 }

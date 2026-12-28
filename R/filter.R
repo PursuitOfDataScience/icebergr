@@ -856,6 +856,10 @@ json_string <- function(x) {
   # expression". Matched literally rather than with [[:cntrl:]], which is
   # locale-dependent and also covers DEL and the C1 range, neither of which JSON
   # requires escaping.
+  # Bytes will do to see that there is none, since no other character has one of these.
+  if (!any(grepl("[\\x01-\\x1f]", x, perl = TRUE, useBytes = TRUE), na.rm = TRUE)) {
+    return(paste0('"', x, '"'))
+  }
   for (cp in setdiff(1:31, c(8L, 9L, 10L, 12L, 13L))) {
     ch <- intToUtf8(cp)
     # na.rm: grepl() is NA for an NA element, and `if (NA)` is an error. NA never

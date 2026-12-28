@@ -26,8 +26,9 @@ use extendr_api::prelude::*;
 use iceberg::arrow::RecordBatchPartitionSplitter;
 use iceberg::io::FileIO;
 use iceberg::spec::{
-    DataFile, DataFileFormat, NestedFieldRef, PartitionKey, PartitionSpec, PartitionSpecRef,
-    Schema, SchemaRef, SortOrder, SortOrderRef, Struct, TableMetadata, TableProperties,
+    DataFile, DataFileFormat, NestedFieldRef, PartitionField, PartitionKey, PartitionSpec,
+    PartitionSpecRef, Schema, SchemaRef, SortOrder, SortOrderRef, Struct, TableMetadata,
+    TableProperties, Transform,
 };
 use iceberg::table::Table;
 use iceberg::transaction::ApplyTransactionAction;
@@ -367,7 +368,8 @@ impl Output {
 
     /// Files for the rows of a file that is under `spec` with these `values`: they stay in their
     /// partition. If a column is gone that the partition was made of, they go to where the
-    /// table would put them `now`.
+    /// table would put them `now`, also if the partition is the one of the missing values: a
+    /// manifest of that spec cannot be read by everybody once the schema lacks the column.
     pub async fn same_partition(
         &self,
         spec: Option<&PartitionSpecRef>,
@@ -377,9 +379,12 @@ impl Output {
         limit: usize,
     ) -> iceberg::Result<Sink> {
         if let (Some(spec), Some(values)) = (spec, values) {
-            let known = |id| self.schema.field_by_id(id).is_some();
-            let mut parts = spec.fields().iter().zip(values.iter());
-            if parts.all(|(field, value)| value.is_none() || known(field.source_id)) {
+            // A `void` field takes nothing from its column.
+            let known = |field: &PartitionField| {
+                field.transform == Transform::Void
+                    || self.schema.field_by_id(field.source_id).is_some()
+            };
+            if spec.fields().iter().all(known) {
                 let values = spec.resolve(&self.schema, values.clone())?;
                 return self.partition(spec, values, order).await;
             }

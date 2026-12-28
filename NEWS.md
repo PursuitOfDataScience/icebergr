@@ -1,8 +1,47 @@
 # icebergr (development version)
 
-Built on the development branch of `iceberg-rust`, 327 commits after 0.11.0, with
-the small patches that are listed in `DEVELOPMENT.md`. 0.11.0 returned wrong rows for
-tables that another engine had changed; see "Bug fixes".
+Rows can now be deleted, updated and replaced, on branches as well, and a table can be
+compacted, repartitioned and upgraded to format version 3. Reading is several times faster,
+and what other engines write reads as they mean it. **Please update if you write tables with
+0.3.0 or earlier.** The first section says why.
+
+Built on the development branch of `iceberg-rust`, 327 commits after 0.11.0, with the small
+patches that are listed in `DEVELOPMENT.md`.
+
+## Tables that 0.3.0 and earlier could destroy
+
+Each of these left a table that nobody could read, or lost a part of it, and some of them
+reported success. **`icebergr_check(tbl)` says whether a table was hit**, and its help page what
+to do then.
+
+* **Partitioning by a column whose name has a dot in it.**
+  `icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")` reported success, and
+  every later read and append failed with "Invalid field name". So it did with a space, a
+  hyphen, an accent or a leading digit, with every transform, and after an append to a table
+  that another engine had partitioned by such a column. The names are now written as Java
+  writes them, and **a table that 0.3.0 left unreadable opens again**, with every row.
+* **An append to a REST or Glue catalog whose answer got lost.** A server can make a change and
+  then fail, or a proxy in front of it, or the connection drops. icebergr took that for a
+  refusal and deleted the data files, which the table named by then, and no engine could read
+  it any more. Now it looks at the table before it reports a failure. If the change is there,
+  the call succeeds. If nobody can say, the data files stay and the error, of class
+  `icebergr_commit_unknown`, names them. `icebergr_rollback()` takes a table that was hit back
+  to before that append.
+* **The same in a `directory` catalog on NFS**, which can lose the answer to a link that it
+  made. On a filesystem without hard links, a full disk could leave a new version cut short,
+  and the table did not open.
+* **A change from a computer whose clock is behind** could leave a `directory` table that did
+  not open. A new version is now read back before it becomes the table, and the error names
+  the clock.
+* **Changes to one `memory` table by two processes** could each make the same version, and one
+  of them was lost. Only an append noticed. Now every change does.
+* **A property with an accented letter in Latin-1** left a table that did not open, and so did
+  one that `icebergr_append(properties = )` gave to a snapshot. Every name and setting is
+  converted to UTF-8 now, as the text in a column was.
+* **An append to a format version 1 table deleted its tags and branches**, and in every version
+  the retention settings of `main`.
+* **A handle to a table that had been dropped and made again** under the same name wrote into
+  the new table, and matched the columns by number. It is refused.
 
 ## Breaking changes
 
@@ -252,27 +291,6 @@ tables that another engine had changed; see "Bug fixes".
   not know there what text is in. Text that can be UTF-8 is taken as that now, and any other
   is an error.
 
-### Tables destroyed by a change that seemed to fail
-
-* **An append could destroy a table on a REST or Glue catalog.** A server can make a
-  change and lose the answer: it, or a proxy in front of it, fails once the work is
-  done, or the connection drops. icebergr took that for a refusal and deleted the
-  data files, which the table named by then, and no engine could read it any more.
-  Now it looks at the table before it reports a failure. If the change is there, the
-  call succeeds. If nobody can say, the data files stay and the error, of class
-  `icebergr_commit_unknown`, names them.
-* **The same could happen to a `directory` catalog on NFS**, which can lose the
-  answer to a link that it made. On a filesystem without hard links, a full disk
-  could leave a new version cut short, and the table did not open.
-* **A change made on a computer whose clock was behind** could leave a `directory`
-  table that did not open. A new version is now read back before it becomes the
-  table, and the error names the clock.
-* **Two processes changing one `memory` table could each make the same version**, and
-  one change was lost. Only an append noticed. Now every change does.
-* **A property with an accented letter in Latin-1 left a table that did not open**, and so did
-  one that `icebergr_append(properties = )` gave to a snapshot. Every name and setting is
-  converted to UTF-8 now, as the text in a column was.
-
 ### Wrong rows from tables that another engine wrote or changed
 
 * **Renamed or moved columns came back with each other's values** when the new
@@ -299,22 +317,14 @@ tables that another engine had changed; see "Bug fixes".
 
 ### Tables that did not open, or did not take an append
 
-* **Partitioning by a column whose name holds a dot destroyed the table.**
-  `icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")`
-  reported success, and every later read and append failed with "Invalid field
-  name". The same happened with a space, a hyphen, an accent or a leading digit,
-  and with every transform. Such names are now written the way Java writes them.
-  **Tables that 0.3.0 left unreadable open again**, with every row.
-* **An append deleted the tags and branches of a format version 1 table**, and in
-  every version the retention settings of `main`.
 * **A partitioned table could not be created on a REST server built on Iceberg's
   Java library**, which is most of them: "Cannot parse missing int: spec-id".
 * **A field added inside a struct made the whole column unreadable**, whether
   `icebergr_update_schema(parent =)` or another engine added it.
 * A table could not be read once another engine had deleted rows of it by a field inside a
   struct.
-* An append to a table whose partitioning had been removed was refused, and
-  several tables whose partitioning had changed could not be read at all.
+* **A table could not be read once it had dropped a column that it used to be partitioned by**,
+  and an append was refused where the partitioning had been removed.
 * A table can be made from any Arrow stream whose values Iceberg can hold: with a time
   zone other than UTC, which is what DuckDB sends, or with times in seconds, milliseconds
   or nanoseconds, half floats, or decimals of another width. A type that it cannot hold
@@ -332,8 +342,6 @@ tables that another engine had changed; see "Bug fixes".
   where the server asks for a separator of its own.
 * On a REST catalog, dropping a column that was just added failed, and so did going
   back to an earlier sort order: "Cannot set last added schema".
-* A handle to a table that was dropped and created again under the same name wrote
-  into the new table, matching the columns by number. It is refused.
 
 ### Credentials and connections
 
@@ -425,6 +433,8 @@ tables that another engine had changed; see "Bug fixes".
   of the data.
 * HTTPS on a machine without root certificates, such as a small container, is an error that
   says how to get them. It was a Rust panic with S3.
+* The package can be installed by `root` in a container without real root rights, as Podman and
+  Apptainer run them. Unpacking the sources of the crates failed there.
 * **Ctrl-C ends an append while it writes**, and removes what it wrote. It used to be
   ignored, and the append was committed. An append that runs out of time
   (`ICEBERGR_TIMEOUT_SECONDS`) no longer leaves its files behind.

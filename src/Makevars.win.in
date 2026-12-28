@@ -47,7 +47,7 @@ $(STATLIB):
 	touch $(TARGET_DIR)/libgcc_mock/libgcc_eh.a
 
 	if [ "@USE_VENDOR@" = "true" ]; then \
-		tar xf rust/vendor.tar.xz && \
+		tar -xof rust/vendor.tar.xz && \
 		mkdir -p $(CARGOTMP) && \
 		cp rust/vendor-config.toml $(CARGOTMP)/config.toml; \
 	fi

@@ -34,6 +34,25 @@ test_that("batches that nothing uses any more are let go while the scan goes on"
   expect_gt(read[[300L]], 100L)
 })
 
+test_that("a batch is let go once it is converted, and its text is not", {
+  text <- c("a", NA, "\u00e9t\u00e9", strrep("long", 20))
+  data <- tibble::tibble(id = 1:4, text = text, s = tibble::tibble(x = rev(text)))
+  data$l <- list("b", NULL, text, character())
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data)
+  stream <- scan_stream(icebergr_scan(tbl))
+  ptype <- collect_ptype(stream$get_schema())
+  array <- stream$get_next()
+  batch <- convert_batch(array, ptype)
+  # Else R finds the memory of its text only when it looks through everything, and a scan of a
+  # large table took a gigabyte.
+  expect_false(nanoarrow::nanoarrow_pointer_is_valid(array))
+  rm(array, stream)
+  gc()
+  expect_identical(batch$text, text)
+  expect_identical(batch$s$x, rev(text))
+  expect_identical(as.list(batch$l), data$l)
+})
+
 test_that("batches can be Arrow arrays, and NULL results are kept in place", {
   tbl <- local_fixture_table(rows = 10)
   arrays <- icebergr_scan_batches(tbl, function(a) class(a)[[1]], as = "arrow")

@@ -42,10 +42,10 @@
 #
 # Then xz, tuned: pb=0 suits text far better than the default preset does.
 #
-# Every stage is mechanical and derived from what cargo itself reports, and the
-# result is checked with `cargo metadata --offline --locked` before the archive
-# is written, so a stage that goes too far fails here rather than on CRAN's
-# build farm.
+# Every stage is mechanical and derived from what cargo itself reports, and what is
+# left is resolved and compiled offline before the archive is written, so a stage that
+# goes too far fails here rather than on CRAN's build farm. That is for the platform this
+# runs on; the `vendored offline build` jobs of CI do the same on the others.
 
 vendor_dir <- file.path("src", "rust", "vendor")
 archive <- file.path("src", "rust", "vendor.tar.xz")
@@ -204,6 +204,87 @@ message(sprintf(
   length(compiled), length(vendored)
 ))
 
+# ---- what the sources themselves include --------------------------------------
+# include_str!() makes a source file of whatever it names, usually a README or an example
+# that is the crate's documentation as well, and every build reads it. winnow 1.0.5 has a
+# file of its examples/ in it, and an archive without that directory did not compile. So
+# what is included is found here, before anything goes, stays, and is looked for again
+# when everything else has gone.
+#
+# What only tests include does not count. No build of a dependency reads it, and it can be
+# large.
+without_tests <- function(lines) {
+  drop <- logical(length(lines))
+  for (at in grep("^\\s*#\\[cfg\\((test|all\\(test\\b.*\\))\\)\\]\\s*$", lines, useBytes = TRUE)) {
+    # The module may have other attributes.
+    mod <- at + 1L
+    while (mod < length(lines) && grepl("^\\s*(#\\[|//)", lines[[mod]], useBytes = TRUE)) mod <- mod + 1L
+    if (mod > length(lines) || !grepl("^\\s*(pub(\\([a-z ]+\\))?\\s+)?mod\\s+\\w+\\s*[{;]", lines[[mod]], useBytes = TRUE)) next
+    end <- mod
+    if (!grepl(";\\s*$", lines[[mod]], useBytes = TRUE)) {
+      closing <- which(lines == paste0(sub("\\S.*$", "", lines[[mod]], useBytes = TRUE), "}"))
+      end <- c(closing[closing > mod], length(lines))[[1L]]
+    }
+    drop[at:end] <- TRUE
+  }
+  lines[!drop]
+}
+
+# The files that a crate's sources include, as paths in the crate.
+included <- function(crate) {
+  files <- list.files(crate, recursive = TRUE, all.files = TRUE)
+  # Cargo builds none of these for a crate that another one uses.
+  sources <- grep("\\.rs$", files, value = TRUE)
+  sources <- sources[!grepl("^(tests?|examples?|benches|benchmarks|fuzz)/|^src/bin/", sources)]
+  uses <- 'include(_str|_bytes)?!\\s*\\(\\s*"[^"]+"|#!?\\[path\\s*=\\s*"[^"]+"'
+  found <- lapply(sources, function(source) {
+    text <- paste(without_tests(readLines(file.path(crate, source), warn = FALSE)), collapse = " ")
+    named <- regmatches(text, gregexpr(uses, text, useBytes = TRUE))[[1L]]
+    lapply(gsub('^[^"]*"|"$', "", named, useBytes = TRUE), function(name) {
+      path <- character()
+      for (part in strsplit(file.path(dirname(source), name), "/", fixed = TRUE)[[1L]]) {
+        path <- if (part == "..") head(path, -1L) else if (part %in% c(".", "")) path else c(path, part)
+      }
+      path <- paste(path, collapse = "/")
+      if (path %in% files) {
+        return(path)
+      }
+      # In a macro a path is relative to the file that uses the macro, which cannot be known
+      # from here. Then every file counts that could be meant.
+      files[endsWith(paste0("/", files), paste0("/", sub("^(\\.{1,2}/)+", "", name)))]
+    })
+  })
+  unique(unlist(found))
+}
+
+needed <- unlist(lapply(file.path(vendor_dir, compiled), function(crate) {
+  files <- included(crate)
+  if (length(files)) file.path(crate, files)
+}))
+
+# Remove a directory, but for what is needed of it.
+remove_directory <- function(dir) {
+  files <- list.files(dir, recursive = TRUE, all.files = TRUE, full.names = TRUE)
+  if (!any(files %in% needed)) {
+    unlink(dir, recursive = TRUE)
+    return(invisible())
+  }
+  unlink(setdiff(files, needed))
+  remove_empty_directories(dir)
+}
+
+# Directories left holding nothing are noise in the archive listing.
+remove_empty_directories <- function(root) {
+  repeat {
+    empty <- list.dirs(root, recursive = TRUE)
+    empty <- empty[vapply(empty, function(d) {
+      length(list.files(d, all.files = TRUE, no.. = TRUE)) == 0L
+    }, logical(1))]
+    if (!length(empty)) break
+    unlink(empty, recursive = TRUE)
+  }
+}
+
 # ---- stages 1 and 2: test corpora, and files cargo never reads --------------
 # Licence, notice and authorship files are never touched: they are required both
 # by Apache-2.0 and by CRAN, and LICENSE.note below is generated from them.
@@ -228,7 +309,7 @@ has_licence <- vapply(
   logical(1)
 )
 before <- total_before
-unlink(candidates[!has_licence], recursive = TRUE)
+for (dir in candidates[!has_licence]) remove_directory(dir)
 after <- dir_bytes(vendor_dir)
 report(sprintf("test/example/CI directories (%d)", sum(!has_licence)), before, after)
 if (any(has_licence)) {
@@ -240,30 +321,15 @@ if (any(has_licence)) {
 
 # A crate's own Cargo.lock is meaningless inside a vendor tree (ours is the only
 # one cargo reads) and Cargo.toml.orig is a copy `cargo package` leaves behind.
-# Changelogs and READMEs are not read either -- except that a crate may pull its
-# own README into rustdoc with include_str!, and then it really is a source
-# file, so those are found and kept rather than guessed at.
+# Changelogs and READMEs are not read either, unless the sources include them.
 before <- after
 for (crate in crate_dirs()) {
-  rs <- list.files(crate, pattern = "\\.rs$", recursive = TRUE, full.names = TRUE)
-  referenced <- character()
-  if (length(rs)) {
-    text <- unlist(lapply(rs, readLines, warn = FALSE), use.names = FALSE)
-    hits <- unlist(
-      regmatches(text, gregexpr('include_(str|bytes)!\\s*\\(\\s*"[^"]+"', text)),
-      use.names = FALSE
-    )
-    # The match still carries the macro name, so take what is between the
-    # quotes -- not everything after the last one, which is the empty string.
-    referenced <- basename(sub('^.*"([^"]+)"$', "\\1", hits))
-  }
   droppable <- list.files(
     crate,
     pattern = "(\\.md$|^Cargo\\.lock$|^Cargo\\.toml\\.orig$)",
     recursive = TRUE, full.names = TRUE, ignore.case = TRUE
   )
-  keep <- grepl(licence_rx, basename(droppable), ignore.case = TRUE) |
-    basename(droppable) %in% referenced
+  keep <- grepl(licence_rx, basename(droppable), ignore.case = TRUE) | droppable %in% needed
   unlink(droppable[!keep])
 }
 after <- dir_bytes(vendor_dir)
@@ -339,15 +405,7 @@ for (crate in crate_dirs()) {
   keep <- keep[file.exists(keep)]
   all_mods <- list.files(windows_root, pattern = "^mod\\.rs$", recursive = TRUE, full.names = TRUE)
   unlink(setdiff(all_mods, keep))
-  # Directories left holding nothing are noise in the archive listing.
-  repeat {
-    empty <- list.dirs(windows_root, recursive = TRUE)
-    empty <- empty[vapply(empty, function(d) {
-      length(list.files(d, all.files = TRUE, no.. = TRUE)) == 0L
-    }, logical(1))]
-    if (!length(empty)) break
-    unlink(empty, recursive = TRUE)
-  }
+  remove_empty_directories(windows_root)
   message(sprintf(
     "    %s: %d of %d API modules enabled", name, length(keep), length(all_mods)
   ))
@@ -393,46 +451,16 @@ for (name in stubs) {
 after <- dir_bytes(vendor_dir)
 report(sprintf("crates reduced to a manifest (%d)", length(stubs)), before, after)
 
-# ---- gate: no compiled crate lost a markdown file it includes ---------------
-# A crate that pulls its own README into rustdoc with include_str! turns that
-# file into a source file, and deleting it is a compile error rather than a
-# resolution one -- so it survives `cargo metadata` and only surfaces minutes
-# into an install. That is the one way the markdown sweep above can go wrong, so
-# check it independently of the rule that did the sweeping.
-#
-# Matching on the basename anywhere in the crate rather than on the literal
-# relative path is deliberate: `include_str!` inside a `macro_rules!` resolves
-# against whichever file expands the macro, which is not knowable from here. The
-# question that matters is whether the file is still in the archive at all.
-# Files under src/bin are skipped -- those are [[bin]] targets, which cargo does
-# not build for a library dependency.
-missing_docs <- character()
-for (name in compiled) {
-  crate <- file.path(vendor_dir, name)
-  present <- basename(list.files(crate, recursive = TRUE))
-  sources <- list.files(crate, pattern = "\\.rs$", recursive = TRUE, full.names = TRUE)
-  sources <- sources[!grepl("/src/bin/", sources, fixed = TRUE)]
-  for (rs in sources) {
-    text <- readLines(rs, warn = FALSE)
-    hits <- unlist(
-      regmatches(text, gregexpr('include_(str|bytes)!\\s*\\(\\s*"[^"]+\\.md"', text)),
-      use.names = FALSE
-    )
-    if (!length(hits)) next
-    wanted <- basename(sub('^.*"([^"]+)"$', "\\1", hits))
-    gone <- setdiff(wanted, present)
-    if (length(gone)) {
-      missing_docs <- c(missing_docs, sprintf("%s needs %s", rs, paste(gone, collapse = ", ")))
-    }
-  }
-}
-if (length(missing_docs)) {
+# ---- gate: what is included is still there ------------------------------------
+# For every platform. Compiling, below, is for this one.
+gone <- needed[!file.exists(needed)]
+if (length(gone)) {
   stop(
-    "pruning removed markdown that compiled crates include_str!:\n  ",
-    paste(unique(missing_docs), collapse = "\n  ")
+    "pruning removed files that the sources of compiled crates include:\n  ",
+    paste(gone, collapse = "\n  ")
   )
 }
-message("\nNo compiled crate is missing a markdown file it includes.")
+message("\nThe ", length(needed), " files that the sources of compiled crates include are all there.")
 
 # ---- checksums --------------------------------------------------------------
 # `cargo vendor` writes checksums that include the files we just pruned, so they
@@ -453,10 +481,9 @@ for (f in checksums) {
 }
 
 # ---- gate ------------------------------------------------------------------
-# The whole point of the reductions above is that cargo never looks at what was
-# removed. Prove it here, offline and against the pruned tree, rather than
+# The whole point of the reductions above is that neither cargo nor rustc looks at what
+# was removed. Prove it here, offline and against the pruned tree, rather than
 # discovering otherwise on a build farm.
-message("Checking that cargo still resolves the pruned tree offline.")
 cargo_home <- file.path(tempdir(), "vendor-check-cargo-home")
 dir.create(cargo_home, showWarnings = FALSE, recursive = TRUE)
 # The configuration is the shipped one, so that this also proves it names every
@@ -473,27 +500,29 @@ if (length(at) != 1L) {
 }
 config[at] <- sprintf('directory = "%s"', normalizePath(vendor_dir))
 writeLines(config, file.path(cargo_home, "config.toml"))
-gate_log <- tempfile(fileext = ".log")
-status <- system2(
-  "cargo",
-  c(
-    "metadata", "--manifest-path", manifest, "--offline", "--locked",
-    "--format-version", "1"
-  ),
-  stdout = gate_log, stderr = gate_log,
-  env = c(paste0("CARGO_HOME=", cargo_home), "CARGO_TERM_COLOR=never")
-)
-unlink(cargo_home, recursive = TRUE)
-if (status != 0L) {
-  detail <- readLines(gate_log, warn = FALSE)
-  unlink(gate_log)
-  stop(
-    "the pruned vendor tree no longer resolves:\n",
-    paste(utils::head(detail, 20L), collapse = "\n")
+gate <- function(what, args) {
+  message(what)
+  log <- tempfile(fileext = ".log")
+  on.exit(unlink(log))
+  status <- system2(
+    "cargo", c(args, "--manifest-path", manifest, "--offline", "--locked"),
+    stdout = log, stderr = log,
+    env = c(paste0("CARGO_HOME=", cargo_home), "CARGO_TERM_COLOR=never")
   )
+  if (status != 0L) {
+    detail <- readLines(log, warn = FALSE)
+    from <- c(grep("^error", detail), 1L)[[1L]]
+    stop("the pruned vendor tree does not pass:\n", paste(head(detail[from:length(detail)], 20L), collapse = "\n"))
+  }
+  message("  cargo ", args[[1L]], " --offline --locked: OK")
 }
-unlink(gate_log)
-message("  cargo metadata --offline --locked: OK")
+gate("Checking that cargo still resolves the pruned tree.", c("metadata", "--format-version", "1"))
+# The sources of a crate's C code are compiled for this as well, by its build script.
+checked <- file.path(tempdir(), "vendor-check-target")
+gate("Checking that the pruned tree compiles, which takes a few minutes.", c(
+  "check", "--ignore-rust-version", "--target-dir", shQuote(checked)
+))
+unlink(c(cargo_home, checked), recursive = TRUE)
 
 # ---- archive ---------------------------------------------------------------
 if (file.exists(archive)) invisible(file.remove(archive))
@@ -509,10 +538,15 @@ if (file.exists(archive)) invisible(file.remove(archive))
 # that is exactly the failure CRAN's musl check recorded for it. The bigger
 # window was worth 80 KB of archive.
 message("Creating ", archive)
+# As root's files, and not as this user's. A container without real root rights knows only
+# some of the numbers that users have, and tar, which there takes itself for root, failed to
+# give the files to one that it did not know.
+gnu_tar <- any(grepl("GNU tar", suppressWarnings(system2("tar", "--version", stdout = TRUE))))
+owner <- if (gnu_tar) c("--owner=0", "--group=0", "--numeric-owner") else c("--uid", "0", "--gid", "0")
 tarball <- tempfile(fileext = ".tar")
 status <- system2(
   "tar",
-  c("-cf", shQuote(tarball), "-C", shQuote(file.path("src", "rust")), "vendor")
+  c("-cf", shQuote(tarball), owner, "-C", shQuote(file.path("src", "rust")), "vendor")
 )
 if (status != 0L) {
   unlink(tarball)

@@ -134,6 +134,18 @@ each_column <- function(x, path, call, f) {
     )
   }
   paths <- if (nzchar(path)) paste0(path, ".", fields) else fields
+  rows <- .row_names_info(x, 2L)
+  sizes <- vapply(x, NROW, 1L)
+  if (any(sizes != rows)) {
+    i <- which(sizes != rows)[[1L]]
+    abort(
+      c(
+        paste0("Column `", paths[[i]], "` has ", counted(sizes[[i]], "value"), ", and ", of, " has ", counted(rows, "row"), "."),
+        i = "Make the data frame again, for example with data.frame()."
+      ),
+      call = call
+    )
+  }
   out <- lapply(seq_along(fields), function(i) f(x[[i]], paths[[i]], call))
   names(out) <- fields
   out
@@ -235,7 +247,7 @@ column_array <- function(x, path, call) {
   }
   # Before R 4.3, and in a locale that does not know a letter, R makes "<e9>" of a byte when it
   # hands text on. Else the byte arrives as it is, and align.rs finds one that is no text.
-  if (getRversion() < "4.3.0" || !in_utf8_locale()) {
+  if ((is.character(x) || is.factor(x)) && (getRversion() < "4.3.0" || !in_utf8_locale())) {
     refuse_not_text(x, path, call)
     if (is.factor(x)) levels(x) <- in_utf8(levels(x)) else if (is.character(x)) x <- in_utf8(x)
   }
@@ -281,12 +293,15 @@ micros_array <- function(micros, schema) {
   out
 }
 
+#' Columns as one array of `rows` rows, which each of them has; see `each_column()`
 #' @noRd
 struct_array <- function(columns, rows) {
   schema <- nanoarrow::na_struct(lapply(columns, nanoarrow::infer_nanoarrow_schema), nullable = TRUE)
   nanoarrow::nanoarrow_array_modify(
     nanoarrow::nanoarrow_array_init(schema),
-    list(length = rows, null_count = 0L, buffers = list(NULL), children = columns)
+    list(length = rows, null_count = 0L, buffers = list(NULL), children = columns),
+    # That would copy every column once more.
+    validate = FALSE
   )
 }
 
@@ -394,10 +409,10 @@ bind_vectors <- function(x, ptype, path, call) {
 #' times that nobody wrote
 #' @noRd
 refuse_unstorable <- function(x, most, what, path, call) {
-  bad <- which(abs(x) > most)
-  if (!length(bad)) {
+  if (all_between(x, -most, most)) {
     return(invisible(NULL))
   }
+  bad <- which(abs(x) > most)
   infinite <- is.infinite(x[[bad[[1L]]]])
   abort(
     c(
@@ -415,7 +430,7 @@ refuse_unstorable <- function(x, most, what, path, call) {
 #' Refuse an `hms` value that Iceberg's `time` cannot hold: it is a time of day
 #' @noRd
 check_time_of_day <- function(secs, path, call) {
-  bad <- which(secs < 0 | secs >= 86400)
+  bad <- if (!all_between(secs, 0, 86399.99)) which(secs < 0 | secs >= 86400)
   if (length(bad)) {
     first <- secs[[bad[[1L]]]]
     abort(
@@ -430,6 +445,14 @@ check_time_of_day <- function(secs, path, call) {
     )
   }
   invisible(NULL)
+}
+
+#' Whether no number is outside `low` and `high`, between which 0 is
+#'
+#' `x < low | x > high` makes three more vectors as long as `x`.
+#' @noRd
+all_between <- function(x, low, high) {
+  min(x, 0, na.rm = TRUE) >= low && max(x, 0, na.rm = TRUE) <= high
 }
 
 #' Where a value is. Inside a list, its position is not a row
@@ -458,11 +481,18 @@ data_schema <- function(x, call = rlang::caller_env()) {
 #' The columns whose Arrow type is that of a column with nothing in it
 #' @noRd
 untyped_columns <- function(schema, path = "") {
+  # Asked for once, since `$` makes an object of each column every time.
+  in_list <- identical(schema$format, "+l")
   unlist(lapply(schema$children, function(child) {
-    if (!identical(schema$format, "+l")) {
+    format <- child$format
+    untyped <- identical(format, "n")
+    if (!untyped && !startsWith(format, "+")) {
+      return(NULL)
+    }
+    if (!in_list) {
       path <- if (nzchar(path)) paste0(path, ".", child$name) else child$name
     }
-    if (identical(child$format, "n")) path else untyped_columns(child, path)
+    if (untyped) path else untyped_columns(child, path)
   }), use.names = FALSE)
 }
 

@@ -23,6 +23,8 @@ mixed <- function(n = rows) {
   )
 }
 
+wide <- function() as.data.frame(matrix(stats::rnorm(500 * 5000), ncol = 500L))
+
 case <- function(run, open, make = function(catalog) NULL, own = function(catalog) NULL,
                  after = function(state, result) state) {
   list(make = make, own = own, open = open, run = run, after = after)
@@ -41,6 +43,17 @@ reads <- function(name, data, run) {
 # What a case writes is in a table of its version's own.
 side <- "a"
 mine <- function(name) paste0(side, ".", name)
+# A case that writes `data()` into a table that is not there yet.
+writes <- function(name, data) {
+  case(
+    open = function(catalog) list(catalog = catalog, data = data()),
+    run = function(state) icebergr::icebergr_write(state$catalog, mine(name), state$data),
+    after = function(state, tbl) {
+      icebergr::icebergr_drop_table(state$catalog, mine(name), purge = TRUE)
+      state
+    }
+  )
+}
 undo <- function(tbl, was) {
   suppressMessages({
     tbl <- icebergr::icebergr_rollback(tbl, summary(was)$snapshot_id)
@@ -88,9 +101,7 @@ cases <- list(
   "collect 10 rows, 50 times" = reads("db.small", function() mixed(10L), function(tbl) {
     for (i in 1:50) icebergr::icebergr_collect(tbl)
   }),
-  "collect 500 columns" = reads("db.wide", function() {
-    as.data.frame(matrix(stats::rnorm(500 * 5000), ncol = 500L))
-  }, function(tbl) icebergr::icebergr_collect(tbl)),
+  "collect 500 columns" = reads("db.wide", wide, function(tbl) icebergr::icebergr_collect(tbl)),
   "collect lists and structs" = reads("db.nested", function() {
     n <- rows %/% 10L
     d <- tibble::tibble(id = seq_len(n))
@@ -102,18 +113,15 @@ cases <- list(
   "in batches" = reads("db.mixed", mixed, function(tbl) {
     icebergr::icebergr_scan_batches(tbl, function(batch) sum(batch$x))
   }),
+  "in batches, one row in two" = reads("db.mixed", mixed, function(tbl) {
+    icebergr::icebergr_scan_batches(icebergr::icebergr_scan(tbl, filter = y < 0.5), function(batch) sum(batch$x))
+  }),
   "as an Arrow stream" = reads("db.mixed", mixed, function(tbl) {
     stream <- nanoarrow::as_nanoarrow_array_stream(tbl)
     while (!is.null(stream$get_next())) NULL
   }),
-  "write a table" = case(
-    open = function(catalog) list(catalog = catalog, data = mixed()),
-    run = function(state) icebergr::icebergr_write(state$catalog, mine("written"), state$data),
-    after = function(state, tbl) {
-      icebergr::icebergr_drop_table(state$catalog, mine("written"), purge = TRUE)
-      state
-    }
-  ),
+  "write a table" = writes("written", mixed),
+  "write 500 columns" = writes("written_wide", wide),
   "append 10 rows after 500 times" = case(
     own = function(catalog) {
       data <- mixed(10L)

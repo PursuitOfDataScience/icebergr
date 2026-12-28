@@ -224,6 +224,43 @@ test_that("tables whose partitioning changed read and filter", {
   tbl <- spark_table("dropsrc")
   expect_named(icebergr_collect(tbl), "id")
   expect_equal(ids(tbl), 1:3)
+  for (version in 1:3) {
+    tbl <- spark_table(paste0("dropsrc_v", version))
+    expect_named(icebergr_collect(tbl), "id")
+    expect_equal(ids(tbl), 2:5)
+    expect_equal(ids(tbl, filter = id >= 4L), 4:5)
+    expect_equal(nrow(icebergr_files(tbl)), 4L)
+  }
+  for (name in c("again_v1", "again_v2")) {
+    tbl <- spark_table(name)
+    expect_equal(ids(tbl), 1:3)
+    expect_equal(ids(tbl, filter = g == 3L), 3)
+    expect_equal(ids(tbl, filter = is.na(g)), 1:2)
+  }
+})
+
+test_that("a partition that is not known any more does not bring deleted rows back", {
+  tables <- list()
+  for (version in 2:3) {
+    tbl <- spark_copy(paste0("dropsrc_v", version), "odd")
+    rows <- c(2, 4, 5, 12, 13, 14)
+    expect_equal(ids(tbl), rows)
+    expect_equal(icebergr_count(tbl), length(rows))
+    files <- icebergr_files(tbl)
+    expect_true("position_deletes" %in% files$content)
+    expect_equal(icebergr_check(tbl)$problem, character())
+
+    tbl <- suppressMessages(icebergr_delete(tbl, id == 2))
+    expect_equal(ids(tbl), rows[-1L])
+    tbl <- suppressMessages(icebergr_upsert(tbl, data.frame(id = c(2L, 4L)), by = "id", update = FALSE))
+    expect_equal(ids(tbl), rows)
+    # Every engine can read it once the files are written again.
+    tbl <- suppressMessages(icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE))
+    expect_equal(ids(tbl), rows)
+    expect_equal(unique(icebergr_files(tbl)$content), "data")
+    tables[[paste(tbl$ident, collapse = ".")]] <- icebergr_collect(tbl)
+  }
+  expect_engines_agree(file.path(engines(), "spark"), tables)
 })
 
 test_that("partition fields named by Spark after odd columns read and filter", {
@@ -273,7 +310,8 @@ test_that("an append to a table Spark made is what every engine then reads", {
     # The current spec has no field, a `void` one, or one that was put back.
     v1drop = data.frame(id = 8:9, g = c("a", "c")), v1up = data.frame(id = 8:9, g = c("a", "c")),
     v2drop = data.frame(id = 8:9, g = c("a", "c")), readd = data.frame(id = 8:9, g = c("a", "c")),
-    dropsrc = data.frame(id = 8:9),
+    dropsrc = data.frame(id = 8:9), dropsrc_v1 = data.frame(id = 8:9), dropsrc_v3 = data.frame(id = 8:9),
+    again_v1 = data.frame(id = 8:9, g = c(3L, NA)), again_v2 = data.frame(id = 8:9, g = c(3L, NA)),
     dh = data.frame(id = 8:9, ts = at(c("2026-01-02 02:30:00", "2026-01-05 23:59:59"))),
     bid = data.frame(id = 8:9, v = c("d", NA)), rebucket = data.frame(id = 8:9, v = c("d", NA)),
     old_days = data.frame(id = 8:9, ts = at(c("1969-12-31 00:00:00.25", "1960-02-29 12:00:00"))),

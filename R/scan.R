@@ -679,6 +679,10 @@ as.data.frame.icebergr_table <- function(x, row.names = NULL, optional = FALSE, 
 #' If R evaluates a part of the scan's filter (see `unsupported` in [icebergr_scan()]), all of
 #' the rows are read before this returns, and are held in memory.
 #'
+#' To look at one batch after the other in R itself, use [icebergr_scan_batches()] with `as =
+#' "arrow"`. R does not know how large a batch is, and a loop over `stream$get_next()` would
+#' keep many that it has no more use for.
+#'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 10)
 #' stream <- nanoarrow::as_nanoarrow_array_stream(icebergr_scan(tbl, filter = id > 1000))
@@ -724,6 +728,9 @@ as_nanoarrow_array_stream.icebergr_table <- function(x, ..., schema = NULL) {
 #' @details
 #' Batch boundaries follow the data files and `batch_size`, so do not rely on
 #' them for anything but memory: aggregate per batch and combine at the end.
+#'
+#' The next batches are read while `fun` is busy, up to 128 MB of them. In all a scan takes a
+#' few hundred megabytes, however large the table is.
 #'
 #' @examples
 #' tbl <- icebergr_example_table(rows = 100)
