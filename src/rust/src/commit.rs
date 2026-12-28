@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use crate::errors::{Kind, RError, RResult, ctx};
 use crate::runtime::{Failed, Stopped, block_on, timeout_duration, wait_for};
+use crate::storage::Noted;
 use crate::table::RTable;
 
 /// What became of a commit that was sent.
@@ -536,7 +537,7 @@ impl Written {
             return e;
         }
         e.with_line(format!(
-            "These data files were written and could not be removed: {}",
+            "These files of the change could not be removed: {}",
             some_of(&left)
         ))
         .with_files(left)
@@ -558,7 +559,7 @@ const LAST_LOOK: Duration = Duration::from_secs(10);
 /// Make the change that `add` puts into a transaction on `tbl`'s table.
 ///
 /// `written` are the files the commit is about. They are deleted when it was
-/// refused, and kept when nobody can say.
+/// refused, with the manifests that name them, and kept when nobody can say.
 pub fn commit(
     tbl: &RTable,
     what: &str,
@@ -566,10 +567,12 @@ pub fn commit(
     add: impl FnOnce(Transaction) -> iceberg::Result<Transaction>,
 ) -> RResult<ExternalPtr<RTable>> {
     let careful = Careful::new(tbl);
+    let noted = Noted::start();
     let e = match block_on(async { add(Transaction::new(&tbl.table))?.commit(&careful).await }) {
         Ok(table) => return Ok(tbl.at(table)),
         Err(e) => e,
     };
+    let manifests = noted.files();
     let interrupted = matches!(e, Failed::Stopped(Stopped::Interrupted));
     let limit = match e {
         Failed::Stopped(_) => Some(LAST_LOOK),
@@ -592,10 +595,16 @@ pub fn commit(
         )
         .with_kind(Kind::Interrupted)),
         Seen::Made(table) => Ok(tbl.at(*table)),
-        Seen::NotMade => Err(match written {
-            Some(written) => written.remove(e),
-            None => e,
-        }),
+        Seen::NotMade => {
+            let written = match written {
+                Some(written) => written.clone(),
+                None => Written::new(tbl.table.file_io().clone()),
+            };
+            for manifest in manifests {
+                written.add(manifest);
+            }
+            Err(written.remove(e))
+        }
         Seen::Unknown => {
             if interrupted {
                 e = RError::new(format!("{what}: interrupted before the catalog answered"));

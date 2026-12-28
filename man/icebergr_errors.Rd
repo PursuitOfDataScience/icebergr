@@ -48,7 +48,7 @@ These are fields of the condition, such as \code{e$table}, and \code{NULL} where
 \item \code{snapshot}: the id of the snapshot that was read, or that a change was based on.
 \item \code{status}, \code{headers} and \code{response}: what a server answered, as a number and as text. Any
 credential that is recognised in it has been taken out.
-\item \code{files}: data files that were written and are still there; see below.
+\item \code{files}: files that were written and are still there; see below.
 }
 }
 
@@ -58,7 +58,7 @@ A catalog can make a change and lose the answer: a server or a proxy fails once
 the work is done, or the connection drops. So before a function that changes a
 table reports a failure, it looks at the table. If the change is there, the
 function succeeds. If the catalog refused it, the function raises an error and
-removes the data files it had written.
+removes the files it had written.
 
 If neither is certain, it raises \code{icebergr_commit_unknown} and keeps the data files,
 because the table needs them if the change arrives after all. They are named in the

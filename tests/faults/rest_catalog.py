@@ -10,6 +10,7 @@ table from then on:
   ok                         it is made, and answered
   409once                    the next one is refused, and the rest are made
   409all                     every one is refused
+  403                        every one is refused, to somebody who may only read
   500 502 503 504            it is made, and that is the answer
   drop                       it is made, and the connection closes without an answer
   hang                       it is made, and no answer comes
@@ -398,6 +399,8 @@ class Catalog(http.server.BaseHTTPRequestHandler):
             if mode == "409once":
                 state["mode"] = "ok"
             return self.problem(409, "CommitFailedException")
+        if mode == "403":
+            return self.problem(403, "ForbiddenException")
 
         if len(parts) == 4:
             name = request["name"]

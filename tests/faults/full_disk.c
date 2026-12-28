@@ -1,8 +1,8 @@
 /* A filesystem without hard links that fills up half way through a file.
  *
- * DISK_FULL is a part of the name of a metadata or a data file, such as "v3." or
- * ".parquet". Its first write stops half way and every later one fails, as on a full disk
- * or an exhausted quota.
+ * DISK_FULL is a part of the name of a metadata or a data file, such as "v3.", "-m0.avro"
+ * or ".parquet". Its first write stops half way and every later one fails, as on a full
+ * disk or an exhausted quota.
  *
  * cc -shared -fPIC -o full_disk.so full_disk.c -ldl; LD_PRELOAD=./full_disk.so ... */
 #define _GNU_SOURCE
@@ -36,7 +36,8 @@ static int is_the_file(int fd, const char *name) {
   ssize_t n = readlink(link, path, sizeof path - 1);
   if (n <= 0) return 0;
   path[n] = 0;
-  return strstr(path, name) && (ends_in(path, n, ".metadata.json") || ends_in(path, n, ".parquet"));
+  return strstr(path, name) &&
+         (ends_in(path, n, ".metadata.json") || ends_in(path, n, ".avro") || ends_in(path, n, ".parquet"));
 }
 
 ssize_t write(int fd, const void *data, size_t n) {

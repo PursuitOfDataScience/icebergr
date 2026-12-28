@@ -39,7 +39,13 @@ glue_server <- function(env = parent.frame()) {
     port = sub("^.*:", "", endpoint),
     data_files = function() grep("[.]parquet$", keys(), value = TRUE),
     # All files of the table, as `needed_by()` has them.
-    files = function() below_table(keys())
+    files = function() below_table(keys()),
+    # What the failed commit of another program leaves.
+    fail_elsewhere = function() {
+      command <- c(fault("failed_commit.py"), endpoint, "icebergr", database)
+      python <- Sys.getenv("ICEBERGR_TEST_PYTHON", "python3")
+      below_table(system2(python, shQuote(c("-I", command)), stdout = TRUE))
+    }
   )
 }
 
@@ -175,14 +181,16 @@ test_that("what a Glue table no longer needs is found in S3 and deleted", {
   expect_true(all(gone$deleted))
   expect_equal(on$files(), needed_by(tbl))
 
-  # A commit that the catalog refused leaves the metadata of a next version behind, and what
-  # that names is gone.
+  # A commit that the catalog refuses leaves nothing behind.
   proxy <- local_fault_server("glue_proxy.py", on$port)
   ask(proxy, "fault/busy")
   there <- icebergr_table(on$open(proxy), on$table)
   expect_error(icebergr_append(there, data), class = "icebergr_concurrent_commit")
-  left <- setdiff(on$files(), needed_by(tbl))
-  expect_match(left, "^metadata/[0-9]+-.*[.]metadata[.]json$")
+  expect_equal(on$files(), needed_by(tbl))
+
+  # The metadata of a next version can be what the table is about to become.
+  left <- on$fail_elsewhere()
+  expect_equal(setdiff(on$files(), needed_by(tbl)), left)
   suppressMessages(gone <- sweep_all(tbl))
   expect_equal(nrow(gone), 0)
   tbl <- icebergr_append(tbl, data)

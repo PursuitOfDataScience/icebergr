@@ -196,14 +196,19 @@ test_that("AWS's own catalogs are signed for unasked, and see no other catalog's
 
 test_that("a change that was refused is an error and leaves nothing behind", {
   on <- faulty_catalog()
+  files <- list.files(on$warehouse, recursive = TRUE)
   on$mode("409all")
   expect_error(
     icebergr_append(on$table, data.frame(id = 4:6)),
     "Commit conflict",
     class = "icebergr_concurrent_commit"
   )
-  expect_length(data_files(on$warehouse), 1L)
   expect_error(icebergr_update_properties(on$table, set = c(a = "b")), class = "icebergr_concurrent_commit")
+  # Nor when the catalog says that it is not allowed, which is no conflict.
+  on$mode("403")
+  expect_error(icebergr_append(on$table, data.frame(id = 4:6)), "403", class = "icebergr_permission")
+  expect_error(icebergr_delete(on$table, id == 1), "403", class = "icebergr_permission")
+  expect_equal(list.files(on$warehouse, recursive = TRUE), files)
   on$mode("ok")
   expect_ids(on$now(), 1:3)
   expect_equal(nrow(icebergr_properties(on$now())), 0L)
@@ -382,14 +387,16 @@ test_that("a disk that fills up during a commit leaves the table as it was", {
   icebergr_create_namespace(catalog, "db")
   tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3))
   files <- list.files(warehouse, recursive = TRUE)
-  said <- in_processes(1, c(
-    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
-    "icebergr_append(tbl, data.frame(id = 4:6))"
-  ), args = warehouse, env = local_shim("full_disk.c", "DISK_FULL=v3."))
-  expect_match(said, "ERROR: .*No space left on device")
-  expect_ids(icebergr_reload(tbl), 1:3)
-  expect_length(data_files(warehouse), 1L)
-  expect_false(any(grepl("v3", list.files(warehouse, recursive = TRUE), fixed = TRUE)))
+  # In the table's metadata, or in the list of the manifests, or in a manifest.
+  for (full in c("v3.", "snap-", "-m0.avro")) {
+    said <- in_processes(1, c(
+      "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
+      "icebergr_append(tbl, data.frame(id = 4:6))"
+    ), args = warehouse, env = local_shim("full_disk.c", paste0("DISK_FULL=", full)))
+    expect_match(said, "ERROR: .*No space left on device")
+    expect_ids(icebergr_reload(tbl), 1:3)
+    expect_equal(list.files(warehouse, recursive = TRUE), files, info = full)
+  }
   # And without a full disk, hard links are not needed.
   said <- in_processes(1, c(
     "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
@@ -420,31 +427,39 @@ test_that("a disk that fills up while rows are written again leaves the table as
 })
 
 test_that("a change dated before the last one is refused, and the clock is named", {
-  warehouse <- withr::local_tempdir()
-  catalog <- icebergr_catalog("directory", warehouse = warehouse)
-  icebergr_create_namespace(catalog, "db")
-  icebergr_write(catalog, "db.t", data.frame(id = 1:3))
-  said <- in_processes(1, c(
-    "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
-    "invisible(icebergr_append(tbl, data.frame(id = 4L)))"
-  ), args = warehouse, env = local_shim("wrong_clock.c", "CLOCK_SHIFT=7200"))
-  expect_equal(said, "")
+  # The last one has a snapshot or has none, and each has a date of its own in the metadata.
+  # 0.3.0 looked at the snapshot's only, and left a table that did not open.
+  for (first in c("icebergr_append(tbl, data.frame(id = 4L))", "icebergr_update_properties(tbl, set = c(x = 'y'))")) {
+    warehouse <- withr::local_tempdir()
+    catalog <- icebergr_catalog("directory", warehouse = warehouse)
+    icebergr_create_namespace(catalog, "db")
+    icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+    said <- in_processes(1, c(
+      "tbl <- icebergr_table(icebergr_catalog('directory', warehouse = a[[1]]), 'db.t')",
+      paste0("invisible(", first, ")")
+    ), args = warehouse, env = local_shim("wrong_clock.c", "CLOCK_SHIFT=7200"))
+    expect_equal(said, "")
 
-  tbl <- icebergr_table(catalog, "db.t")
-  changes <- list(
-    function() icebergr_append(tbl, data.frame(id = 5L)),
-    function() icebergr_delete(tbl, id == 1L),
-    function() icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE),
-    function() icebergr_update_properties(tbl, set = c(a = "b")),
-    function() icebergr_update_schema(tbl, add = data.frame(x = 1)),
-    function() icebergr_update_sort_order(tbl, "id"),
-    function() icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1e5, retain_last = 1)
-  )
-  for (change in changes) {
-    expect_error(change(), "12[01] minutes ahead of this computer's clock")
-    expect_ids(icebergr_reload(tbl), 1:4)
+    tbl <- icebergr_table(catalog, "db.t")
+    ids <- sort(icebergr_collect(tbl)$id)
+    files <- list.files(warehouse, recursive = TRUE)
+    changes <- list(
+      function() icebergr_append(tbl, data.frame(id = 5L)),
+      function() icebergr_delete(tbl, id == 1L),
+      function() icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE),
+      function() icebergr_update_properties(tbl, set = c(a = "b")),
+      function() icebergr_update_schema(tbl, add = data.frame(x = 1)),
+      function() icebergr_update_sort_order(tbl, "id"),
+      function() icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1e5, retain_last = 1)
+    )
+    # A table with one snapshot has none to expire.
+    if (nrow(icebergr_snapshots(tbl)) == 1L) changes <- changes[-length(changes)]
+    for (change in changes) {
+      expect_error(change(), "12[01] minutes ahead of this computer's clock", info = first)
+      expect_ids(icebergr_reload(tbl), ids)
+    }
+    expect_equal(list.files(warehouse, recursive = TRUE), files)
   }
-  expect_length(data_files(warehouse), 2L)
 })
 
 test_that("a table of which only a part may be seen still takes rows, and still shows none", {

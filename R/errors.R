@@ -50,14 +50,14 @@
 #' * `snapshot`: the id of the snapshot that was read, or that a change was based on.
 #' * `status`, `headers` and `response`: what a server answered, as a number and as text. Any
 #'   credential that is recognised in it has been taken out.
-#' * `files`: data files that were written and are still there; see below.
+#' * `files`: files that were written and are still there; see below.
 #'
 #' @section When the answer to a commit is lost:
 #' A catalog can make a change and lose the answer: a server or a proxy fails once
 #' the work is done, or the connection drops. So before a function that changes a
 #' table reports a failure, it looks at the table. If the change is there, the
 #' function succeeds. If the catalog refused it, the function raises an error and
-#' removes the data files it had written.
+#' removes the files it had written.
 #'
 #' If neither is certain, it raises `icebergr_commit_unknown` and keeps the data files,
 #' because the table needs them if the change arrives after all. They are named in the

@@ -735,7 +735,42 @@ impl Storage for FollowLocationStorage {
 
     fn new_output(&self, path: &str) -> Result<OutputFile> {
         self.check(path)?;
+        if let Some(begun) = begun().as_mut() {
+            begun.push(path.to_string());
+        }
         Ok(OutputFile::new(Arc::new(self.clone()), path.to_string()))
+    }
+}
+
+/// The files that were begun since somebody started to ask. See `Noted`.
+static BEGUN: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn begun() -> std::sync::MutexGuard<'static, Option<Vec<String>>> {
+    BEGUN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Notes which files are begun for as long as it is there.
+///
+/// iceberg-rust writes the manifests of a commit, and says neither which they are nor, if the
+/// commit fails for another reason than a conflict, that they are still there. R waits for a
+/// commit and starts nothing else meanwhile, so what is begun then belongs to it.
+pub struct Noted(());
+
+impl Noted {
+    pub fn start() -> Self {
+        *begun() = Some(Vec::new());
+        Noted(())
+    }
+
+    /// The files until now.
+    pub fn files(self) -> Vec<String> {
+        begun().take().unwrap_or_default()
+    }
+}
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        *begun() = None;
     }
 }
 

@@ -410,6 +410,7 @@ tables that another engine had changed; see "Bug fixes".
 * **Several processes can write their first tables at the same moment**, into a namespace or
   a table that is not there yet. All but one of them failed with "File exists" or "already
   exists", because the first had made it after they had looked.
+* A change that is refused leaves no file behind. The manifests that it had written stayed.
 * Dropping a table from a `directory` catalog removes what expired snapshots and failed
   writes had left, so that a table of that name can be created again. A file that is not
   Iceberg's stays and is named.

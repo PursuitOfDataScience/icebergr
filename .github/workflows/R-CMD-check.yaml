@@ -332,8 +332,12 @@ jobs:
           ls -la src/rust/vendor.tar.xz LICENSE.note
         shell: bash
 
-      # NOT_CRAN is deliberately unset, so configure passes --offline to cargo
-      # and the build fails if anything tries to reach the network.
+      # As on CRAN, NOT_CRAN is not true here, so configure unpacks the archive and
+      # passes --offline to cargo, and the build fails if anything needs the
+      # network. It has to be said in each step: setup-r exports NOT_CRAN=true for
+      # all of them. Until 2026-12-28 nobody had noticed, and this job built from the
+      # network like all others, on a day when Windows could not resolve
+      # index.crates.io.
       #
       # Built here rather than left to rcmdcheck so that the tarball is a file
       # we can weigh. It has to be the real one, with the vignettes woven in:
@@ -348,6 +352,8 @@ jobs:
           cat(sprintf("tarball=%s\n", basename(tarball)),
               file = Sys.getenv("GITHUB_OUTPUT"), append = TRUE)
         shell: Rscript {0}
+        env:
+          NOT_CRAN: 'false'
 
       # A regression guard, not a size target. CRAN accepted 0.1.0 at 11,170,566
       # bytes with the explanation in cran-comments.md, so the bar is "do not
@@ -424,6 +430,21 @@ jobs:
             env = env
           )
         shell: Rscript {0}
+        env:
+          NOT_CRAN: 'false'
+
+      # Everything above passes from the network as well, so ask where the crates
+      # came from.
+      - name: Confirm that the crates came from the archive
+        run: |
+          set -euo pipefail
+          log=check/icebergr.Rcheck/00install.out
+          grep -n 'Building for CRAN' "$log"
+          if grep -nE 'Updating|Downloading|Downloaded' "$log"; then
+            echo "::error title=Not an offline build::cargo asked the network for the crates above"
+            exit 1
+          fi
+        shell: bash
 
       - name: Show install and test logs on failure
         if: failure()
