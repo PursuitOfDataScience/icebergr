@@ -389,8 +389,7 @@ no recipe and says so instead.
 
   Making R’s vectors stays the work of one thread, so what this gains
   depends on where the rows go. With 8 threads instead of 2, on 2
-  million rows in 10 columns, an Arrow stream took less than half the
-  time (2.2 times faster), and
+  million rows in 10 columns, an Arrow stream took half the time, and
   [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
   was 1.3 times faster. On a machine that others use as well, take the
   number that you were given, for example

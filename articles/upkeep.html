@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">icebergr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.4.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -202,7 +202,7 @@ table takes more space now than it did. It gets that back when these
 snapshots go:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">readings</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">readings</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span>, delete_files <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Expired 48 snapshots and deleted 144 files (402.5 kB) that only they needed.</span></span>
+<span><span class="co">#&gt; Expired 48 snapshots and deleted 144 files (402.6 kB) that only they needed.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">readings</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
 <p>Here every snapshot but the current one went. For a table that people
@@ -221,7 +221,7 @@ it, for as long as the tag is there.</p>
 to no snapshot.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">left</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_remove_orphans.html">icebergr_remove_orphans</a></span><span class="op">(</span><span class="va">readings</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; No snapshot needs 1 file (17.4 kB) from before 2026-12-28 19:11 UTC.</span></span>
+<span><span class="co">#&gt; No snapshot needs 1 file (17.4 kB) from before 2026-12-28 20:51 UTC.</span></span>
 <span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Nothing was deleted. `dry_run = FALSE` deletes them.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">left</span><span class="op">$</span><span class="va">file_path</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "00000-0-5d6e2c1f-0b7a-4e57-9f0e-2f1c8a3b9d10-00001.parquet"</span></span></code></pre></div>
@@ -275,8 +275,8 @@ mean that the table is intact:</p>
 <span><span class="co">#&gt; Nothing to compact in 2 files.</span></span>
 <span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Files from 402.7 MB to 966.4 MB have the right size, and a few smaller ones are not worth the work.</span></span>
 <span><span class="co">#&gt; No snapshot was to expire, so no file was deleted.</span></span>
-<span><span class="co">#&gt; No file from before 2026-12-25 19:11 UTC is left over: a snapshot needs each of them.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> 33 files (466.2 kB) that came later stay: a write that is under way may need them.</span></span></code></pre></div>
+<span><span class="co">#&gt; No file from before 2026-12-25 20:51 UTC is left over: a snapshot needs each of them.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> 33 files (466.1 kB) that came later stay: a write that is under way may need them.</span></span></code></pre></div>
 <table class="table">
 <thead><tr class="header">
 <th align="left">Commits to the table</th>
@@ -325,21 +325,21 @@ each. This is how long it took to use before and after
 <tbody>
 <tr class="odd">
 <td align="left">Read every row</td>
-<td align="right">94 ms</td>
-<td align="right">38 ms</td>
-<td align="left">2.5 (2.5 to 2.6, worst 2.1)</td>
+<td align="right">82 ms</td>
+<td align="right">35 ms</td>
+<td align="left">2.3 (2.3 to 2.4, worst 2.2)</td>
 </tr>
 <tr class="even">
 <td align="left">Append another 1,000 rows</td>
-<td align="right">94 ms</td>
-<td align="right">29 ms</td>
-<td align="left">3.2 (3.1 to 3.4, worst 2.6)</td>
+<td align="right">81 ms</td>
+<td align="right">19 ms</td>
+<td align="left">4.3 (3.8 to 4.8, worst 2.8)</td>
 </tr>
 <tr class="odd">
 <td align="left">Open it and count its rows</td>
 <td align="right">11 ms</td>
-<td align="right">1.3 ms</td>
-<td align="left">8.9 (6.0 to 9.5, worst 5.9)</td>
+<td align="right">1.6 ms</td>
+<td align="left">7.0 (5.1 to 7.3, worst 4.5)</td>
 </tr>
 </tbody>
 </table>

@@ -11,7 +11,7 @@ read of it, and has to let others see that they have the same rows (Rauber and o
 
     <a class="navbar-brand me-2" href="../index.html">icebergr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.4.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -150,15 +150,15 @@ protect from.</p></div>
 <span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">cited</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Smith A (2026). “Events with a large amount.” Apache Iceberg table.</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Snapshot 921090713115343313 of 2026-12-28 19:11:20 UTC, 20 rows,</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Snapshot 218035207530992017 of 2026-12-28 20:50:59 UTC, 20 rows,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> checksum icebergr-1:e463aea504152dbb8516a14e9720ad04.</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/cat.html" class="external-link">cat</a></span><span class="op">(</span><span class="va">cited</span><span class="op">$</span><span class="va">code</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> icebergr_catalog("memory", warehouse = "/tmp/RtmpY7ssiZ/icebergr-warehouse2cd76069b1ca") |&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> icebergr_catalog("memory", warehouse = "/tmp/RtmpIz4YYf/icebergr-warehouse2ac760f7fc37") |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_table("db.events") |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_scan(</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     filter = amount &gt; 900,</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     select = c("id", "amount"),</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>     snapshot_id = "921090713115343313"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>     snapshot_id = "218035207530992017"</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   ) |&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   icebergr_collect()</span>
 <span class="r-in"><span></span></span>

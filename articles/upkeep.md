@@ -110,7 +110,7 @@ snapshots go:
 ``` r
 
 readings <- icebergr_expire_snapshots(readings, older_than = Sys.time(), delete_files = TRUE)
-#> Expired 48 snapshots and deleted 144 files (402.5 kB) that only they needed.
+#> Expired 48 snapshots and deleted 144 files (402.6 kB) that only they needed.
 nrow(icebergr_snapshots(readings))
 #> [1] 1
 ```
@@ -133,7 +133,7 @@ no snapshot.
 ``` r
 
 left <- icebergr_remove_orphans(readings, older_than = Sys.time())
-#> No snapshot needs 1 file (17.4 kB) from before 2026-12-28 19:11 UTC.
+#> No snapshot needs 1 file (17.4 kB) from before 2026-12-28 20:51 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 basename(left$file_path)
 #> [1] "00000-0-5d6e2c1f-0b7a-4e57-9f0e-2f1c8a3b9d10-00001.parquet"
@@ -195,8 +195,8 @@ readings <- look_after(readings)
 #> Nothing to compact in 2 files.
 #> ℹ Files from 402.7 MB to 966.4 MB have the right size, and a few smaller ones are not worth the work.
 #> No snapshot was to expire, so no file was deleted.
-#> No file from before 2026-12-25 19:11 UTC is left over: a snapshot needs each of them.
-#> ℹ 33 files (466.2 kB) that came later stay: a write that is under way may need them.
+#> No file from before 2026-12-25 20:51 UTC is left over: a snapshot needs each of them.
+#> ℹ 33 files (466.1 kB) that came later stay: a write that is under way may need them.
 ```
 
 | Commits to the table       | Run it             | Look back |
@@ -215,9 +215,9 @@ and
 
 |  | 500 small files | One file | Times as fast |
 |:---|---:|---:|:---|
-| Read every row | 94 ms | 38 ms | 2.5 (2.5 to 2.6, worst 2.1) |
-| Append another 1,000 rows | 94 ms | 29 ms | 3.2 (3.1 to 3.4, worst 2.6) |
-| Open it and count its rows | 11 ms | 1.3 ms | 8.9 (6.0 to 9.5, worst 5.9) |
+| Read every row | 82 ms | 35 ms | 2.3 (2.3 to 2.4, worst 2.2) |
+| Append another 1,000 rows | 81 ms | 19 ms | 4.3 (3.8 to 4.8, worst 2.8) |
+| Open it and count its rows | 11 ms | 1.6 ms | 7.0 (5.1 to 7.3, worst 4.5) |
 
 These are medians of 25 pairs of measurements, with a 95% interval and
 the worst pair. In object storage each file is at least one more

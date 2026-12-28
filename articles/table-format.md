@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 1463412465437485020 append              200
-#> 2 1124131663253141385 append              200
+#> 1 7719930193260632401 append              200
+#> 2 5539761191537103040 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening

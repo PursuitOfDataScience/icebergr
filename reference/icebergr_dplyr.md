@@ -5,7 +5,7 @@ With dplyr installed, its verbs work on a table from
 and on a scan from
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md).
 What Iceberg can do itself stays lazy, and nothing is read before
-`collect()`.
+[`collect()`](https://dplyr.tidyverse.org/reference/compute.html).
 
 ## Verbs that read nothing
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## icebergr (development version)
+## icebergr 0.4.0
 
 Rows can now be deleted, updated and replaced, on branches as well, and
 a table can be compacted, repartitioned and upgraded to format version
@@ -335,40 +335,45 @@ a table was hit**, and its help page what to do then.
 
 ### Faster
 
+Measured against 0.3.0, on 2 million rows and 10 columns, two of them
+text. A number is the median of 32 pairs of measurements in new R
+processes, with its 95% interval and the worst pair.
+
 - **[`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
-  is about five times faster** on a result with text in it, and about a
-  third faster when all of that text is used afterwards. On 2 million
-  rows and 10 columns, two of them text, it went from 1.92 to 0.35
-  seconds (median of 20 pairs; 5.4 times, 95% interval 4.7 to 6.3, worst
-  pair 3.2). Text of which most values differ becomes R’s strings when
-  it is first used.
-- It takes about half the memory for a large result, and returns to the
-  system what it no longer needs.
+  is 7.2 times faster** (6.4 to 7.8, worst 5.5), and takes 0.32 seconds
+  where it took 2.34. Text of which most values differ becomes R’s
+  strings when it is first used: with that included, it is 1.3 times
+  faster (1.2 to 1.3, worst 1.2), and without the text columns 1.6 times
+  (1.5 to 1.6, worst 1.4).
+- **[`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
+  is 7.1 times faster** with a small function (6.8 to 7.6, worst 6.1),
+  an Arrow stream 2.1 times (2.1 to 2.2, worst 1.9), and a filter that
+  keeps every other row 3.2 times (3.2 to 3.3, worst 2.9). Files are
+  read and decoded by two threads, and the next batches while R is busy
+  with the first. `ICEBERGR_WORKER_THREADS` gives it more threads.
 - A batch has up to 8,192 rows and not 1,024, unless the rows are large
-  or `batch_size` says so.
+  or `batch_size` says so, so that
   [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
-  is 2.7 times faster with a small function (2.6 to 2.7, worst 2.5), and
-  calls it less often.
-- **A file is read by several threads**, and the next ones while R is
-  busy with the first. With the 2 threads that icebergr takes by itself,
-  a collect is another 1.25 times faster (1.23 to 1.27, worst 1.20), a
-  filter that keeps every other row 1.9 times (1.8 to 1.9, worst 1.7),
-  and batches 2.1 times (2.0 to 2.2, worst 1.8).
-  `ICEBERGR_WORKER_THREADS` gives it more.
+  calls its function less often.
+- **`%in%` with a long set takes no longer than with a short one**, and
+  skips the files that have none of its values. Each row used to be
+  compared with each value. Finding 5,000 integers went from 8.0 to 0.11
+  seconds (75 times; 73 to 77, worst 60), and finding 1,000 strings from
+  10.6 to 0.11 (98 times; 95 to 102, worst 85).
 - **`limit` and [`head()`](https://rdrr.io/r/utils/head.html) read no
   more than they need**: only the files that have the first rows, and of
   those only the pages. A `limit` used to plan and open every file.
-- **`%in%` with a long set takes no longer than with a short one**, and
-  skips the files that have none of its values. Each row used to be
-  compared with each value. Finding 5,000 integers among 2 million rows
-  went from 3.1 to 0.10 seconds (median of 20 pairs; 30 times, 95%
-  interval 29 to 30, worst pair 28), and finding 1,000 strings from 9.7
-  to 0.10 (93 times, 90 to 95, worst 89).
 - **Many small appends slow a table down far less.** Once it has 100
   lists of files (manifests), an append puts them together, as Java’s
-  Iceberg does. The table properties
+  Iceberg does. The one after 500 others is 3.6 times faster (3.1 to
+  3.9, worst 1.7). The table properties
   `commit.manifest.min-count-to-merge` and
   `commit.manifest-merge.enabled` are followed.
+- **A large result takes less memory**, and what is no longer needed
+  goes back to the system. To collect 4 million rows took 634 MB at most
+  and 320 MB afterwards, where 0.3.0 took 868 MB and kept them. A scan
+  in batches reads up to 128 MB ahead, and takes 300 to 450 MB however
+  large the table is, where it took 130 to 210.
 
 ### Errors that a program can handle
 

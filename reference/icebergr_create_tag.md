@@ -98,9 +98,9 @@ icebergr_refs(tbl)
 #> # A tibble: 3 × 6
 #>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
 #>   <chr>    <chr>  <chr>                               <dbl>               <dbl>
-#> 1 audit    branch 1611242478250161075                    NA                  NA
-#> 2 main     branch 1611242478250161075                    NA                  NA
-#> 3 paper-v1 tag    3509643116436240796                    NA                  NA
+#> 1 audit    branch 2603820031920076248                    NA                  NA
+#> 2 main     branch 2603820031920076248                    NA                  NA
+#> 3 paper-v1 tag    4115274804760338663                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 tbl <- icebergr_drop_ref(tbl, "audit")
 ```

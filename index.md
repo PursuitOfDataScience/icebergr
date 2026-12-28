@@ -1,6 +1,6 @@
 # icebergr
 
-**Read, write, time-travel and maintain Apache Iceberg tables, straight
+**Read, write, update and time-travel Apache Iceberg tables, straight
 from R.**  
 No Spark, no JVM, no SQL engine in the middle. 🧊
 
@@ -30,9 +30,13 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ``` r
 
 library(icebergr)
+library(dplyr)
 tbl <- icebergr_example_table() # a real Iceberg table, built on your machine
 
-icebergr_collect(icebergr_scan(tbl, filter = amount > 997, select = c("id", "event", "amount")))
+tbl |>
+  filter(amount > 997) |>
+  select(id, event, amount) |>
+  collect()
 #> # A tibble: 3 × 3
 #>      id event    amount
 #>   <int> <chr>     <dbl>
@@ -49,24 +53,30 @@ the scan, prunes files and row groups, reads two of six data files, and
 returns the result to R over the Arrow C
 stream.](reference/figures/data-path.png)
 
-## ✍️ Write, partition, travel back
+## ✍️ Write, update, travel back
 
 ``` r
 
-catalog <- icebergr_catalog("directory", warehouse = "~/warehouse") # persists across sessions
-tbl <- icebergr_write(catalog, "shop.events", icebergr_collect(tbl), partition_by = "month(day)")
-icebergr_count(icebergr_scan(tbl, filter = day >= as.Date("2024-06-01"))) # one partition read
-#> [1] 500
+dir.create("~/warehouse")
+catalog <- icebergr_catalog("directory", warehouse = "~/warehouse")
+tbl <- icebergr_write(catalog, "shop.events", collect(tbl), partition_by = "month(day)")
+tbl <- icebergr_create_tag(tbl, "as-submitted")
 
-first <- icebergr_snapshots(tbl)$snapshot_id[[1]]
-tbl <- icebergr_append(tbl, head(icebergr_collect(tbl), 2)) # a new snapshot, nothing rewritten
-c(now = icebergr_count(tbl), then = icebergr_count(icebergr_scan(tbl, snapshot_id = first)))
+tbl <- icebergr_delete(tbl, event == "refund")
+#> Deleted 250 rows.
+#> ℹ 2 files written again.
+tbl <- icebergr_upsert(tbl, data.frame(id = c(1, 9999), amount = c(0, 42)), by = "id")
+#> Added 1 row and updated 1.
+#> ℹ 1 file written again.
+
+c(now = icebergr_count(tbl), then = icebergr_count(icebergr_scan(tbl, ref = "as-submitted")))
 #>  now then
-#> 1002 1000
+#>  751 1000
+icebergr_cite(tbl) # a snapshot id and a checksum, for the paper
 ```
 
-Tables are maintained in place too: properties, added and dropped
-columns, snapshot expiry and sort orders, each one commit.
+Each change is one commit, which Spark, DuckDB and PyIceberg see whole
+or not at all.
 
 ## 🔌 Your own catalog
 
@@ -82,20 +92,21 @@ tbl <- icebergr_table(catalog, "db.events")
 AWS Glue, object storage and every other setting: [catalog
 configuration](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.html).
 
-## 🗺️ What works
+## 🗺️ What it does
 
-|  | ✅ Works | 🚫 Not yet |
-|----|----|----|
-| **Read** | filter and column pushdown · merge-on-read deletes · Arrow streams · dplyr verbs | 🦀 `limit` pushdown · 🦀 filters on nested fields |
-| **Time travel** | by snapshot id, time, branch or tag · the schema as of any snapshot |  |
-| **Write** | partitioned appends · create, drop, rename · table write properties | 🦀 deletes, `MERGE`, overwrite |
-| **Maintain** | properties · add and drop columns · expire snapshots · sort order | 🦀 partition evolution · 🦀 column renames |
-| **Catalogs** | REST · local `directory` · `memory` · ⚙️ AWS Glue · ⚙️ S3, GCS, Azure |  |
+|  |  |
+|----|----|
+| **Read** | dplyr verbs · filters, columns and limits that skip files · Arrow streams · DuckDB · only the rows added since last time |
+| **Write** | append · overwrite · delete · upsert · partitions and sort orders · Parquet files that are there already |
+| **Time travel** | by snapshot, time, tag or branch · roll back · citations that can be verified |
+| **Look after** | add, rename, widen and drop columns · partition in another way · compact small files · expire snapshots · clear out orphaned files |
+| **Format** | versions 1, 2 and 3 · nested columns, variants, geometry, nanoseconds, defaults |
+| **Catalogs** | REST · local `directory` · `memory` · ⚙️ AWS Glue and S3 Tables · ⚙️ S3, GCS, Azure |
 
-⚙️ in the r-universe binaries, or opt-in from source · 🦀 missing in
-`iceberg-rust` itself ·
+⚙️ in the r-universe binaries, or opt-in from source ·
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
-lists everything for your build.
+lists everything for your build · the same tasks [in Python, Spark and
+DuckDB](https://pursuitofdatascience.github.io/icebergr/articles/coming-from.html)
 
 ## 💡 Good to know
 
@@ -105,8 +116,7 @@ lists everything for your build.
 | 🆔 | Snapshot ids are `character`: they are 64-bit integers, and a double holds 53 bits. |
 | 🔢 | Install `bit64` so `long` columns stay exact past 2^53; use `decimal = "character"` for exact decimals. |
 | 🧵 | Parallel writers: give them a `directory` or REST catalog, which commit atomically. |
-| 🏷️ | Partitioning by a column with a dot in its name? Name the field: `partition_by = c(Petal_Width = "Petal.Width")`. |
-| 🐢 | `limit` applies after the scan. To read less, filter. |
+| 🩺 | [`icebergr_sitrep()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sitrep.md) describes your setup, and [`icebergr_check()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.md) looks a table over. |
 
 ## 📜 Licence
 

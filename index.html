@@ -22,7 +22,7 @@
 
     <a class="navbar-brand me-2" href="index.html">icebergr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.4.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -65,7 +65,7 @@
 </div>
 <!-- badges: start -->
 
-<p><strong>Read, write, time-travel and maintain Apache Iceberg tables, straight from R.</strong><br>
+<p><strong>Read, write, update and time-travel Apache Iceberg tables, straight from R.</strong><br>
 No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 <div class="section level2">
 <h2 id="package-installation">📦 Installation<a class="anchor" aria-label="anchor" href="#package-installation"></a>
@@ -87,9 +87,13 @@ No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 </h2>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://pursuitofdatascience.github.io/icebergr/">icebergr</a></span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
 <span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_example_table.html">icebergr_example_table</a></span><span class="op">(</span><span class="op">)</span> <span class="co"># a real Iceberg table, built on your machine</span></span>
 <span></span>
-<span><span class="fu"><a href="reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">997</span>, select <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"id"</span>, <span class="st">"event"</span>, <span class="st">"amount"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">tbl</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">997</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select</a></span><span class="op">(</span><span class="va">id</span>, <span class="va">event</span>, <span class="va">amount</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/compute.html" class="external-link">collect</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="co">#&gt; # A tibble: 3 × 3</span></span>
 <span><span class="co">#&gt;      id event    amount</span></span>
 <span><span class="co">#&gt;   &lt;int&gt; &lt;chr&gt;     &lt;dbl&gt;</span></span>
@@ -100,20 +104,26 @@ No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 <p><img src="reference/figures/data-path.png" width="100%" alt="A filter written in R is pushed down into iceberg-rust, which plans the scan, prunes files and row groups, reads two of six data files, and returns the result to R over the Arrow C stream."></p>
 </div>
 <div class="section level2">
-<h2 id="writing_hand-write-partition-travel-back">✍️ Write, partition, travel back<a class="anchor" aria-label="anchor" href="#writing_hand-write-partition-travel-back"></a>
+<h2 id="writing_hand-write-update-travel-back">✍️ Write, update, travel back<a class="anchor" aria-label="anchor" href="#writing_hand-write-update-travel-back"></a>
 </h2>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"directory"</span>, warehouse <span class="op">=</span> <span class="st">"~/warehouse"</span><span class="op">)</span> <span class="co"># persists across sessions</span></span>
-<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.events"</span>, <span class="fu"><a href="reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span>, partition_by <span class="op">=</span> <span class="st">"month(day)"</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">day</span> <span class="op">&gt;=</span> <span class="fu"><a href="https://rdrr.io/r/base/as.Date.html" class="external-link">as.Date</a></span><span class="op">(</span><span class="st">"2024-06-01"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="co"># one partition read</span></span>
-<span><span class="co">#&gt; [1] 500</span></span>
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/files2.html" class="external-link">dir.create</a></span><span class="op">(</span><span class="st">"~/warehouse"</span><span class="op">)</span></span>
+<span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"directory"</span>, warehouse <span class="op">=</span> <span class="st">"~/warehouse"</span><span class="op">)</span></span>
+<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"shop.events"</span>, <span class="fu"><a href="https://dplyr.tidyverse.org/reference/compute.html" class="external-link">collect</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span>, partition_by <span class="op">=</span> <span class="st">"month(day)"</span><span class="op">)</span></span>
+<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_create_tag.html">icebergr_create_tag</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="st">"as-submitted"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">first</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span>
-<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="fu"><a href="reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span>, <span class="fl">2</span><span class="op">)</span><span class="op">)</span> <span class="co"># a new snapshot, nothing rewritten</span></span>
-<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>now <span class="op">=</span> <span class="fu"><a href="reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span>, then <span class="op">=</span> <span class="fu"><a href="reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">first</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_delete.html">icebergr_delete</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="va">event</span> <span class="op">==</span> <span class="st">"refund"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Deleted 250 rows.</span></span>
+<span><span class="co">#&gt; ℹ 2 files written again.</span></span>
+<span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/icebergr_upsert.html">icebergr_upsert</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">9999</span><span class="op">)</span>, amount <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">42</span><span class="op">)</span><span class="op">)</span>, by <span class="op">=</span> <span class="st">"id"</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Added 1 row and updated 1.</span></span>
+<span><span class="co">#&gt; ℹ 1 file written again.</span></span>
+<span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>now <span class="op">=</span> <span class="fu"><a href="reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span>, then <span class="op">=</span> <span class="fu"><a href="reference/icebergr_count.html">icebergr_count</a></span><span class="op">(</span><span class="fu"><a href="reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, ref <span class="op">=</span> <span class="st">"as-submitted"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;  now then</span></span>
-<span><span class="co">#&gt; 1002 1000</span></span></code></pre></div>
-<p>Tables are maintained in place too: properties, added and dropped columns, snapshot expiry and sort orders, each one commit.</p>
+<span><span class="co">#&gt;  751 1000</span></span>
+<span><span class="fu"><a href="reference/icebergr_cite.html">icebergr_cite</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span> <span class="co"># a snapshot id and a checksum, for the paper</span></span></code></pre></div>
+<p>Each change is one commit, which Spark, DuckDB and PyIceberg see whole or not at all.</p>
 </div>
 <div class="section level2">
 <h2 id="electric_plug-your-own-catalog">🔌 Your own catalog<a class="anchor" aria-label="anchor" href="#electric_plug-your-own-catalog"></a>
@@ -125,48 +135,41 @@ No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 <p>AWS Glue, object storage and every other setting: <a href="https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.html">catalog configuration</a>.</p>
 </div>
 <div class="section level2">
-<h2 id="world_map-what-works">🗺️ What works<a class="anchor" aria-label="anchor" href="#world_map-what-works"></a>
+<h2 id="world_map-what-it-does">🗺️ What it does<a class="anchor" aria-label="anchor" href="#world_map-what-it-does"></a>
 </h2>
 <table class="table">
 <colgroup>
-<col width="33%">
-<col width="33%">
-<col width="33%">
+<col width="50%">
+<col width="50%">
 </colgroup>
-<thead><tr>
-<th></th>
-<th>✅ Works</th>
-<th>🚫 Not yet</th>
-</tr></thead>
 <tbody>
 <tr>
 <td><strong>Read</strong></td>
-<td>filter and column pushdown · merge-on-read deletes · Arrow streams · dplyr verbs</td>
-<td>🦀 <code>limit</code> pushdown · 🦀 filters on nested fields</td>
-</tr>
-<tr>
-<td><strong>Time travel</strong></td>
-<td>by snapshot id, time, branch or tag · the schema as of any snapshot</td>
-<td></td>
+<td>dplyr verbs · filters, columns and limits that skip files · Arrow streams · DuckDB · only the rows added since last time</td>
 </tr>
 <tr>
 <td><strong>Write</strong></td>
-<td>partitioned appends · create, drop, rename · table write properties</td>
-<td>🦀 deletes, <code>MERGE</code>, overwrite</td>
+<td>append · overwrite · delete · upsert · partitions and sort orders · Parquet files that are there already</td>
 </tr>
 <tr>
-<td><strong>Maintain</strong></td>
-<td>properties · add and drop columns · expire snapshots · sort order</td>
-<td>🦀 partition evolution · 🦀 column renames</td>
+<td><strong>Time travel</strong></td>
+<td>by snapshot, time, tag or branch · roll back · citations that can be verified</td>
+</tr>
+<tr>
+<td><strong>Look after</strong></td>
+<td>add, rename, widen and drop columns · partition in another way · compact small files · expire snapshots · clear out orphaned files</td>
+</tr>
+<tr>
+<td><strong>Format</strong></td>
+<td>versions 1, 2 and 3 · nested columns, variants, geometry, nanoseconds, defaults</td>
 </tr>
 <tr>
 <td><strong>Catalogs</strong></td>
-<td>REST · local <code>directory</code> · <code>memory</code> · ⚙️ AWS Glue · ⚙️ S3, GCS, Azure</td>
-<td></td>
+<td>REST · local <code>directory</code> · <code>memory</code> · ⚙️ AWS Glue and S3 Tables · ⚙️ S3, GCS, Azure</td>
 </tr>
 </tbody>
 </table>
-<p>⚙️ in the r-universe binaries, or opt-in from source · 🦀 missing in <code>iceberg-rust</code> itself · <code><a href="reference/icebergr_spec_support.html">icebergr_spec_support()</a></code> lists everything for your build.</p>
+<p>⚙️ in the r-universe binaries, or opt-in from source · <code><a href="reference/icebergr_spec_support.html">icebergr_spec_support()</a></code> lists everything for your build · the same tasks <a href="https://pursuitofdatascience.github.io/icebergr/articles/coming-from.html">in Python, Spark and DuckDB</a></p>
 </div>
 <div class="section level2">
 <h2 id="bulb-good-to-know">💡 Good to know<a class="anchor" aria-label="anchor" href="#bulb-good-to-know"></a>
@@ -194,13 +197,9 @@ No Spark, no JVM, no SQL engine in the middle. 🧊</p>
 <td>Parallel writers: give them a <code>directory</code> or REST catalog, which commit atomically.</td>
 </tr>
 <tr>
-<td>🏷️</td>
-<td>Partitioning by a column with a dot in its name? Name the field: <code>partition_by = c(Petal_Width = "Petal.Width")</code>.</td>
-</tr>
-<tr>
-<td>🐢</td>
+<td>🩺</td>
 <td>
-<code>limit</code> applies after the scan. To read less, filter.</td>
+<code><a href="reference/icebergr_sitrep.html">icebergr_sitrep()</a></code> describes your setup, and <code><a href="reference/icebergr_check.html">icebergr_check()</a></code> looks a table over.</td>
 </tr>
 </tbody>
 </table>

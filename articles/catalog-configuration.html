@@ -19,7 +19,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">icebergr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.4.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -461,10 +461,9 @@ Set another number before the first call, up to 64:</p>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://pursuitofdatascience.github.io/icebergr/">icebergr</a></span><span class="op">)</span></span></code></pre></div>
 <p>Making R’s vectors stays the work of one thread, so what this gains
 depends on where the rows go. With 8 threads instead of 2, on 2 million
-rows in 10 columns, an Arrow stream took less than half the time (2.2
-times faster), and <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> was 1.3 times faster.
-On a machine that others use as well, take the number that you were
-given, for example
+rows in 10 columns, an Arrow stream took half the time, and
+<code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> was 1.3 times faster. On a machine that
+others use as well, take the number that you were given, for example
 <code>Sys.getenv("SLURM_CPUS_PER_TASK")</code>.</p>
 </li>
 <li>

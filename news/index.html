@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">icebergr</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.4.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -43,11 +43,11 @@
     </div>
 
     <div class="section level2">
-<h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
+<h2 class="pkg-version" data-toc-text="0.4.0" id="icebergr-040">icebergr 0.4.0<a class="anchor" aria-label="anchor" href="#icebergr-040"></a></h2>
 <p>Rows can now be deleted, updated and replaced, on branches as well, and a table can be compacted, repartitioned and upgraded to format version 3. Reading is several times faster, and what other engines write reads as they mean it. <strong>Please update if you write tables with 0.3.0 or earlier.</strong> The first section says why.</p>
 <p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with the small patches that are listed in <code>DEVELOPMENT.md</code>.</p>
 <div class="section level3">
-<h3 id="tables-that-earlier-releases-could-destroy-development-version">Tables that earlier releases could destroy<a class="anchor" aria-label="anchor" href="#tables-that-earlier-releases-could-destroy-development-version"></a></h3>
+<h3 id="tables-that-earlier-releases-could-destroy-0-4-0">Tables that earlier releases could destroy<a class="anchor" aria-label="anchor" href="#tables-that-earlier-releases-could-destroy-0-4-0"></a></h3>
 <p>Each of these left a table that nobody could read, or lost a part of it, and some of them reported success. <strong><code>icebergr_check(tbl)</code> says whether a table was hit</strong>, and its help page what to do then.</p>
 <ul><li>
 <strong>Partitioning by a column whose name has a dot in it.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. So it did with a space, a hyphen, an accent or a leading digit, with every transform, and after an append to a table that another engine had partitioned by such a column. The names are now written as Java writes them, and <strong>a table that 0.3.0 left unreadable opens again</strong>, with every row.</li>
@@ -67,7 +67,7 @@
 <strong>A handle to a table that had been dropped and made again</strong> under the same name wrote into the new table, and matched the columns by number. It is refused.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
+<h3 id="breaking-changes-0-4-0">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-0-4-0"></a></h3>
 <ul><li>
 <strong>An append stores each value as it is, or is refused.</strong> <code>1.5</code> into an <code>int</code> column used to become <code>1</code>, <code>2</code> into a <code>boolean</code> one <code>TRUE</code>, <code>1.239</code> into a <code>decimal(9, 2)</code> one <code>1.24</code>, a <code>POSIXct</code> into a <code>date</code> one its day, and a <code>Date</code> into an <code>int</code> one a number of days, all without a word. Each is now an error that names the column, the row and the value, before anything is written. <code>cast = "lossy"</code> in <code><a href="../reference/icebergr_append.html">icebergr_append()</a></code> and <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> does what 0.3.0 did.</li>
 <li>
@@ -103,7 +103,7 @@
 <strong>Rows come back in the order in which they were appended</strong>, and in the same order each time. They used to come in the order in which the files happened to arrive. Iceberg promises no order, though, and an update or a compaction moves rows, so sort the result where it matters.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
+<h3 id="new-features-0-4-0">New features<a class="anchor" aria-label="anchor" href="#new-features-0-4-0"></a></h3>
 <ul><li>
 <strong>Rows can be deleted, replaced and updated</strong>, each time in one commit that every engine reads:
 <ul><li>
@@ -180,22 +180,24 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong><code><a href="../reference/icebergr_sitrep.html">icebergr_sitrep()</a></code> shows what a report of a problem should say</strong>: versions, what this build has, threads, time limit, whether HTTPS works, and the names of the settings that are set, never what they hold.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="faster-development-version">Faster<a class="anchor" aria-label="anchor" href="#faster-development-version"></a></h3>
+<h3 id="faster-0-4-0">Faster<a class="anchor" aria-label="anchor" href="#faster-0-4-0"></a></h3>
+<p>Measured against 0.3.0, on 2 million rows and 10 columns, two of them text. A number is the median of 32 pairs of measurements in new R processes, with its 95% interval and the worst pair.</p>
 <ul><li>
-<strong><code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> is about five times faster</strong> on a result with text in it, and about a third faster when all of that text is used afterwards. On 2 million rows and 10 columns, two of them text, it went from 1.92 to 0.35 seconds (median of 20 pairs; 5.4 times, 95% interval 4.7 to 6.3, worst pair 3.2). Text of which most values differ becomes R’s strings when it is first used.</li>
-<li>It takes about half the memory for a large result, and returns to the system what it no longer needs.</li>
-<li>A batch has up to 8,192 rows and not 1,024, unless the rows are large or <code>batch_size</code> says so. <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> is 2.7 times faster with a small function (2.6 to 2.7, worst 2.5), and calls it less often.</li>
+<strong><code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> is 7.2 times faster</strong> (6.4 to 7.8, worst 5.5), and takes 0.32 seconds where it took 2.34. Text of which most values differ becomes R’s strings when it is first used: with that included, it is 1.3 times faster (1.2 to 1.3, worst 1.2), and without the text columns 1.6 times (1.5 to 1.6, worst 1.4).</li>
 <li>
-<strong>A file is read by several threads</strong>, and the next ones while R is busy with the first. With the 2 threads that icebergr takes by itself, a collect is another 1.25 times faster (1.23 to 1.27, worst 1.20), a filter that keeps every other row 1.9 times (1.8 to 1.9, worst 1.7), and batches 2.1 times (2.0 to 2.2, worst 1.8). <code>ICEBERGR_WORKER_THREADS</code> gives it more.</li>
+<strong><code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> is 7.1 times faster</strong> with a small function (6.8 to 7.6, worst 6.1), an Arrow stream 2.1 times (2.1 to 2.2, worst 1.9), and a filter that keeps every other row 3.2 times (3.2 to 3.3, worst 2.9). Files are read and decoded by two threads, and the next batches while R is busy with the first. <code>ICEBERGR_WORKER_THREADS</code> gives it more threads.</li>
+<li>A batch has up to 8,192 rows and not 1,024, unless the rows are large or <code>batch_size</code> says so, so that <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> calls its function less often.</li>
+<li>
+<strong><code>%in%</code> with a long set takes no longer than with a short one</strong>, and skips the files that have none of its values. Each row used to be compared with each value. Finding 5,000 integers went from 8.0 to 0.11 seconds (75 times; 73 to 77, worst 60), and finding 1,000 strings from 10.6 to 0.11 (98 times; 95 to 102, worst 85).</li>
 <li>
 <strong><code>limit</code> and <code><a href="https://rdrr.io/r/utils/head.html" class="external-link">head()</a></code> read no more than they need</strong>: only the files that have the first rows, and of those only the pages. A <code>limit</code> used to plan and open every file.</li>
 <li>
-<strong><code>%in%</code> with a long set takes no longer than with a short one</strong>, and skips the files that have none of its values. Each row used to be compared with each value. Finding 5,000 integers among 2 million rows went from 3.1 to 0.10 seconds (median of 20 pairs; 30 times, 95% interval 29 to 30, worst pair 28), and finding 1,000 strings from 9.7 to 0.10 (93 times, 90 to 95, worst 89).</li>
+<strong>Many small appends slow a table down far less.</strong> Once it has 100 lists of files (manifests), an append puts them together, as Java’s Iceberg does. The one after 500 others is 3.6 times faster (3.1 to 3.9, worst 1.7). The table properties <code>commit.manifest.min-count-to-merge</code> and <code>commit.manifest-merge.enabled</code> are followed.</li>
 <li>
-<strong>Many small appends slow a table down far less.</strong> Once it has 100 lists of files (manifests), an append puts them together, as Java’s Iceberg does. The table properties <code>commit.manifest.min-count-to-merge</code> and <code>commit.manifest-merge.enabled</code> are followed.</li>
+<strong>A large result takes less memory</strong>, and what is no longer needed goes back to the system. To collect 4 million rows took 634 MB at most and 320 MB afterwards, where 0.3.0 took 868 MB and kept them. A scan in batches reads up to 128 MB ahead, and takes 300 to 450 MB however large the table is, where it took 130 to 210.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="errors-that-a-program-can-handle-development-version">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-development-version"></a></h3>
+<h3 id="errors-that-a-program-can-handle-0-4-0">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-0-4-0"></a></h3>
 <ul><li>
 <strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_permission</code>, <code>icebergr_unsupported</code>, <code>icebergr_timeout</code>, <code>icebergr_http_error</code> and more, and <code>icebergr_error</code> for every error of this package. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
 <li>An error knows which table and which snapshot it is about, as <code>e$table</code> and <code>e$snapshot</code>, and names the function that you called, not one that icebergr calls inside it.</li>
@@ -204,9 +206,9 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>A table that icebergr cannot read says why</strong>, that its data is intact, and what does read it: one with ORC or Avro files, of a format version or with a type that is newer than this release, or encrypted. It used to look like a damaged file.</li>
 </ul></div>
 <div class="section level3">
-<h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
+<h3 id="bug-fixes-0-4-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-0-4-0"></a></h3>
 <div class="section level4">
-<h4 id="filters-and-appends-that-gave-wrong-answers-development-version">Filters and appends that gave wrong answers<a class="anchor" aria-label="anchor" href="#filters-and-appends-that-gave-wrong-answers-development-version"></a></h4>
+<h4 id="filters-and-appends-that-gave-wrong-answers-0-4-0">Filters and appends that gave wrong answers<a class="anchor" aria-label="anchor" href="#filters-and-appends-that-gave-wrong-answers-0-4-0"></a></h4>
 <ul><li>
 <strong><code>filter = x == v</code> on a <code>double</code> column missed about one value in five</strong>, and <code>%in%</code> as well, whenever <code>v</code> has many digits, such as <code>0.1 + 0.2</code>: the number was read back one unit off in its last place on the way to the scan. 0.3.0 and earlier have this bug.</li>
 <li>
@@ -221,7 +223,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>Accented letters were stored as <code>&lt;c3&gt;&lt;a9&gt;</code> where R runs in the C locale</strong>, as it does under <code>cron</code> and in many batch systems, and a filter with one in it found nothing. R does not know there what text is in. Text that can be UTF-8 is taken as that now, and any other is an error.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version">Wrong rows from tables that another engine wrote or changed<a class="anchor" aria-label="anchor" href="#wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version"></a></h4>
+<h4 id="wrong-rows-from-tables-that-another-engine-wrote-or-changed-0-4-0">Wrong rows from tables that another engine wrote or changed<a class="anchor" aria-label="anchor" href="#wrong-rows-from-tables-that-another-engine-wrote-or-changed-0-4-0"></a></h4>
 <ul><li>
 <strong>Renamed or moved columns came back with each other’s values</strong> when the new names and positions no longer matched the old. The same happened to fields moved inside a struct.</li>
 <li>
@@ -238,7 +240,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>A filter on a partition column whose name Avro has to escape, such as <code>event-type</code>, found nothing.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="tables-that-did-not-open-or-did-not-take-an-append-development-version">Tables that did not open, or did not take an append<a class="anchor" aria-label="anchor" href="#tables-that-did-not-open-or-did-not-take-an-append-development-version"></a></h4>
+<h4 id="tables-that-did-not-open-or-did-not-take-an-append-0-4-0">Tables that did not open, or did not take an append<a class="anchor" aria-label="anchor" href="#tables-that-did-not-open-or-did-not-take-an-append-0-4-0"></a></h4>
 <ul><li>
 <strong>A partitioned table could not be created on a REST server built on Iceberg’s Java library</strong>, which is most of them: “Cannot parse missing int: spec-id”.</li>
 <li>
@@ -256,7 +258,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>On a REST catalog, dropping a column that was just added failed, and so did going back to an earlier sort order: “Cannot set last added schema”.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="credentials-and-connections-development-version">Credentials and connections<a class="anchor" aria-label="anchor" href="#credentials-and-connections-development-version"></a></h4>
+<h4 id="credentials-and-connections-0-4-0">Credentials and connections<a class="anchor" aria-label="anchor" href="#credentials-and-connections-0-4-0"></a></h4>
 <ul><li>
 <strong>This computer’s own sign-in to AWS, Google or Azure could go to any address that a REST catalog named.</strong> 0.3.0 kept the <code>AWS_*</code> variables from such an address, and then, where there was no key, the client for the storage looked for one by itself. A token for Google or Azure travels with the request, so a catalog could have collected it. What is found on the computer now goes to Amazon, Google and Microsoft only, and to an address that you have named yourself.</li>
 <li>A <code>uri</code> with a slash at its end works. It was asked for with two, which most servers answer with 404.</li>
@@ -271,7 +273,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>A blank before an address, as a copied one can have, does not hide it from the checks for a password in it and for a credential over plain HTTP.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="data-frames-that-failed-development-version">Data frames that failed<a class="anchor" aria-label="anchor" href="#data-frames-that-failed-development-version"></a></h4>
+<h4 id="data-frames-that-failed-0-4-0">Data frames that failed<a class="anchor" aria-label="anchor" href="#data-frames-that-failed-0-4-0"></a></h4>
 <ul><li>
 <strong>Ordered factors, plain lists and lists of factors, dates, times, data frames and lists are written</strong>, at any depth, with or without vctrs. A list of data frames with the columns <code>key</code> and <code>value</code> fills a <code>map</code> column.</li>
 <li>What Iceberg has no type for is refused by the column’s name, with what to do about it, before a table is made or a file written: complex numbers, matrices (in a list as well, where they lost their shape), value labels from SPSS or Stata, durations, infinite dates and times of day outside a day.</li>
@@ -293,12 +295,12 @@ The snapshots before still have the old rows. If another writer has changed the 
 <code>icebergr_create_table(format_version = 1)</code> makes a version 1 table on a REST catalog too, where the server allows it.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="values-that-r-cannot-hold-development-version">Values that R cannot hold<a class="anchor" aria-label="anchor" href="#values-that-r-cannot-hold-development-version"></a></h4>
+<h4 id="values-that-r-cannot-hold-0-4-0">Values that R cannot hold<a class="anchor" aria-label="anchor" href="#values-that-r-cannot-hold-0-4-0"></a></h4>
 <ul><li>Text with a NUL byte, which other engines can write, is an error that names its column. It was cut off there.</li>
 <li>The smallest <code>int</code> and the smallest <code>long</code> are <code>NA</code> in R, and collecting one now warns, with the name of the column.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="other-fixes-development-version">Other fixes<a class="anchor" aria-label="anchor" href="#other-fixes-development-version"></a></h4>
+<h4 id="other-fixes-0-4-0">Other fixes<a class="anchor" aria-label="anchor" href="#other-fixes-0-4-0"></a></h4>
 <ul><li>
 <strong>A data frame is sorted by the table’s sort order exactly</strong>, whatever the type of the column and also through a transform, and its files say so. Numbers above 2^53 were compared as doubles.</li>
 <li>The table’s own settings for Parquet files are followed: <code>write.parquet.*</code>, such as the size of a row group, and <code>write.metadata.metrics.*</code>. A setting for other engines, such as <code>write.distribution-mode</code>, is stored, with a message.</li>
