@@ -50,7 +50,7 @@ cited <- icebergr_cite(used,
 )
 cited
 #> Smith A (2026). "Change under treatment." Apache Iceberg table.
-#> Snapshot 423402448176384288 of 2026-12-28 11:30:47 UTC, 3 rows,
+#> Snapshot 249045752719273503 of 2026-12-28 12:18:18 UTC, 3 rows,
 #> checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265.
 ```
 
@@ -70,19 +70,19 @@ show(toBibtex(cited))
 #>   title = {Change under treatment},
 #>   year = {2026},
 #>   howpublished = {Apache Iceberg table},
-#>   note = {Snapshot 423402448176384288 of 2026-12-28 11:30:47 UTC, 3 rows, checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265},
+#>   note = {Snapshot 249045752719273503 of 2026-12-28 12:18:18 UTC, 3 rows, checksum icebergr-1:02d3b71a84e5081da023c073d8f1c265},
 #>   accessed = {2026-12-28},
 #>   table = {study.trial},
-#>   snapshot = {423402448176384288},
+#>   snapshot = {249045752719273503},
 #>   tag = {smith-2027},
 #>   rows = {3},
 #>   checksum = {icebergr-1:02d3b71a84e5081da023c073d8f1c265},
-#>   code = {icebergr_catalog("directory", warehouse = "<tempdir>/warehouse311b4170f745") |>
+#>   code = {icebergr_catalog("directory", warehouse = "<tempdir>/warehouse304918ff514c") |>
 #>   icebergr_table("study.trial") |>
 #>   icebergr_scan(
 #>     filter = arm == "drug",
 #>     select = c("patient", "change"),
-#>     snapshot_id = "423402448176384288"
+#>     snapshot_id = "249045752719273503"
 #>   ) |>
 #>   icebergr_collect()},
 #> }
@@ -188,8 +188,8 @@ icebergr_refs(tbl)[, c("name", "type", "snapshot_id")]
 #> # A tibble: 2 × 3
 #>   name       type   snapshot_id        
 #>   <chr>      <chr>  <chr>              
-#> 1 main       branch 2650109079379427488
-#> 2 smith-2027 tag    423402448176384288
+#> 1 main       branch 5977819670595412502
+#> 2 smith-2027 tag    249045752719273503
 ```
 
 [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md)

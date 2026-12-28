@@ -93,7 +93,7 @@ R cannot evaluate a batch of rows at a time.</p></li>
 <li><p><code>snapshot</code>: the id of the snapshot that was read, or that a change was based on.</p></li>
 <li><p><code>status</code>, <code>headers</code> and <code>response</code>: what a server answered, as a number and as text. Any
 credential that is recognised in it has been taken out.</p></li>
-<li><p><code>files</code>: data files that were written and are still there; see below.</p></li>
+<li><p><code>files</code>: files that were written and are still there; see below.</p></li>
 </ul></div>
     <div class="section level2">
     <h2 id="when-the-answer-to-a-commit-is-lost">When the answer to a commit is lost<a class="anchor" aria-label="anchor" href="#when-the-answer-to-a-commit-is-lost"></a></h2>
@@ -103,7 +103,7 @@ credential that is recognised in it has been taken out.</p></li>
 the work is done, or the connection drops. So before a function that changes a
 table reports a failure, it looks at the table. If the change is there, the
 function succeeds. If the catalog refused it, the function raises an error and
-removes the data files it had written.</p>
+removes the files it had written.</p>
 <p>If neither is certain, it raises <code>icebergr_commit_unknown</code> and keeps the data files,
 because the table needs them if the change arrives after all. They are named in the
 condition's <code>files</code>. Look at the table again a little later, with

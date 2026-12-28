@@ -207,6 +207,50 @@ explains itself in its first lines. The three C files there are
 preloaded in front of the C library: one loses the answer of `link()` as
 NFS can, one fills the disk, and one moves the clock.
 
+## Looking for memory errors
+
+No CI job does this, so run both before a release. Before 0.4.0 the
+whole suite, and the tests with S3, Glue and a REST server, had nothing
+to report in either.
+
+**The address and undefined-behaviour sanitizers**, for the Rust and the
+C at once. Build the library with a nightly compiler:
+
+``` sh
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+export RUSTFLAGS="-Zsanitizer=address -Cdebug-assertions=on"
+export CFLAGS_x86_64_unknown_linux_gnu="-fsanitize=address -fno-omit-frame-pointer"
+cargo +nightly build --release --lib --ignore-rust-version \
+  --target x86_64-unknown-linux-gnu --manifest-path src/rust/Cargo.toml
+```
+
+Then take a copy of the package without `configure`, give it this
+`src/Makevars`, and install it with `R CMD INSTALL --no-configure`:
+
+``` make
+PKG_CFLAGS = -fsanitize=address,undefined -fno-sanitize-recover=undefined
+PKG_LIBS = -Lrust/target/x86_64-unknown-linux-gnu/release -licebergr -fsanitize=address,undefined
+```
+
+Install nanoarrow with the same flags, from a file that
+`R_MAKEVARS_USER` names, because the data passes through its C. R itself
+is not instrumented, so the sanitizers have to be loaded first:
+
+``` sh
+LD_PRELOAD="$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libubsan.so)" \
+  ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0 \
+  NOT_CRAN=true Rscript -e 'testthat::test_local(load_package = "installed")'
+```
+
+**valgrind**, which also sees memory that is read before anything was
+written to it. Any build will do. Each step takes some thirty times as
+long, so the package gets more time for it:
+
+``` sh
+ICEBERGR_TIMEOUT_SECONDS=3000 NOT_CRAN=true R -d "valgrind --error-limit=no" \
+  --no-echo -e 'testthat::test_local(load_package = "installed")'
+```
+
 ## Optional features
 
 `s3`, `gcs`, `azure` and `glue` (which implies `s3`) are opt-in through
@@ -426,6 +470,8 @@ directly; both move.
 Re-run `Rscript tools/vendor.R` so `vendor.tar.xz` and `LICENSE.note`
 match the `Cargo.lock` being shipped, and update the measured figures in
 `cran-comments.md`, `NEWS.md` and the README if they have moved.
+
+Run the suite under the sanitizers and under valgrind, as above.
 
 Read the current release’s CRAN check page, “Additional issues”
 included, and say in `cran-comments.md` what the submission does about
