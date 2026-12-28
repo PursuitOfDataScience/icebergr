@@ -380,7 +380,7 @@ edit_metadata <- function(warehouse, table, edit) {
 }
 
 test_that("an append keeps the tags, branches and retention settings it finds", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     warehouse <- withr::local_tempdir("refs")
     catalog <- icebergr_catalog("memory", warehouse = warehouse)
     icebergr_create_namespace(catalog, "db")

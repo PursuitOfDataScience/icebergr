@@ -29,7 +29,8 @@
 #'
 #' * Its columns have the names that they have in the table, and the same types. An integer
 #'   column of the file may be `long` in the table, a `float` one `double`, and a decimal may
-#'   have more digits there. A column that the file lacks is `NA` in its rows.
+#'   have more digits there. A column that the file lacks is `NA` in its rows, or has the
+#'   default that it has in the table.
 #' * Its times are in microseconds, as `arrow::write_parquet()` has them for a `POSIXct`.
 #' * All of its rows are in one partition, if the table has any. The smallest and largest values
 #'   that the file records tell which. A column that stands only in the names of the directories,

@@ -167,16 +167,18 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
 #'   `c("write.parquet.compression-codec" = "snappy")`.
 #' @param types A named character vector of Iceberg types for columns whose type
 #'   R cannot express, overriding what is inferred from `data`:
-#'   `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]",
-#'   at = "timestamp_ns")`. A field inside a column is named with the column:
+#'   `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]")`. `variant`, `geometry`,
+#'   `geography`, `unknown`, `timestamp_ns` and `timestamptz_ns` take `format_version = 3`. A
+#'   field inside a column is named with the column:
 #'   `"place.lat"` in a struct, `"tags.element"` in a list, `"scores.key"` and
 #'   `"scores.value"` in a map.
 #' @param required Names of columns, or of fields inside them, that may never be
 #'   `NA`. An append with an `NA` there is refused before anything is written.
 #' @param doc A named character vector of documentation for columns, or for fields
 #'   inside them.
-#' @param format_version The Iceberg table format version, `2` (the default) or
-#'   `1` for older readers.
+#' @param format_version The Iceberg table format version: `2` (the default), `1` for older
+#'   readers, or `3` for defaults of columns, more types and rows that keep a number of their
+#'   own. [icebergr_upgrade_format()] says more, and upgrades a table later.
 #'
 #' @return An `icebergr_table` handle for the new, empty table.
 #'
@@ -222,11 +224,8 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
     }
   }
   if (!is.numeric(format_version) || length(format_version) != 1L ||
-    !format_version %in% c(1, 2)) {
-    abort(c(
-      "`format_version` must be 1 or 2.",
-      i = "iceberg-rust cannot write format version 3 tables yet."
-    ))
+    !format_version %in% 1:3) {
+    abort("`format_version` must be 1, 2 or 3.")
   }
 
   if (!is.null(location)) {

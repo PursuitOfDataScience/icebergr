@@ -90,6 +90,22 @@ tables that another engine had changed; see "Bug fixes".
   use. The files that are there stay as they are, and a filter finds them by their old
   partitions. A printed table says how many files are under which partitioning, and so does
   `icebergr_partitions(tbl, all = TRUE)`.
+* **Tables of format version 3 are created and changed**, with what that version adds.
+  `icebergr_create_table(format_version = 3)` makes one, and `icebergr_upgrade_format(tbl, 3)`
+  makes one of a table that is there. Version 2 stays the default, because fewer programs read
+  version 3.
+    * **A column can have a default**: `default = list(status = "new")` in
+      `icebergr_update_schema()` is for the rows that are there and for new ones that say
+      nothing. With a default, a new column can be `required`.
+    * **A row has a number that it keeps** when it is updated or moved to another file. `select`
+      takes it as `_row_id`, and as `_last_updated_sequence_number` the commit that changed the
+      row last.
+    * **`variant` columns** have values of any shape, and are JSON text in R. **`geometry` and
+      `geography` columns** have places, as well-known binary, which sf and wk read. DuckDB gets
+      them as its own types. A column that has no values yet can be `unknown`, and gets its type
+      when it is known.
+
+  `vignette("types")` has examples.
 * **A program can read only what is new**: `icebergr_scan(tbl, after = seen)` reads the rows
   that were appended after a snapshot, from the files that were added since. If rows were
   deleted or replaced in the meantime, that is an error of class `icebergr_not_incremental`,
@@ -160,7 +176,8 @@ tables that another engine had changed; see "Bug fixes".
 * `evolve = TRUE` adds the columns and the rows in one commit, so that nobody sees the
   columns without the rows, and a failed append leaves the columns as they were.
 * `icebergr_snapshots()` has a column `deleted_records`. A count that a writer left out
-  because it was zero is 0, and no longer `NA`.
+  because it was zero is 0, and no longer `NA`. `icebergr_schema()` has the columns
+  `identifier`, `initial_default` and `write_default`.
 
 ## Faster
 
@@ -296,8 +313,9 @@ tables that another engine had changed; see "Bug fixes".
 * A new column cannot have a name that Iceberg keeps for metadata, such as `_file`,
   because Spark does not read a table that has one. Selecting such a column from another
   writer's table gave the metadata and gives the column now.
-* A format version 3 table with an `unknown`, `geometry` or `geography` column did
-  not open. A filter on a `decimal` column partitioned by `truncate()` failed.
+* A format version 3 table did not open if it had an `unknown`, `geometry` or `geography`
+  column, or if it had been a version 1 table once. A filter on a `decimal` column
+  partitioned by `truncate()` failed.
   `icebergr_files()` failed on a time with a zone before 1970.
 * On Glue, a table with a `POSIXct` column could not be created or appended to.
 * On a REST catalog, a namespace inside another could be created and then not used,

@@ -25,7 +25,9 @@ use arrow_array::{
 use arrow_schema::{ArrowError, Schema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::StreamExt;
+use iceberg::writer::file_writer::variant_parquet_schema;
 use parquet::arrow::ArrowWriter;
+use parquet::arrow::arrow_writer::ArrowWriterOptions;
 use parquet::basic::Compression;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 
@@ -382,7 +384,13 @@ fn rs_reader_parquet(reader: ExternalPtr<RReader>, path: &str, most_bytes: f64) 
         .set_statistics_enabled(EnabledStatistics::None)
         .set_max_row_group_row_count(Some(GROUP_ROWS))
         .build();
-    let mut file = ArrowWriter::try_new(file, scan.schema.clone(), Some(properties))
+    // The writer by itself would say of a variant only that it is two pieces of bytes.
+    let parquet_schema =
+        variant_parquet_schema(&scan.schema, &properties).map_err(|e| failed(&e))?;
+    let options = ArrowWriterOptions::new()
+        .with_properties(properties)
+        .with_parquet_schema(parquet_schema);
+    let mut file = ArrowWriter::try_new_with_options(file, scan.schema.clone(), options)
         .map_err(|e| failed(&e))?;
     let mut rows = 0;
     let more = loop {

@@ -5,7 +5,7 @@ test_that("spec support reports versions, catalogs and features", {
   support <- icebergr_spec_support()
 
   expect_s3_class(support, "icebergr_spec_support")
-  expect_equal(support$spec_versions, c(1L, 2L))
+  expect_equal(support$spec_versions, 1:3)
   # Both are read out of Cargo.lock by build.rs, so each is a real version and
   # never the "unknown" it falls back to. A build from git names the release it
   # comes after and the revision, since iceberg-rust's own number is out of date

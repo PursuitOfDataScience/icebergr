@@ -81,7 +81,7 @@ test_that("a table can go back to a schema and a sort order that it had before",
 
 test_that("columns and partitions change in every way, and back again", {
   on <- rest_server()
-  for (version in 1:2) {
+  for (version in 1:3) {
     name <- on$table(paste0("v", version))
     tbl <- icebergr_write(on$catalog, name, tibble::tibble(id = 1:3, g = c("a", "b", NA), s = tibble::tibble(a = 1:3)),
       types = c(id = "int"), partition_by = "g", format_version = version
@@ -198,7 +198,7 @@ test_that("small files are put together, and what they were needed for goes with
 
 test_that("a table has the format version that was asked for", {
   on <- rest_server()
-  for (version in 1:2) {
+  for (version in 1:3) {
     name <- on$table(paste0("v", version))
     icebergr_create_table(on$catalog, name, data.frame(id = 1L), format_version = version)
     tbl <- icebergr_table(on$catalog, name)
@@ -206,9 +206,13 @@ test_that("a table has the format version that was asked for", {
     expect_false("format-version" %in% icebergr_properties(tbl)$name)
     expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 1L))), 1)
   }
-  tbl <- icebergr_upgrade_format(icebergr_table(on$catalog, on$table("v1")), 2)
-  expect_equal(summary(tbl)$format_version, 2L)
-  expect_equal(icebergr_count(icebergr_append(tbl, data.frame(id = 2L))), 2)
+  tbl <- icebergr_table(on$catalog, on$table("v1"))
+  for (version in 2:3) {
+    tbl <- icebergr_upgrade_format(tbl, version)
+    expect_equal(summary(tbl)$format_version, version)
+    tbl <- icebergr_append(tbl, data.frame(id = version))
+    expect_equal(icebergr_count(tbl), version)
+  }
 })
 
 test_that("namespaces inside namespaces hold tables", {

@@ -21,6 +21,10 @@ left. They only change what is returned, and not the table.
 
 \code{tbl |> rename(when = recorded_at) |> filter(when > start)} finds its files as well as the
 table's own names would.
+
+Iceberg's metadata columns, which \code{\link[=icebergr_scan]{icebergr_scan()}} lists, are not the table's, so
+\code{everything()} does not bring them. A verb that names one gets it: \code{select(tbl, id, `_file`)},
+or \code{count(tbl, `_file`)} for the rows in each file.
 }
 
 \section{Verbs that read what they need}{

@@ -140,8 +140,10 @@ rs_update_properties <- function(tbl, set_keys, set_values, remove) {
   rust(.Call(wrap__rs_update_properties, tbl, set_keys, set_values, remove))
 }
 
-rs_update_schema <- function(tbl, add_schema_addr, overrides_json, changes_json) {
-  rust(.Call(wrap__rs_update_schema, tbl, add_schema_addr, overrides_json, changes_json))
+rs_update_schema <- function(tbl, add_schema_addr, overrides_json, changes_json, defaults_addr) {
+  rust(.Call(
+    wrap__rs_update_schema, tbl, add_schema_addr, overrides_json, changes_json, defaults_addr
+  ))
 }
 
 rs_update_partitions <- function(tbl, changes_json) {

@@ -10,7 +10,7 @@ local_changed <- function(..., env = parent.frame()) {
 }
 
 test_that("an expiry can delete the files that only the expired snapshots needed", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     for (by in list(NULL, "side")) {
       tbl <- local_changed(format_version = version, partition_by = by)
       rows <- icebergr_collect(tbl)

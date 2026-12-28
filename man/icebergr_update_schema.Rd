@@ -14,7 +14,9 @@ icebergr_update_schema(
   rename = NULL,
   move = NULL,
   optional = NULL,
-  identifier = NULL
+  identifier = NULL,
+  default = NULL,
+  required = NULL
 )
 }
 \arguments{
@@ -50,6 +52,15 @@ They are moved in this order.}
 that do now, or \code{character()} for none. They have to be \code{required}, and floating-point
 numbers cannot be among them. Iceberg records them and leaves it to writers to keep
 them unique.}
+
+\item{default}{What columns hold where nobody says, as a named list with a single value for
+each: \code{list(status = "new", score = 0)}. It takes a table of format version 3; see
+\code{\link[=icebergr_upgrade_format]{icebergr_upgrade_format()}}. For a column of \code{add} it is what every row has that is in the
+table. For any column it is what rows get that are added from now on by data without that
+column. \code{NA} takes a default away.}
+
+\item{required}{Names of columns of \code{add} that are never \code{NA}. The rows that are in the table
+need a value too, so each of them needs a \code{default}.}
 }
 \value{
 An updated \code{icebergr_table} handle. The handle passed in is
@@ -70,9 +81,9 @@ A field inside a column has the name of the column in front of its own: \code{"p
 struct, \code{"tags.element"} in a list, \code{"scores.value"} in a map. In \code{rename}, the new name
 can be given with it or without: \code{c("place.latitude" = "place.lat")}.
 
-Added columns are optional. A required column would need a value for every
-row already in the table, which Iceberg allows only through initial defaults
-in format version 3.
+Added columns are optional unless they are \code{required}. A \code{default} is a note in the table's
+metadata, so it costs nothing, however many rows there are. What rows from before the column
+have stays what it was when the default changes later, and an \code{NA} in the data stays \code{NA}.
 
 A column that the table is partitioned or sorted by, or that identifies its rows, can be
 dropped once it is not: see \code{\link[=icebergr_update_partitions]{icebergr_update_partitions()}}, \code{\link[=icebergr_update_sort_order]{icebergr_update_sort_order()}}
@@ -99,5 +110,15 @@ tbl <- icebergr_update_schema(
 )
 icebergr_schema(tbl)
 tbl <- icebergr_append(tbl, data.frame(customer = 3, score = 9.5))
+icebergr_collect(tbl)
+
+# A column that every row has a value in, those from before too.
+tbl <- icebergr_upgrade_format(tbl, version = 3)
+tbl <- icebergr_update_schema(
+  tbl,
+  add = data.frame(status = character()),
+  required = "status",
+  default = list(status = "new")
+)
 icebergr_collect(tbl)
 }

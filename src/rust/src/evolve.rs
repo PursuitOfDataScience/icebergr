@@ -11,18 +11,23 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use arrow_array::{ArrayRef, RecordBatch};
+use iceberg::arrow::arrow_primitive_to_literal;
 use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
-    FormatVersion, ListType, MapType, MappedField, NameMapping, NestedField, NestedFieldRef,
-    PartitionField, PrimitiveType, Schema, StructType, TableMetadata, Transform, Type,
-    UnboundPartitionSpec,
+    FormatVersion, ListType, Literal, MapType, MappedField, NameMapping, NestedField,
+    NestedFieldRef, PartitionField, PrimitiveLiteral, PrimitiveType, Schema, StructType,
+    TableMetadata, Transform, Type, UnboundPartitionSpec,
 };
 use iceberg::transaction::ActionCommit;
 use iceberg::{TableRequirement, TableUpdate};
 use serde::Deserialize;
 
+use crate::align::Aligner;
 use crate::errors::{Kind, RError, RResult, ctx};
-use crate::table::{metadata_name, parse_primitive, partition_label, partition_source, type_label};
+use crate::table::{
+    check_version, metadata_name, parse_type, partition_label, partition_source, type_label,
+};
 
 /// What `icebergr_update_schema()` was asked for, except for the types of new columns.
 ///
@@ -42,6 +47,9 @@ pub struct ColumnChanges {
     pub optional: Vec<String>,
     /// The columns that identify a row, if they are to be others than now.
     pub identifier: Option<Vec<String>>,
+    /// A row with what columns hold where nobody says. A missing value stands for nothing.
+    #[serde(skip)]
+    pub defaults: Option<RecordBatch>,
     /// A column, where to put it (`first`, `last`, `before` or `after`), and the one that it
     /// is to be before or after.
     #[serde(rename = "move")]
@@ -248,8 +256,8 @@ fn numbered(field: &NestedField, last: &mut i32) -> NestedFieldRef {
     Arc::new(new)
 }
 
-/// Whether files with values of type `from` can be read as `to`, by the rules of the
-/// specification for format version 2.
+/// Whether files with values of type `from` can be read as `to`. Format version 3 allows a date
+/// to become a timestamp as well, which Iceberg's Java library does not read yet.
 pub fn widens(from: &PrimitiveType, to: &PrimitiveType) -> bool {
     use PrimitiveType::{Decimal, Double, Float, Int, Long};
     match (from, to) {
@@ -263,6 +271,61 @@ pub fn widens(from: &PrimitiveType, to: &PrimitiveType) -> bool {
         ) => more > precision && same == scale,
         _ => false,
     }
+}
+
+/// The same value in the wider type `to`.
+fn widened(value: Literal, to: &Type) -> Literal {
+    match (value, to.as_primitive_type()) {
+        (Literal::Primitive(PrimitiveLiteral::Int(x)), Some(PrimitiveType::Long)) => {
+            Literal::long(x)
+        }
+        (Literal::Primitive(PrimitiveLiteral::Float(x)), Some(PrimitiveType::Double)) => {
+            Literal::double(x.0)
+        }
+        // A decimal is the number of its smallest units, however many digits it may have.
+        (value, _) => value,
+    }
+}
+
+/// What `value`, an array with one value from R, is in a column called `name` of this type.
+fn default_value(name: &str, ty: &Type, value: &ArrayRef) -> RResult<Option<Literal>> {
+    let failed = |e| ctx(&format!("could not use the default of {name:?}"), e);
+    let Type::Primitive(primitive) = ty else {
+        return Err(RError::new(format!(
+            "cannot set a default for {name:?}, which is {}: only a column of plain values has one.",
+            type_label(ty)
+        )));
+    };
+    let holds_none = matches!(
+        primitive,
+        PrimitiveType::Unknown | PrimitiveType::Geometry(_) | PrimitiveType::Geography(_)
+    );
+    if holds_none && value.logical_null_count() == 0 {
+        return Err(RError::new(format!(
+            "cannot set a default for {name:?}: Iceberg has none for the type {}.",
+            type_label(ty)
+        )));
+    }
+    let column = NestedField::optional(1, name, ty.clone());
+    let schema = Schema::builder()
+        .with_fields([column.into()])
+        .build()
+        .map_err(failed)?;
+    let fitted = Aligner::new(schema.into(), false, true)?.align_default(value)?;
+    let value = arrow_primitive_to_literal(&fitted, ty).map_err(failed)?;
+    let value = value.into_iter().next().flatten();
+    let finite = match &value {
+        Some(Literal::Primitive(PrimitiveLiteral::Float(x))) => x.is_finite(),
+        Some(Literal::Primitive(PrimitiveLiteral::Double(x))) => x.is_finite(),
+        _ => true,
+    };
+    if !finite {
+        return Err(RError::new(format!(
+            "the default of {name:?} must be a number, and not NaN or infinite: Iceberg has no way \
+             to write those down."
+        )));
+    }
+    Ok(value)
 }
 
 /// Work out the columns of `table` with those of `add`, whose ids are still to be given,
@@ -348,15 +411,20 @@ pub fn evolve_schema(
             Within::Struct(id)
         }
     };
+    let has_default = |name: &str| {
+        let given = changes.defaults.as_ref()?.column_by_name(name)?;
+        (given.logical_null_count() == 0).then_some(())
+    };
     let mut last_id = table.last_column_id();
     let mut added = Vec::with_capacity(add.len());
     for column in add {
         let name = &column.name;
-        if column.required {
+        if column.required && has_default(name).is_none() {
             return Err(RError::new(format!(
-                "cannot add {name:?} as a required column: rows already in the table have no \
-                 value for it. Iceberg allows that only with an initial default, which needs \
-                 format version 3. Add it as optional."
+                "cannot add {name:?} as a required column: the rows that are in the table have no \
+                 value for it.\n\
+                 Say with `default` what they have there, which a table of format version 3 can \
+                 hold, or add it as optional."
             )));
         }
         if into == Within::Table && is_metadata_column_name(name) {
@@ -438,9 +506,10 @@ pub fn evolve_schema(
     let mut types = HashMap::new();
     for (name, spelling) in &changes.types {
         let (field, _) = find(name, "change the type of")?;
-        let to = parse_primitive(spelling)?;
+        let to = parse_type(spelling)?;
         let from = match field.field_type.as_ref() {
             Type::Primitive(from) => from,
+            Type::Variant(_) if matches!(to, Type::Variant(_)) => continue,
             other => {
                 let example = inside(field).pop().map_or(String::new(), |f| {
                     format!(
@@ -454,7 +523,14 @@ pub fn evolve_schema(
                 )));
             }
         };
-        if *from != to && !widens(from, &to) {
+        let fits = match &to {
+            // No file has a value of it.
+            _ if *from == PrimitiveType::Unknown => true,
+            Type::Primitive(to) => from == to || widens(from, to),
+            _ => false,
+        };
+        if !fits {
+            let to = type_label(&to);
             return Err(RError::new(format!(
                 "cannot change {name:?} from {from} to {to}.\nThe files that are there stay as \
                  they are, so Iceberg allows only what holds every value they have: int to long, \
@@ -462,6 +538,9 @@ pub fn evolve_schema(
                  another type, add a column and write the values into it."
             )));
         }
+        let mut new = field.as_ref().clone();
+        *new.field_type = to.clone();
+        check_version(&new, name, table.format_version())?;
         types.insert(field.id, to);
     }
 
@@ -482,6 +561,36 @@ pub fn evolve_schema(
         optional.insert(find(name, "allow missing values in")?.0.id);
     }
 
+    let mut defaults = HashMap::new();
+    let given = changes.defaults.iter();
+    let given = given.flat_map(|row| row.schema_ref().fields().iter().zip(row.columns()));
+    for (column, value) in given {
+        let name = column.name();
+        let (field, within) = find(name, "set a default for")?;
+        if table.format_version() < FormatVersion::V3 {
+            return Err(RError::new(format!(
+                "cannot set a default for {name:?}: tables have those from format version 3 on, \
+                 and this one has version {}.\n\
+                 `icebergr_upgrade_format(tbl, version = 3)` upgrades it.",
+                table.format_version() as u8
+            )));
+        }
+        if within != Within::Table {
+            return Err(RError::new(format!(
+                "cannot set a default for {name:?}: a column can have one, and a field inside a \
+                 column not yet."
+            )));
+        }
+        let ty = types.get(&field.id).unwrap_or(&field.field_type);
+        let value = default_value(name, ty, value)?;
+        if value.is_none() && field.required && field.id > table.last_column_id() {
+            return Err(RError::new(format!(
+                "cannot add {name:?} as a required column without a default."
+            )));
+        }
+        defaults.insert(field.id, value);
+    }
+
     let identifier: Vec<i32> = match &changes.identifier {
         None => current.identifier_field_ids().collect(),
         Some(names) => {
@@ -494,7 +603,16 @@ pub fn evolve_schema(
 
     let set = |field: &mut NestedField| {
         if let Some(to) = types.get(&field.id) {
-            *field.field_type = Type::Primitive(to.clone());
+            *field.field_type = to.clone();
+            field.initial_default = field.initial_default.take().map(|x| widened(x, to));
+            field.write_default = field.write_default.take().map(|x| widened(x, to));
+        }
+        if let Some(value) = defaults.get(&field.id) {
+            // What rows from before have cannot change any more.
+            if field.id > table.last_column_id() {
+                field.initial_default = value.clone();
+            }
+            field.write_default = value.clone();
         }
         if let Some(doc) = docs.get(&field.id) {
             field.doc = (*doc).clone();
@@ -701,6 +819,7 @@ fn check_identifier(
                     "its numbers have fractions, and Iceberg does not compare those for this."
                 }
                 Type::Primitive(_) => continue,
+                Type::Variant(_) => "its values are of no single type.",
                 _ => "it holds other columns.\nName those, as in \"place.lat\".",
             }
         };
@@ -1001,6 +1120,7 @@ pub fn evolve_partitions(
 
 #[cfg(test)]
 mod tests {
+    use arrow_array::Int32Array;
     use iceberg::TableCreation;
     use iceberg::spec::{NullOrder, SortDirection, SortField, SortOrder, TableMetadataBuilder};
     use serde_json::{Value, json};
@@ -1008,7 +1128,7 @@ mod tests {
     use super::*;
 
     fn primitive(name: &str, spelling: &str) -> NestedFieldRef {
-        let field_type = Type::Primitive(parse_primitive(spelling).unwrap());
+        let field_type = parse_type(spelling).unwrap();
         NestedField::optional(0, name, field_type).into()
     }
 
@@ -1092,7 +1212,21 @@ mod tests {
         add: &[NestedFieldRef],
         changes: Value,
     ) -> Result<TableMetadata, String> {
-        let changes: ColumnChanges = serde_json::from_value(changes).unwrap();
+        with_default(table, add, changes, None)
+    }
+
+    /// The same with a default for a column, as a number or as none.
+    fn with_default(
+        table: &TableMetadata,
+        add: &[NestedFieldRef],
+        changes: Value,
+        default: Option<(&str, Option<i32>)>,
+    ) -> Result<TableMetadata, String> {
+        let mut changes: ColumnChanges = serde_json::from_value(changes).unwrap();
+        changes.defaults = default.map(|(name, value)| {
+            let value: ArrayRef = Arc::new(Int32Array::from(vec![value]));
+            RecordBatch::try_from_iter_with_nullable([(name, value, true)]).unwrap()
+        });
         match evolve_schema(table, add, &changes) {
             Ok(Some(evolved)) => {
                 let new = applied(table, evolved.commit);
@@ -1118,6 +1252,7 @@ mod tests {
     }
 
     const V2: FormatVersion = FormatVersion::V2;
+    const V3: FormatVersion = FormatVersion::V3;
 
     #[test]
     fn columns_change_in_every_way_at_once() {
@@ -1160,6 +1295,65 @@ mod tests {
             schema.identifier_field_ids().collect::<Vec<_>>(),
             [id(&new, "price")]
         );
+    }
+
+    #[test]
+    fn what_old_rows_have_stays_when_the_default_changes() {
+        let defaults = |table: &TableMetadata| {
+            let field = table.current_schema().field_by_name("n").unwrap();
+            (field.initial_default.clone(), field.write_default.clone())
+        };
+        let (old, n) = (table(V3, &[]), [primitive("n", "int")]);
+        let none = json!({});
+        let new = with_default(&old, &n, none.clone(), Some(("n", Some(7)))).unwrap();
+        assert_eq!(
+            defaults(&new),
+            (Some(Literal::int(7)), Some(Literal::int(7)))
+        );
+
+        // Both go with the column to a wider type.
+        let wider = json!({ "types": [["n", "long"]] });
+        let new = with_default(&new, &[], wider, Some(("n", Some(8)))).unwrap();
+        let (seven, eight) = (Literal::long(7), Literal::long(8));
+        assert_eq!(defaults(&new), (Some(seven.clone()), Some(eight)));
+        let same = with_default(&new, &[], none.clone(), Some(("n", Some(8)))).unwrap();
+        assert_eq!(same.current_schema_id(), new.current_schema_id());
+        let gone = with_default(&new, &[], none.clone(), Some(("n", None))).unwrap();
+        assert_eq!(defaults(&gone), (Some(seven), None));
+        // A column that was there has nothing else for its old rows than what they have.
+        let late = with_default(&old, &[], none.clone(), Some(("id", Some(1)))).unwrap();
+        let id = late.current_schema().field_by_name("id").unwrap();
+        assert_eq!((id.initial_default.clone(), id.required), (None, true));
+
+        for (table, column, says) in [
+            (&table(V2, &[]), "id", "from format version 3 on"),
+            (&old, "place", "only a column of plain values"),
+            (&old, "place.lat", "a field inside a column not yet"),
+            (&old, "nope", "nope"),
+        ] {
+            let error =
+                with_default(table, &[], none.clone(), Some((column, Some(1)))).unwrap_err();
+            assert!(error.contains(says), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_column_without_a_type_can_get_any() {
+        let old = change(&table(V3, &[]), &[primitive("u", "unknown")], json!({})).unwrap();
+        for spelling in ["string", "timestamp_ns", "variant", "decimal(38, 5)"] {
+            let new = change(&old, &[], json!({ "types": [["u", spelling]] })).unwrap();
+            let field = new.current_schema().field_by_name("u").unwrap();
+            assert_eq!(field.field_type.as_ref(), &parse_type(spelling).unwrap());
+            assert_eq!(field.id, id(&old, "u"));
+        }
+        let error = change(&old, &[], json!({ "types": [["note", "unknown"]] })).unwrap_err();
+        assert!(error.contains("note"), "{error}");
+        let error = change(
+            &table(V2, &[]),
+            &[],
+            json!({ "types": [["note", "variant"]] }),
+        );
+        assert!(error.unwrap_err().contains("note"));
     }
 
     #[test]
@@ -1407,7 +1601,7 @@ mod tests {
         let required = NestedField::required(0, "z", Type::Primitive(PrimitiveType::Int)).into();
         let error = change(&old, &[required], json!({})).unwrap_err();
         assert!(
-            error.contains("rows already in the table have no value"),
+            error.contains("the rows that are in the table have no value"),
             "{error}"
         );
     }
@@ -1676,7 +1870,7 @@ mod tests {
             (
                 vec![("note", "day", "note_day")],
                 vec![],
-                "does not apply to a string",
+                "does not apply to string columns",
             ),
             (
                 vec![("id", "bucket[4]", "!note")],

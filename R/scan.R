@@ -133,9 +133,13 @@
 #' `select` may also name Iceberg's metadata columns, which are not part of the
 #' table's schema: `_file` (the data file each row came from), `_pos` (its
 #' position in that file), `_spec_id` (the partition spec it was written
-#' under) and `_partition` (its partition values, as a struct). They are
+#' under) and `_partition` (its partition values, as a struct). In a table of format version 3
+#' there are also `_row_id`, a number that a row keeps for as long as it is in the table, and
+#' `_last_updated_sequence_number`, the `sequence_number` in [icebergr_snapshots()] of the commit
+#' that last changed it. Before version 3 these two are `NA`. Metadata columns are
 #' matched exactly, whatever `case_sensitive` says, and a table column of the
-#' same name wins.
+#' same name wins. dplyr's `select()`, `pull()`, `count()` and `distinct()` take them by their
+#' names as well.
 #'
 #' @section Column names and time travel:
 #' Iceberg records a schema per snapshot, and a read of the past has the schema
@@ -475,7 +479,9 @@ filter_parts <- function(scan) {
 }
 
 # The metadata columns a scan may select.
-metadata_columns <- c("_file", "_pos", "_spec_id", "_partition")
+metadata_columns <- c(
+  "_file", "_pos", "_spec_id", "_partition", "_row_id", "_last_updated_sequence_number"
+)
 
 #' Names and types of the schema a read resolves against
 #'

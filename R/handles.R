@@ -132,7 +132,10 @@ scan_types <- function(scan) {
   real <- scan_columns(scan)$real
   schema <- scan_schema(scan)
   type <- schema$field_type[match(real, schema$name)]
-  meta <- c("_file" = "string", "_pos" = "long", "_spec_id" = "int", "_partition" = "struct")
+  meta <- c(
+    "_file" = "string", "_pos" = "long", "_spec_id" = "int", "_partition" = "struct",
+    "_row_id" = "long", "_last_updated_sequence_number" = "long"
+  )
   ifelse(is.na(type), meta[real], type)
 }
 

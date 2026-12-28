@@ -2,7 +2,8 @@
 # plain R. test-model.R makes changes at random and compares the two after each of them.
 #
 # The columns of the model are named by their field ids, so that it does not matter what they
-# are called by now, or which of them there are.
+# are called by now, or which of them there are. Beside them it has what a table of format
+# version 3 says of each row: a number that it keeps, and the commit that changed it last.
 
 # A few values of each type, so that filters and keys often meet one that is there.
 model_values <- function(type) {
@@ -43,20 +44,36 @@ stack_rows <- function(a, b) {
   as_frame(Map(both, a, b), nrow(a) + nrow(b))
 }
 
-# The columns `ids` of some rows. One that they do not have is NA.
-columns_of <- function(rows, ids, types) {
-  as_frame(lapply(stats::setNames(nm = ids), function(id) {
-    if (id %in% names(rows)) rows[[id]] else rows_of(model_values(types[[id]]), rep(NA_integer_, nrow(rows)))
-  }), nrow(rows))
+# The columns `ids` of some rows. One that they do not have is NA, or has its default.
+columns_of <- function(rows, ids, types, defaults = list()) {
+  columns <- lapply(stats::setNames(nm = ids), function(id) {
+    if (id %in% names(rows)) {
+      rows[[id]]
+    } else if (is.null(defaults[[id]])) {
+      rows_of(model_values(types[[id]]), rep(NA_integer_, nrow(rows)))
+    } else {
+      rep(defaults[[id]], nrow(rows))
+    }
+  })
+  as_frame(c(columns, rows[intersect(names(rows), c("row", "commit"))]), nrow(rows))
 }
 
-# Each row as one text, in an order of its own.
-row_texts <- function(data) {
+# Each row as one text.
+row_text <- function(data) {
   cells <- lapply(unname(as.list(data)), function(x) {
     text <- as_engine_text(x)
     ifelse(is.na(text), "NA", text)
   })
-  if (nrow(data)) sort(do.call(paste, c(cells, sep = " | ")), method = "radix") else character()
+  if (nrow(data)) do.call(paste, c(cells, sep = " | ")) else character()
+}
+
+# The same in an order of its own.
+row_texts <- function(data) sort(row_text(data), method = "radix")
+
+# The same with the two zeros told apart, as a table does where it is about a change.
+exact_text <- function(data) {
+  zeros <- lapply(data, function(x) if (is.double(x)) x %in% 0 & 1 / as.numeric(x) < 0 else rep(FALSE, NROW(x)))
+  paste(row_text(data), do.call(paste, zeros))
 }
 
 # A column for a condition, or a field of one: how it is written, its type, and its values.
@@ -167,7 +184,7 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   one_of <- function(x) x[[sample.int(length(x), 1)]]
 
   columns <- model_types[c("i", sample(setdiff(names(model_types), "i"), sample(2:6, 1)))]
-  version <- sample(1:2, 1)
+  version <- sample(1:3, 1)
   fields <- function(columns) {
     time <- sprintf("%s(%s)", sample(c("year", "month", "day"), 1), names(columns)[columns %in% c("date", "timestamptz")][1])
     text <- sprintf(c("truncate(2, %s)", "%s"), names(columns)[columns == "string"][1])
@@ -190,14 +207,39 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   }
   at <- now()
   types <- stats::setNames(unname(columns), at$ids)
-  heads <- list(main = columns_of(as_frame(list(), 0), at$ids, types))
+  # What columns have in rows from before them, and in data that does not have them.
+  initial <- written <- list()
+  # A row that the table has not numbered has NA there. For the commit, Inf is the next one.
+  unnumbered <- function(rows, commit) {
+    n <- nrow(rows)
+    as_frame(c(rows, list(row = rep(NA_real_, n), commit = rep(commit, n))), n)
+  }
+  heads <- list(main = unnumbered(columns_of(as_frame(list(), 0), at$ids, types), NA_real_))
   states <- list()
   side <- NULL
 
-  named <- function(rows) stats::setNames(rows, now()$names)
-  by_id <- function(data) stats::setNames(data, now()$ids)
+  named <- function(rows) stats::setNames(rows[now()$ids], now()$names)
   type_of <- function() stats::setNames(types[now()$ids], now()$names)
-  random_data <- function(n = sample(0:12, 1)) by_id(random_rows(type_of(), n))
+  random_data <- function(n = sample(0:12, 1)) {
+    unnumbered(stats::setNames(random_rows(type_of(), n), now()$ids), Inf)
+  }
+  plain <- function(ids) ids[!grepl("<", types[ids])]
+  random_default <- function(id) {
+    values <- model_values(types[[id]])
+    values <- values[!is.na(values) & (!is.numeric(values) | is.finite(values))]
+    values[sample.int(length(values), 1)]
+  }
+  # Data that says nothing about some columns, which their defaults are for, and what the table
+  # is to make of it.
+  with_defaults <- function(data) {
+    silent <- intersect(now()$ids, names(written))
+    silent <- silent[stats::runif(length(silent)) < 0.5]
+    if (length(silent) == length(now()$ids)) silent <- silent[-1L]
+    if (length(silent)) did <<- paste0(did, " (without column ", paste(silent, collapse = ", "), ")")
+    for (id in silent) data[[id]] <- rep(written[[id]], nrow(data))
+    said <- setdiff(now()$ids, silent)
+    list(rows = data, given = stats::setNames(data[said], now()$names[match(said, now()$ids)]))
+  }
   # What dplyr has, and R from version 4.6 on.
   between <- function(x, left, right) x >= left & x <= right
   `%notin%` <- function(x, table) !(x %in% table)
@@ -226,9 +268,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   do <- list(
     append = function() {
       branch <- where_to()
-      data <- random_data()
-      tbl <<- quietly(icebergr_append(tbl, named(data), branch = branch))
-      heads[[of(branch)]] <<- stack_rows(heads[[of(branch)]], data)
+      data <- with_defaults(random_data())
+      tbl <<- quietly(icebergr_append(tbl, data$given, branch = branch))
+      heads[[of(branch)]] <<- stack_rows(heads[[of(branch)]], data$rows)
     },
     delete = function() {
       branch <- where_to()
@@ -243,13 +285,13 @@ play_with_a_table <- function(catalog, name, seed, steps) {
     overwrite = function() {
       branch <- where_to()
       rows <- heads[[of(branch)]]
-      data <- random_data()
+      data <- with_defaults(random_data())
       where <- if (chance(0.8)) random_condition(type_of())
       did <<- paste0(did, " (", rlang::expr_text(where), ")")
       gone <- if (is.null(where)) seq_len(nrow(rows)) else matches(rows, where)
-      tbl <<- quietly(icebergr_overwrite(tbl, named(data), where = !!where, branch = branch))
-      says(deleted = as.numeric(length(gone)), added = as.numeric(nrow(data)))
-      heads[[of(branch)]] <<- stack_rows(rows[setdiff(seq_len(nrow(rows)), gone), , drop = FALSE], data)
+      tbl <<- quietly(icebergr_overwrite(tbl, data$given, where = !!where, branch = branch))
+      says(deleted = as.numeric(length(gone)), added = as.numeric(nrow(data$rows)))
+      heads[[of(branch)]] <<- stack_rows(rows[setdiff(seq_len(nrow(rows)), gone), , drop = FALSE], data$rows)
     },
     dynamic = function() {
       branch <- where_to()
@@ -279,7 +321,7 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       branch <- where_to()
       rows <- heads[[of(branch)]]
       schema <- now()
-      ids <- schema$ids[!grepl("<", types[schema$ids])]
+      ids <- plain(schema$ids)
       by <- if (chance(0.5) && "1" %in% ids) "1" else sample(ids, min(length(ids), sample(1:2, 1)))
       # Some rows that are there, as they are and with another value in one column.
       known <- rows[sample.int(nrow(rows), min(nrow(rows), sample(0:6, 1))), , drop = FALSE]
@@ -287,6 +329,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       changed <- known[seq_len(nrow(known)) %% 2 == 0, , drop = FALSE]
       changed[[other]] <- random_data(nrow(changed))[[other]]
       data <- stack_rows(stack_rows(random_data(), changed), known)
+      # In R a struct that is missing is one with nothing in it, which is another value.
+      empty <- lapply(data[grepl("struct", types[names(data)])], function(x) rowSums(!is.na(x)) == 0)
+      data <- data[!Reduce(`|`, empty, logical(nrow(data))), , drop = FALSE]
       key <- function(rows) do.call(paste, c(unname(lapply(rows[by], as_engine_text)), sep = "\r"))
       complete <- Reduce(`&`, lapply(data[by], function(x) !is.na(x)))
       data <- data[complete, , drop = FALSE]
@@ -316,11 +361,19 @@ play_with_a_table <- function(catalog, name, seed, steps) {
         return()
       }
       tbl <<- upserted
-      there <- key(data) %in% key(rows)
+      at <- match(key(data), key(rows))
+      there <- !is.na(at)
+      # A row that takes the place of one is that one, and has not changed if all is the same.
+      one <- there & !key(data) %in% key(rows)[duplicated(key(rows))]
+      same <- one & exact_text(data[names(given)]) == exact_text(rows[at, names(given), drop = FALSE])
+      data$row <- ifelse(one, rows$row[at], NA_real_)
+      data$commit <- ifelse(same, rows$commit[at], Inf)
       says(added = as.numeric(if (insert) sum(!there) else 0))
-      testthat::expect_equal(counts$updated + counts$unchanged, if (update) sum(there) else 0, info = did)
+      testthat::expect_equal(counts$unchanged, if (update) sum(same) else 0, info = did)
+      testthat::expect_equal(counts$updated, if (update) sum(there & !same) else 0, info = did)
       testthat::expect_equal(counts$left_out, if (!update) sum(there) else if (!insert) sum(!there) else 0, info = did)
-      if (length(silent)) data[silent] <- rows_of(rows[silent], match(key(data), key(rows)))
+      if (length(silent)) data[silent] <- rows_of(rows[silent], at)
+      for (id in intersect(silent, names(written))) data[[id]][!there] <- written[[id]]
       if (update) rows <- rows[!key(rows) %in% key(data), , drop = FALSE]
       heads[[of(branch)]] <<- stack_rows(rows, data[if (update && insert) TRUE else there == update, , drop = FALSE])
     },
@@ -352,20 +405,36 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       new <- new[sample.int(length(new), min(length(new), 1))]
       used <- c(icebergr_partitions(tbl)$source_name, icebergr_sort_order(tbl)$source_name)
       # A column that a condition can be about stays.
-      plain <- schema$names[!grepl("[<]", types[schema$ids])]
-      free <- setdiff(schema$names, c(used, if (length(plain) == 1) plain))
-      change <- sample(c("add", "drop", "rename", "widen"), 1)
+      last <- schema$names[schema$ids %in% plain(schema$ids)]
+      free <- setdiff(schema$names, c(used, if (length(last) == 1) last))
+      change <- sample(c("add", "drop", "rename", "widen", if (version == 3) c("add", "default")), 1)
       did <<- paste0(did, " (", change, ")")
       if (change == "add" && length(new)) {
+        types[["new"]] <<- model_types[[new]]
+        default <- if (version == 3 && chance(0.7)) random_default("new")
+        if (!is.null(default)) did <<- paste0(did, " (", new, " = ", as_engine_text(default), ")")
         tbl <<- tryCatch(
-          icebergr_update_schema(tbl, add = random_rows(model_types[new], 1), types = model_types[intersect(new, c("n", "f", "m"))]),
+          icebergr_update_schema(tbl,
+            add = random_rows(model_types[new], 1), types = model_types[intersect(new, c("n", "f", "m"))],
+            default = if (!is.null(default)) stats::setNames(list(default), new)
+          ),
           icebergr_error = function(e) {
             # The column of that name was renamed, and what it partitioned was not.
             testthat::expect_match(conditionMessage(e), "is the name of a partition field", info = did)
             tbl
           }
         )
-        for (id in setdiff(now()$ids, schema$ids)) types[[id]] <<- model_types[[new]]
+        for (id in setdiff(now()$ids, schema$ids)) {
+          types[[id]] <<- model_types[[new]]
+          initial[[id]] <<- written[[id]] <<- default
+        }
+      } else if (change == "default") {
+        id <- one_of(plain(schema$ids))
+        default <- if (chance(0.8)) random_default(id)
+        value <- stats::setNames(list(if (is.null(default)) NA else default), schema$names[schema$ids == id])
+        did <<- paste0(did, " (", names(value), " = ", as_engine_text(value[[1L]]), ")")
+        tbl <<- icebergr_update_schema(tbl, default = value)
+        written[[id]] <<- default
       } else if (change == "drop" && length(free) && length(schema$names) > 2) {
         tbl <<- icebergr_update_schema(tbl, drop = one_of(free))
       } else if (change == "rename") {
@@ -380,7 +449,7 @@ play_with_a_table <- function(catalog, name, seed, steps) {
           types[[id]] <<- to
         }
       }
-      heads <<- lapply(heads, columns_of, now()$ids, types)
+      heads <<- lapply(heads, columns_of, now()$ids, types, initial)
     },
     partitions = function() {
       there <- icebergr_partitions(tbl)
@@ -399,7 +468,7 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       if (length(states)) {
         id <- one_of(names(states))
         tbl <<- icebergr_rollback(tbl, id, any = TRUE)
-        heads$main <<- columns_of(states[[id]]$rows, now()$ids, types)
+        heads$main <<- columns_of(states[[id]]$rows, now()$ids, types, initial)
       }
     },
     branch = function() {
@@ -437,8 +506,9 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       testthat::expect_true(all(found$deleted), info = did)
     },
     upgrade = function() {
-      if (version == 1) tbl <<- icebergr_upgrade_format(tbl, 2)
-      version <<- 2
+      if (version < 3) version <<- one_of(c(version + 1, 3))
+      did <<- paste0(did, " (", version, ")")
+      tbl <<- icebergr_upgrade_format(tbl, version)
     }
   )
   often <- c(append = 6, delete = 5, overwrite = 3, dynamic = 3, upsert = 5, compact = 3, columns = 3, partitions = 2, rollback = 1, branch = 2, expire = 0.6, sweep = 0.4, upgrade = 0.3)
@@ -446,7 +516,47 @@ play_with_a_table <- function(catalog, name, seed, steps) {
   agrees <- function(scan, rows, names, what) {
     got <- icebergr_collect(scan)
     testthat::expect_equal(names(got), names, info = paste(did, what))
-    testthat::expect_equal(row_texts(got), row_texts(rows), info = paste(did, what))
+    testthat::expect_equal(row_texts(got), row_texts(rows[seq_along(names)]), info = paste(did, what))
+  }
+  # The rows of a state with their numbers and commits, which are none before version 3.
+  agrees_exactly <- function(id, rows, names, what) {
+    got <- numbered(icebergr_scan(tbl, snapshot_id = id, select = c(names, "_row_id", "_last_updated_sequence_number")))
+    testthat::expect_equal(row_texts(got), row_texts(list_frame(row_text(rows[seq_along(names)]), rows)), info = paste(did, what))
+  }
+  list_frame <- function(text, rows) data.frame(text = text, row = as.numeric(rows$row), commit = as.numeric(rows$commit))
+  numbered <- function(scan) {
+    got <- icebergr_collect(scan)
+    n <- length(got)
+    list_frame(row_text(got[seq_len(n - 2L)]), stats::setNames(got[c(n - 1L, n)], c("row", "commit")))
+  }
+  # Every number that a row ever had. None is given twice.
+  seen <- numeric()
+  # What a commit made of the rows of a branch: those that had a number still have it, and the
+  # others get one.
+  number_rows <- function(rows, head, commit) {
+    what <- paste(did, head, "by number")
+    names <- now()$names
+    got <- numbered(icebergr_scan(tbl, ref = head, select = c(names, "_row_id", "_last_updated_sequence_number")))
+    testthat::expect_false(anyNA(got), info = what)
+    testthat::expect_equal(anyDuplicated(got$row), 0L, info = what)
+    rows$commit[rows$commit %in% Inf] <- commit
+    want <- list_frame(row_text(rows[seq_along(names)]), rows)
+    new <- is.na(want$row)
+    at <- match(want$row[!new], got$row)
+    testthat::expect_equal(got[at, ], want[!new, ], ignore_attr = "row.names", info = what)
+    got <- got[setdiff(seq_len(nrow(got)), at), ]
+    testthat::expect_false(any(got$row %in% seen), info = what)
+    got <- got[order(got$text, got$commit, method = "radix"), ]
+    # Those from before version 3 have the commit of their file, whichever it was.
+    to <- which(new)[order(want$text[new], !is.na(want$commit[new]), method = "radix")]
+    testthat::expect_equal(got$text, want$text[to], info = what)
+    known <- !is.na(want$commit[to])
+    testthat::expect_equal(got$commit[known], want$commit[to][known], info = what)
+    testthat::expect_true(all(got$commit <= commit), info = what)
+    rows$row[to] <- got$row
+    rows$commit[to] <- got$commit
+    seen <<- union(seen, got$row)
+    rows
   }
   for (step in seq_len(steps)) {
     what <- sample(names(often), 1, prob = often)
@@ -466,6 +576,11 @@ play_with_a_table <- function(catalog, name, seed, steps) {
       agrees(icebergr_scan(tbl, ref = if (head != "main") head), heads[[head]], names, head)
       snapshot <- with(icebergr_refs(tbl), snapshot_id[name == head])
       if (length(snapshot) && is.null(states[[snapshot]])) {
+        heads[[head]] <- if (version == 3) {
+          number_rows(heads[[head]], head, history$sequence_number[snapshots == snapshot])
+        } else {
+          unnumbered(heads[[head]][setdiff(names(heads[[head]]), c("row", "commit"))], NA_real_)
+        }
         states[[snapshot]] <- list(rows = heads[[head]], names = names)
       }
     }
@@ -484,12 +599,12 @@ play_with_a_table <- function(catalog, name, seed, steps) {
     testthat::expect_setequal(as.character(names(states)), snapshots)
     if (length(states)) {
       id <- one_of(names(states))
-      agrees(icebergr_scan(tbl, snapshot_id = id), states[[id]]$rows, states[[id]]$names, "an earlier state")
+      agrees_exactly(id, states[[id]]$rows, states[[id]]$names, "an earlier state")
       expect_incremental(tbl, after = one_of(names(states)), to = id, info = did)
     }
   }
   for (id in names(states)) {
-    agrees(icebergr_scan(tbl, snapshot_id = id), states[[id]]$rows, states[[id]]$names, "an earlier state at the end")
+    agrees_exactly(id, states[[id]]$rows, states[[id]]$names, "an earlier state at the end")
   }
   testthat::expect_equal(summary(tbl)$total_records %|NA|% 0, nrow(heads$main), info = did)
   testthat::expect_equal(icebergr_check(tbl)$problem, character(), info = did)

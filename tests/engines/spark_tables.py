@@ -269,6 +269,106 @@ java("geom").updateSchema().addColumn("g", types.GeometryType.crs84()).commit()
 java("geog").updateSchema().addColumn("g", types.GeographyType.crs84()).commit()
 java("variant").updateSchema().addColumn("v", types.VariantType.get()).commit()
 
+
+def append_records(name, rows):
+    """Append rows with Java's own writer, for the types that Spark 3.5 has no SQL for."""
+    table = java(name)
+    file = jvm.org.apache.iceberg.Files.localOutput(f"{warehouse}/db/{name}/data/records.parquet")
+    factory = getattr(jvm.org.apache.iceberg.data, "GenericFileWriterFactory$Builder")(table).build()
+    writer = factory.newDataWriter(
+        jvm.org.apache.iceberg.encryption.EncryptedFiles.plainAsEncryptedOutput(file), table.spec(), None
+    )
+    for row in rows:
+        record = jvm.org.apache.iceberg.data.GenericRecord.create(table.schema())
+        for field, value in row.items():
+            record.setField(field, value)
+        writer.write(record)
+    writer.close()
+    table.newAppend().appendFile(writer.toDataFile()).commit()
+
+
+# The points (1 2) and (-0.5 90), as well-known binary.
+wrap = jvm.java.nio.ByteBuffer.wrap
+points = [bytes.fromhex("0101000000" + xy) for xy in ["000000000000f03f0000000000000040", "000000000000e0bf0000000000805640"]]
+for name in ["geom", "geog"]:
+    append_records(name, [{"id": 4, "g": wrap(points[0])}, {"id": 5, "g": wrap(points[1])}, {"id": 6, "g": None}])
+
+# A variant of each type that JSON has a value for, and of some that it has not.
+variants = jvm.org.apache.iceberg.variants
+make = variants.Variants
+names = jvm.java.util.ArrayList()
+for key in ["a", "b", "list"]:
+    names.add(key)
+metadata = make.metadata(names)
+items = make.array()
+for item in [make.of("x"), make.of(2), make.ofNull()]:
+    items.add(item)
+inner, whole = make.object(metadata), make.object(metadata)
+inner.put("b", make.of(True))
+whole.put("a", inner)
+whole.put("b", make.of(7))
+whole.put("list", items)
+decimal = jvm.java.math.BigDecimal
+values = [
+    whole, items, make.of("t\u00e9xt \"1\""), make.of(-5), make.of(9007199254740993), make.of(0.5), make.of(False), make.ofNull(),
+    make.of(decimal("12345678901234567890.25")), make.ofIsoDate("2026-01-02"),
+    make.ofIsoTimestamptz("2026-01-02T03:04:05.250001+00:00"), make.ofIsoTimestampntz("1969-12-31T23:59:59"),
+    make.of(wrap(b"\x00\xff\x10")), None,
+]
+sql("CREATE TABLE h.db.variants (id INT) USING iceberg TBLPROPERTIES ('format-version' = '3')")
+java("variants").updateSchema().addColumn("v", types.VariantType.get()).commit()
+append_records("variants", [
+    {"id": i + 1, "v": value and variants.Variant.of(metadata, value)} for i, value in enumerate(values)
+])
+
+# Rows that changed, moved to another file or were deleted, once with the rest of their file
+# written again and once with a deletion vector for it. Each keeps its number, and says when it
+# changed last. A table that comes from version 2 numbers its rows with its next commit.
+def letters(name, first, n):
+    sql(
+        f"INSERT INTO h.db.{name} SELECT CAST(id AS INT), element_at(array('a', 'b'), CAST(id % 2 AS INT) + 1), "
+        f"CAST(id AS STRING) FROM range({first}, {first + n})"
+    )
+
+
+for name, mode in [("moved", "copy-on-write"), ("vectors", "merge-on-read")]:
+    sql(
+        f"CREATE TABLE h.db.{name} (id INT, g STRING, v STRING) USING iceberg PARTITIONED BY (g) TBLPROPERTIES ("
+        f"'format-version' = '3', 'write.delete.mode' = '{mode}', 'write.update.mode' = '{mode}', 'write.merge.mode' = '{mode}')"
+    )
+    letters(name, 0, 10)
+    letters(name, 10, 10)
+    sql(f"UPDATE h.db.{name} SET v = 'new' WHERE id % 5 = 0")
+    sql(f"DELETE FROM h.db.{name} WHERE id % 4 = 1")
+    sql(
+        f"MERGE INTO h.db.{name} t USING (SELECT * FROM VALUES (2, 'a', 'm'), (99, 'b', 'n') AS s (id, g, v)) s "
+        "ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT *"
+    )
+for name in ["upgraded", "upgraded_on"]:
+    sql(
+        f"CREATE TABLE h.db.{name} (id INT, g STRING, v STRING) USING iceberg "
+        "TBLPROPERTIES ('format-version' = '2', 'write.delete.mode' = 'merge-on-read')"
+    )
+    letters(name, 0, 10)
+    sql(f"DELETE FROM h.db.{name} WHERE id % 4 = 1")
+    sql(f"ALTER TABLE h.db.{name} SET TBLPROPERTIES ('format-version' = '3')")
+letters("upgraded_on", 10, 10)
+sql("DELETE FROM h.db.upgraded_on WHERE id % 4 = 2")
+# And one that began in version 1, whose snapshots have no sequence number.
+sql("CREATE TABLE h.db.upgraded_twice (id INT, g STRING, v STRING) USING iceberg TBLPROPERTIES ('format-version' = '1')")
+letters("upgraded_twice", 0, 10)
+sql("DELETE FROM h.db.upgraded_twice WHERE id % 4 = 1")
+sql("ALTER TABLE h.db.upgraded_twice SET TBLPROPERTIES ('format-version' = '2')")
+sql("ALTER TABLE h.db.upgraded_twice SET TBLPROPERTIES ('format-version' = '3', 'write.delete.mode' = 'merge-on-read')")
+letters("upgraded_twice", 10, 5)
+sql("DELETE FROM h.db.upgraded_twice WHERE id % 4 = 2")
+
+# The numbers as Spark reads them.
+with open(out / "spark_rows.tsv", "w", encoding="utf-8") as file:
+    for name in ["dv", "moved", "vectors", "upgraded", "upgraded_on", "upgraded_twice"]:
+        for row in sql(f"SELECT id, _row_id, _last_updated_sequence_number FROM h.db.{name}").collect():
+            print(name, *("NA" if v is None else v for v in row), sep="\t", file=file)
+
 # --- other formats and layouts ----------------------------------------------------
 for name in ["orc", "avro"]:
     sql(f"CREATE TABLE h.db.{name} (id INT) USING iceberg TBLPROPERTIES ('write.format.default' = '{name}')")

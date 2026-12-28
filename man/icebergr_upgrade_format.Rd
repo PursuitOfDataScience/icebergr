@@ -9,17 +9,31 @@ icebergr_upgrade_format(tbl, version = 2L)
 \arguments{
 \item{tbl}{An \code{icebergr_table} from \code{\link[=icebergr_table]{icebergr_table()}}.}
 
-\item{version}{The format version to upgrade to. Only \code{2} is supported:
-\code{iceberg-rust} cannot write version 3 tables yet, and a downgrade is not an
-Iceberg operation.}
+\item{version}{The format version to upgrade to, \code{2} (the default) or \code{3}.}
 }
 \value{
 An updated \code{icebergr_table} handle. The handle passed in is
 unchanged, so reassign it.
 }
 \description{
-Moves a format version 1 table to version 2, which every current engine
-reads and which row-level deletes and sequence numbers need.
+Iceberg has three versions of its table format. A later one can hold more, and is read by
+fewer engines. This is a change of the table's metadata only, and there is no way back.
+}
+\details{
+\strong{Version 2} is what every current engine reads, and what new tables have. Rows can be
+deleted from it with delete files, as other engines do.
+
+\strong{Version 3} gives each row a number that it keeps for as long as it is in the table, also
+when an update or a compaction moves it to another file. \code{select = c("id", "_row_id", "_last_updated_sequence_number")} in \code{\link[=icebergr_scan]{icebergr_scan()}} reads it, and with it the number of the
+commit that last changed the row. Rows that were there before the upgrade get theirs with the
+next commit that adds or removes rows.
+
+In version 3 columns can have a default; see \code{\link[=icebergr_update_schema]{icebergr_update_schema()}}. It also has types
+for values of any shape (\code{variant}), for places (\code{geometry} and \code{geography}), for times to
+the nanosecond (\code{timestamp_ns} and \code{timestamptz_ns}), and for a column that has no values yet
+(\code{unknown}); see \code{vignette("types", package = "icebergr")}.
+
+Make sure first that whatever else reads the table knows version 3.
 }
 \examples{
 warehouse <- tempfile("warehouse")

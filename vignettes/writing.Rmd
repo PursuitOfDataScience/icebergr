@@ -337,6 +337,21 @@ icebergr_schema(orders)[, c("name", "type", "required", "doc")]
 It is one commit, so nobody sees the table halfway. An append can add columns on the
 way in, with `evolve = TRUE`, and that is one commit with the rows.
 
+In a table of format version 3 a column can have a default, for the rows that are there
+and for later ones that say nothing. That lets a new column be `required`:
+
+```{r}
+staff <- icebergr_create_table(catalog, "shop.staff", data.frame(name = character()), format_version = 3)
+staff <- icebergr_append(staff, data.frame(name = c("Ada", "Ben")))
+staff <- icebergr_update_schema(
+  staff,
+  add = data.frame(role = character()), default = list(role = "barista"), required = "role"
+)
+staff <- icebergr_append(staff, data.frame(name = c("Cem", "Dee"), role = c("baker", "barista")))
+staff <- icebergr_append(staff, data.frame(name = "Eva"))
+icebergr_collect(staff)
+```
+
 **Partitioning** can change as the table grows. The files that are there stay as they
 are and are still found by their old partitions; what is written from now on follows
 the new ones:
@@ -356,7 +371,17 @@ snapshot, and `icebergr_create_tag()` names a state to keep.
 
 **Sort order** and **format version** round this out:
 `icebergr_update_sort_order()` replaces the order files are written in, and
-`icebergr_upgrade_format()` moves a version 1 table to version 2.
+`icebergr_upgrade_format()` moves a table to version 2, which every engine of today reads,
+or to version 3, which adds defaults, more types and numbers that rows keep:
+
+```{r}
+staff <- icebergr_upsert(staff, data.frame(name = "Ben", role = "baker"), by = "name")
+changes <- icebergr_scan(staff, select = c("name", "role", "_row_id", "_last_updated_sequence_number"))
+icebergr_collect(changes)
+```
+
+An update leaves a row its `_row_id` and notes the commit, so a program can tell a row
+that changed from a new one. `vignette("types")` has the types.
 
 ## Registering a table someone else wrote
 

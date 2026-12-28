@@ -91,6 +91,13 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #'   that do now, or `character()` for none. They have to be `required`, and floating-point
 #'   numbers cannot be among them. Iceberg records them and leaves it to writers to keep
 #'   them unique.
+#' @param default What columns hold where nobody says, as a named list with a single value for
+#'   each: `list(status = "new", score = 0)`. It takes a table of format version 3; see
+#'   [icebergr_upgrade_format()]. For a column of `add` it is what every row has that is in the
+#'   table. For any column it is what rows get that are added from now on by data without that
+#'   column. `NA` takes a default away.
+#' @param required Names of columns of `add` that are never `NA`. The rows that are in the table
+#'   need a value too, so each of them needs a `default`.
 #'
 #' @return An updated `icebergr_table` handle. The handle passed in is
 #'   unchanged, so reassign it.
@@ -104,9 +111,9 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #' struct, `"tags.element"` in a list, `"scores.value"` in a map. In `rename`, the new name
 #' can be given with it or without: `c("place.latitude" = "place.lat")`.
 #'
-#' Added columns are optional. A required column would need a value for every
-#' row already in the table, which Iceberg allows only through initial defaults
-#' in format version 3.
+#' Added columns are optional unless they are `required`. A `default` is a note in the table's
+#' metadata, so it costs nothing, however many rows there are. What rows from before the column
+#' have stays what it was when the default changes later, and an `NA` in the data stays `NA`.
 #'
 #' A column that the table is partitioned or sorted by, or that identifies its rows, can be
 #' dropped once it is not: see [icebergr_update_partitions()], [icebergr_update_sort_order()]
@@ -134,10 +141,21 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
 #' icebergr_schema(tbl)
 #' tbl <- icebergr_append(tbl, data.frame(customer = 3, score = 9.5))
 #' icebergr_collect(tbl)
+#'
+#' # A column that every row has a value in, those from before too.
+#' tbl <- icebergr_upgrade_format(tbl, version = 3)
+#' tbl <- icebergr_update_schema(
+#'   tbl,
+#'   add = data.frame(status = character()),
+#'   required = "status",
+#'   default = list(status = "new")
+#' )
+#' icebergr_collect(tbl)
 #' @export
 icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
                                    doc = NULL, parent = NULL, rename = NULL,
-                                   move = NULL, optional = NULL, identifier = NULL) {
+                                   move = NULL, optional = NULL, identifier = NULL,
+                                   default = NULL, required = NULL) {
   tbl <- live_table(tbl)
   check_string(parent, "parent")
   drop <- check_names_chr(drop, "drop")
@@ -147,6 +165,8 @@ icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
   move <- parse_moves(move)
   optional <- check_names_chr(optional, "optional")
   if (!is.null(identifier)) identifier <- check_names_chr(identifier, "identifier")
+  default <- check_defaults(default)
+  required <- check_names_chr(required, "required")
   if (!is.null(add) && !is.data.frame(add) && !inherits(add, "nanoarrow_schema")) {
     abort("`add` must be a data frame, or an Arrow schema, of the columns to add.")
   }
@@ -175,12 +195,20 @@ icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
     x <- x[is_new(names(x)) & !is.na(x)]
     stats::setNames(x, own(names(x)))
   }
-  overrides <- column_overrides_json(types = of_new(types), doc = of_new(doc))
+  if (length(old <- required[!is_new(required)])) {
+    abort(c(
+      paste0("`required` names what is not in `add`: ", paste(encodeString(old, quote = "\""), collapse = ", "), "."),
+      i = "A column that the table has cannot become required: a row may have `NA` in it."
+    ))
+  }
+  overrides <- column_overrides_json(
+    types = of_new(types), required = own(required), doc = of_new(doc)
+  )
   types <- types[!is_new(names(types))]
   doc <- doc[!is_new(names(doc))]
 
   if (is.null(add) && is.null(identifier) &&
-    !sum(lengths(list(drop, rename, types, doc, move$column, optional)))) {
+    !sum(lengths(list(drop, rename, types, doc, move$column, optional, default)))) {
     return(tbl)
   }
   changes <- paste0("{", paste(c(
@@ -194,7 +222,35 @@ icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
     paste0('"move":', json_tuples(move$column, move$place, move$other))
   ), collapse = ","), "}")
   holder <- if (!is.null(add)) export_schema(add)
-  committed(tbl, rs_update_schema(ptr_of(tbl), holder$addr, overrides, changes))
+  row <- if (length(default)) export_stream(default, environment())
+  committed(tbl, rs_update_schema(ptr_of(tbl), holder$addr, overrides, changes, row$addr))
+}
+
+#' `default`, a value for each of some columns, as a data frame with one row
+#' @noRd
+check_defaults <- function(x, call = rlang::caller_env()) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  x <- as.list(x)
+  if (length(x) && (is.null(names(x)) || !all(nzchar(names(x))) || anyNA(names(x)) || anyDuplicated(names(x)))) {
+    abort(
+      c("`default` must name each column once.", i = "As in `default = list(status = \"new\", score = 0)`."),
+      call = call
+    )
+  }
+  x <- lapply(x, function(value) {
+    # A raw vector is a single value of a column of bytes.
+    if (is.null(value)) NA else if (is.raw(value)) list(value) else value
+  })
+  many <- names(x)[lengths(x) != 1L | vapply(x, is.data.frame, NA)]
+  if (length(many)) {
+    abort(
+      paste0("`default` must have a single value for ", encodeString(many[[1L]], quote = "\""), "."),
+      call = call
+    )
+  }
+  structure(x, class = "data.frame", row.names = 1L)
 }
 
 #' `move`, taken apart: each column, where it goes, and what it is to be beside
@@ -382,16 +438,31 @@ icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL
 
 #' Upgrade a table's format version
 #'
-#' Moves a format version 1 table to version 2, which every current engine
-#' reads and which row-level deletes and sequence numbers need.
+#' Iceberg has three versions of its table format. A later one can hold more, and is read by
+#' fewer engines. This is a change of the table's metadata only, and there is no way back.
 #'
 #' @param tbl An `icebergr_table` from [icebergr_table()].
-#' @param version The format version to upgrade to. Only `2` is supported:
-#'   `iceberg-rust` cannot write version 3 tables yet, and a downgrade is not an
-#'   Iceberg operation.
+#' @param version The format version to upgrade to, `2` (the default) or `3`.
 #'
 #' @return An updated `icebergr_table` handle. The handle passed in is
 #'   unchanged, so reassign it.
+#'
+#' @details
+#' **Version 2** is what every current engine reads, and what new tables have. Rows can be
+#' deleted from it with delete files, as other engines do.
+#'
+#' **Version 3** gives each row a number that it keeps for as long as it is in the table, also
+#' when an update or a compaction moves it to another file. `select = c("id", "_row_id",
+#' "_last_updated_sequence_number")` in [icebergr_scan()] reads it, and with it the number of the
+#' commit that last changed the row. Rows that were there before the upgrade get theirs with the
+#' next commit that adds or removes rows.
+#'
+#' In version 3 columns can have a default; see [icebergr_update_schema()]. It also has types
+#' for values of any shape (`variant`), for places (`geometry` and `geography`), for times to
+#' the nanosecond (`timestamp_ns` and `timestamptz_ns`), and for a column that has no values yet
+#' (`unknown`); see `vignette("types", package = "icebergr")`.
+#'
+#' Make sure first that whatever else reads the table knows version 3.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -404,8 +475,8 @@ icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL
 #' @export
 icebergr_upgrade_format <- function(tbl, version = 2L) {
   tbl <- live_table(tbl)
-  if (!is.numeric(version) || length(version) != 1L || !identical(as.numeric(version), 2)) {
-    abort("`version` must be 2.")
+  if (!is.numeric(version) || length(version) != 1L || !version %in% c(2, 3)) {
+    abort("`version` must be 2 or 3.")
   }
   current <- rs_table_format_version(ptr_of(tbl))
   if (current >= version) {

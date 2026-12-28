@@ -9,6 +9,10 @@
 //! commit first. `Base` remembers what the change was worked out from, and looks at the table
 //! again in each attempt to commit it. A commit that leaves these files and their rows alone,
 //! such as an append to another partition, is not in the way. Any other is a conflict.
+//!
+//! From format version 3 on a row has a number for as long as it is in the table, and the number
+//! of the commit that last changed it. Iceberg gives both to new rows without their being in a
+//! file. A row that moves to another file takes them along, as columns; see `with_row_ids()`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -21,12 +25,14 @@ use extendr_api::prelude::*;
 use futures::{FutureExt, StreamExt, TryStreamExt};
 use iceberg::arrow::ArrowReader;
 use iceberg::expr::Predicate;
-use iceberg::metadata_columns::RESERVED_FIELD_ID_POS;
+use iceberg::metadata_columns::{
+    RESERVED_FIELD_ID_POS, last_updated_sequence_number_field, row_id_field,
+};
 use iceberg::scan::{ArrowRecordBatchStream, FileScanTask, FileScanTaskDeleteFile};
 use iceberg::spec::{
     DataContentType, DataFile, DataFileBuilder, DataFileFormat, FormatVersion, Literal,
-    ManifestContentType, ManifestStatus, PartitionSpecRef, PrimitiveLiteral, SchemaRef, Struct,
-    TableMetadata,
+    ManifestContentType, ManifestStatus, PartitionSpecRef, PrimitiveLiteral, Schema, SchemaRef,
+    Struct, TableMetadata,
 };
 use iceberg::table::Table;
 use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
@@ -35,7 +41,7 @@ use roaring::RoaringTreemap;
 
 use crate::align::Aligner;
 use crate::commit::{Written, commit, same_table};
-use crate::errors::{Kind, RError, RResult, ctx};
+use crate::errors::{RError, RResult, ctx};
 use crate::predicate::build_predicate;
 use crate::progress::Reading;
 use crate::read::{Batches, Room, in_order_on};
@@ -103,6 +109,27 @@ fn one_zero(partition: &Struct) -> Struct {
     partition.iter().map(|value| value.map(one)).collect()
 }
 
+/// The columns of rows that move to another file of the table: `schema`, and from format version 3
+/// on those that say which row it is and which commit changed it last.
+pub fn with_row_ids(metadata: &TableMetadata, schema: &SchemaRef) -> RResult<SchemaRef> {
+    if metadata.format_version() < FormatVersion::V3 {
+        return Ok(schema.clone());
+    }
+    let fields = schema.as_struct().fields().iter();
+    let fields = fields.chain([row_id_field(), last_updated_sequence_number_field()]);
+    Schema::builder()
+        .with_fields(fields.cloned())
+        .build()
+        .map(Arc::new)
+        .map_err(|e| ctx("the table's rows cannot be written again", e))
+}
+
+/// Whether a delete file is one of the deletion vectors in it, which format version 3 has. Each
+/// is for one data file, and goes with that.
+fn is_vector(delete: &DataFile) -> bool {
+    delete.file_format() == DataFileFormat::Puffin
+}
+
 /// What a change was worked out from.
 struct Base {
     scope: Scope,
@@ -113,7 +140,8 @@ struct Base {
     files: Vec<(String, Vec<String>)>,
     /// Those that the change removes.
     removed: HashSet<String>,
-    /// Delete files that apply to no other data file and are removed as well.
+    /// Delete files that apply to no other data file and are removed as well. If one holds several
+    /// deletion vectors, it is here once for each.
     deletes: Vec<DataFile>,
     /// The new files have the rows of the removed ones, and no delete file stays that applies
     /// to nothing, whether or not it did before.
@@ -155,10 +183,8 @@ impl Base {
             let mut goes = !self.deletes.iter().any(|d| needed.contains(d.file_path()));
             if self.same_rows {
                 let there = delete_files(table, branch).await?;
-                goes &= self
-                    .deletes
-                    .iter()
-                    .all(|d| there.contains_key(d.file_path()));
+                let there: HashSet<&str> = there.iter().map(|d| d.file_path()).collect();
+                goes &= self.deletes.iter().all(|d| there.contains(d.file_path()));
             }
             if !goes {
                 return Err(changed("the files that the rows are in"));
@@ -192,18 +218,15 @@ fn listed(files: &[FileScanTask]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Every delete file that a branch has, by its path.
-async fn delete_files(
-    table: &Table,
-    branch: &Option<String>,
-) -> iceberg::Result<HashMap<String, DataFile>> {
+/// Every delete file that a branch has.
+async fn delete_files(table: &Table, branch: &Option<String>) -> iceberg::Result<Vec<DataFile>> {
     let metadata = table.metadata();
     let snapshot = head(metadata, branch).and_then(|id| metadata.snapshot_by_id(id));
     let Some(snapshot) = snapshot else {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     };
     let list = table.manifest_list_reader(snapshot).load().await?;
-    let mut files = HashMap::new();
+    let mut files = Vec::new();
     for manifest in list.entries() {
         if manifest.content != ManifestContentType::Deletes {
             continue;
@@ -211,15 +234,15 @@ async fn delete_files(
         let manifest = table.manifest_reader().read(manifest).await?;
         for entry in manifest.entries() {
             if entry.status() != ManifestStatus::Deleted {
-                let file = entry.data_file();
-                files.insert(file.file_path().to_string(), file.clone());
+                files.push(entry.data_file().clone());
             }
         }
     }
     Ok(files)
 }
 
-/// The delete files of a branch that apply to nothing once these data files are `removed`.
+/// The delete files of a branch that apply to nothing once these data files are `removed`. One
+/// that holds several deletion vectors is there once for each, if none of them does.
 pub async fn idle_deletes(
     table: &Table,
     branch: &Option<String>,
@@ -228,9 +251,8 @@ pub async fn idle_deletes(
     let mut deletes = delete_files(table, branch).await?;
     if !deletes.is_empty() {
         let needed = needed(table, branch, removed).await?;
-        deletes.retain(|path, _| !needed.contains(path));
+        deletes.retain(|delete| !needed.contains(delete.file_path()));
     }
-    let mut deletes: Vec<DataFile> = deletes.into_values().collect();
     deletes.sort_by(|a, b| a.file_path().cmp(b.file_path()));
     Ok(deletes)
 }
@@ -522,10 +544,10 @@ impl<'a> Rewrite<'a> {
     }
 
     /// Take all files of the scope out for `new` ones that have the same rows, and commit that.
-    /// Delete files go that then apply to nothing. Returns how many of those there were.
+    /// Delete files go that then apply to nothing.
     ///
     /// The files that were written are removed again if this fails.
-    pub fn commit_same_rows(mut self, new: Vec<DataFile>) -> RResult<(ExternalPtr<RTable>, usize)> {
+    pub fn commit_same_rows(mut self, new: Vec<DataFile>) -> RResult<ExternalPtr<RTable>> {
         self.base.same_rows = true;
         let written = self.written.clone();
         let paths = self
@@ -534,8 +556,7 @@ impl<'a> Rewrite<'a> {
             .map(|file| file.data_file_path().to_string());
         self.base.removed = paths.collect();
         let removed = self.removed_files().map_err(|e| written.remove(e))?;
-        let deletes = self.base.deletes.len();
-        Ok((self.swap(removed, new, None)?, deletes))
+        self.swap(removed, new, None)
     }
 
     /// What goes from each file if every row of the scope does.
@@ -587,7 +608,13 @@ impl<'a> Rewrite<'a> {
         new: Vec<DataFile>,
         joining: Option<&Joining>,
     ) -> RResult<ExternalPtr<RTable>> {
-        let (deletes, same_rows) = (self.base.deletes.clone(), self.base.same_rows);
+        let same_rows = self.base.same_rows;
+        let mut deletes = self.base.deletes.clone();
+        // The deletion vector of a data file goes with it, and cannot be named beside it.
+        deletes.retain(|delete| {
+            let of = delete.referenced_data_file();
+            !(is_vector(delete) && of.is_some_and(|of| self.base.removed.contains(&of)))
+        });
         let base = Arc::new(self.base);
         let branch = self.settings.branch.clone();
         commit(self.tbl, self.what, Some(&self.written), |tx| {
@@ -655,7 +682,7 @@ impl<'a> Rewrite<'a> {
             reader: self.reader.clone(),
             output: Output::new(
                 &self.tbl.table,
-                metadata.current_schema().clone(),
+                with_row_ids(metadata, metadata.current_schema())?,
                 self.settings,
                 &self.written,
             )?,
@@ -687,7 +714,9 @@ impl<'a> Rewrite<'a> {
         } else {
             let mut deletes: HashMap<&str, &FileScanTaskDeleteFile> = HashMap::new();
             for delete in files.iter().flat_map(|file| file.deletes()) {
-                deletes.insert(delete.file_path(), delete);
+                if delete.file_format() != DataFileFormat::Puffin {
+                    deletes.insert(delete.file_path(), delete);
+                }
             }
             if !deletes.is_empty() {
                 let needed = block_on(needed(table, branch, removed));
@@ -741,15 +770,6 @@ fn built(file: &DataFileBuilder) -> iceberg::Result<DataFile> {
 
 /// Refuse a table whose rows cannot be changed, before anything is written.
 pub fn check_rewritable(tbl: &RTable, settings: &Settings, what: &str) -> RResult<()> {
-    if tbl.metadata().format_version() >= FormatVersion::V3 {
-        return Err(RError::new(format!(
-            "cannot {what} {:?}: it has format version 3, where each row keeps an id of its own \
-             when its file is written again, and icebergr does not write these ids yet.\n\
-             Rows can be appended to it.",
-            tbl.table.identifier().name()
-        ))
-        .with_kind(Kind::Unsupported));
-    }
     tbl.check_unrestricted()?;
     check_writable(tbl, settings, what)
 }

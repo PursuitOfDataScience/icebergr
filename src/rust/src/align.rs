@@ -26,10 +26,11 @@ use arrow_array::{
 use arrow_cast::display::{ArrayFormatter, FormatOptions};
 use arrow_cast::{CastOptions, cast, cast_with_options};
 use arrow_schema::{ArrowError, DataType, Field, Schema as ArrowSchema, SchemaRef, TimeUnit};
-use iceberg::arrow::schema_to_arrow_schema;
-use iceberg::spec::{PrimitiveType, SchemaRef as IcebergSchemaRef, Type};
+use iceberg::arrow::{create_primitive_array_repeated, schema_to_arrow_schema};
+use iceberg::spec::{Literal, NestedField, PrimitiveType, SchemaRef as IcebergSchemaRef, Type};
 
 use crate::errors::{RError, RResult, ctx};
+use crate::variant::{from_arrow, from_json};
 
 /// Rebuilds batches under a table's schema.
 pub struct Aligner {
@@ -57,6 +58,8 @@ struct Misfit {
 }
 
 type Fitted<T> = std::result::Result<T, Misfit>;
+
+const IN_UTF8: &str = "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\").";
 
 const ROUND_FIRST: &str = "Round or convert the values first, or give `cast = \"lossy\"` to have \
      what does not fit cut off.";
@@ -160,6 +163,15 @@ impl Kind {
     }
 }
 
+fn hinted(said: String, hint: String) -> RError {
+    let error = RError::new(said);
+    if hint.is_empty() {
+        error
+    } else {
+        error.with_line(hint)
+    }
+}
+
 impl Aligner {
     pub fn new(schema: IcebergSchemaRef, lossy: bool, from_r: bool) -> RResult<Self> {
         let target = schema_to_arrow_schema(&schema)
@@ -220,9 +232,11 @@ impl Aligner {
         }
 
         // Every column has to be present, because guessing that an absent one
-        // meant NA turns a mistyped name into a silent column of nulls.
-        for field in self.target.fields().iter().filter(|_| all) {
-            if incoming.index_of(field.name()).is_err() {
+        // meant NA turns a mistyped name into a silent column of nulls. For one with a
+        // default the table says what it means.
+        let types = self.schema.as_struct().fields();
+        for (field, ty) in self.target.fields().iter().zip(types).filter(|_| all) {
+            if incoming.index_of(field.name()).is_err() && ty.write_default.is_none() {
                 return Err(RError::new(format!(
                     "the data is missing column {:?}, which the table has.\n\
                      Every column of the table must appear in the data; supply it as \
@@ -240,9 +254,14 @@ impl Aligner {
         let types = self.schema.as_struct().fields();
         let mut columns = Vec::with_capacity(types.len());
         for (field, ty) in self.target.fields().iter().zip(types) {
-            let index = incoming.index_of(field.name()).map_err(|_| {
-                RError::new(format!("the data is missing column {:?}", field.name()))
-            })?;
+            let Ok(index) = incoming.index_of(field.name()) else {
+                let rows = batch.num_rows();
+                let default = default_column(ty, field.data_type(), rows)?;
+                columns.push(default.ok_or_else(|| {
+                    RError::new(format!("the data is missing column {:?}", field.name()))
+                })?);
+                continue;
+            };
             let column = self
                 .fit(batch.column(index), field, &ty.field_type, field.name())
                 .and_then(|column| required(column, field, |_| true, field.name()))
@@ -254,17 +273,22 @@ impl Aligner {
             .map_err(|e| ctx("the data does not fit the table schema", e))
     }
 
+    /// A single value as what the only column of this table holds.
+    pub fn align_default(&self, value: &ArrayRef) -> RResult<ArrayRef> {
+        let (field, ty) = (self.target.field(0), &self.schema.as_struct().fields()[0]);
+        self.fit(value, field, &ty.field_type, field.name())
+            .map_err(|e| {
+                let said = format!("cannot set this default: column {:?} {}.", e.path, e.what);
+                hinted(said, e.hint)
+            })
+    }
+
     fn refuse(&self, e: Misfit) -> RError {
         let at = e
             .row
             .map(|row| format!(" (row {})", self.rows + row + 1))
             .unwrap_or_default();
-        let error = RError::new(format!("column {:?} {}{at}.", e.path, e.what));
-        if e.hint.is_empty() {
-            error
-        } else {
-            error.with_line(e.hint)
-        }
+        hinted(format!("column {:?} {}{at}.", e.path, e.what), e.hint)
     }
 
     /// One column, or one field at any depth, as the table's type.
@@ -357,6 +381,43 @@ impl Aligner {
                     .map(|a| Arc::new(a) as ArrayRef)
                     .map_err(|e| unreadable(path, e))
             }
+            (_, Type::Variant(_)) => match source {
+                Kind::Text => {
+                    let text = cast(from, &DataType::Utf8).map_err(|e| unreadable(path, e))?;
+                    in_utf8(&text, path)?;
+                    from_json(&text, to).map_err(|(row, said)| Misfit {
+                        path: path.to_string(),
+                        row: Some(row),
+                        hint: if said.starts_with("is not JSON") {
+                            "A variant is JSON text in R, as jsonlite::toJSON(x, auto_unbox = \
+                             TRUE) writes it. Text is JSON in double quotation marks."
+                                .to_string()
+                        } else {
+                            String::new()
+                        },
+                        what: format!("holds {}, which {said}", show(&text, row)),
+                    })
+                }
+                // As Arrow has it, from somewhere else than a data frame.
+                Kind::Struct if from.as_struct().column_by_name("metadata").is_some() => {
+                    from_arrow(from, to).map_err(|(row, said)| Misfit {
+                        path: path.to_string(),
+                        row: Some(row),
+                        what: format!("holds what is not a variant: {said}"),
+                        hint: String::new(),
+                    })
+                }
+                _ => Err(Misfit {
+                    what: format!(
+                        "holds variants in the table and {} in the data",
+                        source.words(from.data_type())
+                    ),
+                    hint: "A variant is JSON text in R, as jsonlite::toJSON(x, auto_unbox = TRUE) \
+                           writes it."
+                        .to_string(),
+                    ..unlike()
+                }),
+            },
             (_, Type::Primitive(PrimitiveType::Uuid)) if source == Kind::Text => {
                 strings_to_uuid(from).map_err(|row| cannot_hold(from, row, "uuid", path))
             }
@@ -400,15 +461,7 @@ impl Aligner {
                 }
             })?
         };
-        if let Some(row) = fits.as_string_opt::<i32>().and_then(not_utf8) {
-            return Err(Misfit {
-                path: path.to_string(),
-                row: Some(row),
-                what: "holds text that is not UTF-8".to_string(),
-                hint: "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\")."
-                    .to_string(),
-            });
-        }
+        in_utf8(&fits, path)?;
         if !self.lossy && from.data_type() != to {
             let row = altered(from, &fits).map_err(|e| unreadable(path, e))?;
             if let Some(row) = row {
@@ -420,6 +473,26 @@ impl Aligner {
         }
         Ok(fits)
     }
+}
+
+/// So many rows of a column that nobody gave a value for: what the table says that it is then,
+/// or `None` if it does not say.
+pub fn default_column(
+    column: &NestedField,
+    data_type: &DataType,
+    rows: usize,
+) -> RResult<Option<ArrayRef>> {
+    let Some(Literal::Primitive(value)) = &column.write_default else {
+        return Ok(None);
+    };
+    create_primitive_array_repeated(data_type, Some(value), rows)
+        .map(Some)
+        .map_err(|e| {
+            ctx(
+                &format!("could not use the default of {:?}", column.name),
+                e,
+            )
+        })
 }
 
 impl Misfit {
@@ -752,6 +825,19 @@ fn first_distinct(
 ) -> Result<Option<usize>, ArrowError> {
     let unlike = distinct(a, b)?;
     Ok((0..unlike.len()).find(|&i| unlike.value(i) && counts(i)))
+}
+
+/// Refuse a text column with other bytes than UTF-8.
+fn in_utf8(column: &ArrayRef, path: &str) -> Fitted<()> {
+    match column.as_string_opt::<i32>().and_then(not_utf8) {
+        None => Ok(()),
+        Some(row) => Err(Misfit {
+            path: path.to_string(),
+            row: Some(row),
+            what: "holds text that is not UTF-8".to_string(),
+            hint: IN_UTF8.to_string(),
+        }),
+    }
 }
 
 /// The first row of a text column whose bytes are not UTF-8.

@@ -11,7 +11,7 @@ use extendr_api::prelude::*;
 use iceberg::spec::{FormatVersion, NestedFieldRef, TableMetadata};
 use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
 
-use crate::arrow_bridge::import_schema;
+use crate::arrow_bridge::{import_reader, import_schema};
 use crate::commit::{commit, same_table};
 use crate::errors::{Kind, RResult, ctx};
 use crate::evolve::{ColumnChanges, PartitionChanges, evolve_partitions, evolve_schema};
@@ -86,15 +86,21 @@ pub fn new_columns(
     Ok(schema.as_struct().fields().to_vec())
 }
 
-/// Add, drop, rename, widen, document, relax and move columns in one commit.
+/// Add, drop, rename, widen, document, relax and move columns in one commit. The stream at
+/// `defaults_addr` is of one row, with what columns hold where nobody says.
 #[extendr]
 fn rs_update_schema(
     tbl: ExternalPtr<RTable>,
     add_schema_addr: Nullable<String>,
     overrides_json: &str,
     changes_json: &str,
+    defaults_addr: Nullable<String>,
 ) -> RResult<ExternalPtr<RTable>> {
-    let changes: ColumnChanges = parse_json(changes_json, "changes to the columns")?;
+    let mut changes: ColumnChanges = parse_json(changes_json, "changes to the columns")?;
+    if let NotNull(addr) = defaults_addr {
+        let row = import_reader(&addr)?.next().transpose();
+        changes.defaults = row.map_err(|e| ctx("could not read the defaults", e))?;
+    }
     let add = match add_schema_addr {
         NotNull(addr) => new_columns(&addr, overrides_json, tbl.metadata().format_version())?,
         Null => Vec::new(),

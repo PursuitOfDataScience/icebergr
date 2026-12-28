@@ -49,7 +49,8 @@ every engine can read the file as part of the table:
 \itemize{
 \item Its columns have the names that they have in the table, and the same types. An integer
 column of the file may be \code{long} in the table, a \code{float} one \code{double}, and a decimal may
-have more digits there. A column that the file lacks is \code{NA} in its rows.
+have more digits there. A column that the file lacks is \code{NA} in its rows, or has the
+default that it has in the table.
 \item Its times are in microseconds, as \code{arrow::write_parquet()} has them for a \code{POSIXct}.
 \item All of its rows are in one partition, if the table has any. The smallest and largest values
 that the file records tell which. A column that stands only in the names of the directories,

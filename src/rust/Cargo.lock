@@ -2056,7 +2056,7 @@ dependencies = [
 [[package]]
 name = "iceberg"
 version = "0.10.1"
-source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=9d1e6e2889467c578e42c611e6922178d116ef21#9d1e6e2889467c578e42c611e6922178d116ef21"
+source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=7e035cce60f8dd0fd48489bc16defc73cb976403#7e035cce60f8dd0fd48489bc16defc73cb976403"
 dependencies = [
  "aes-gcm",
  "ahash",
@@ -2118,7 +2118,7 @@ dependencies = [
 [[package]]
 name = "iceberg-catalog-glue"
 version = "0.10.1"
-source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=9d1e6e2889467c578e42c611e6922178d116ef21#9d1e6e2889467c578e42c611e6922178d116ef21"
+source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=7e035cce60f8dd0fd48489bc16defc73cb976403#7e035cce60f8dd0fd48489bc16defc73cb976403"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2134,7 +2134,7 @@ dependencies = [
 [[package]]
 name = "iceberg-catalog-rest"
 version = "0.10.1"
-source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=9d1e6e2889467c578e42c611e6922178d116ef21#9d1e6e2889467c578e42c611e6922178d116ef21"
+source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=7e035cce60f8dd0fd48489bc16defc73cb976403#7e035cce60f8dd0fd48489bc16defc73cb976403"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2158,7 +2158,7 @@ dependencies = [
 [[package]]
 name = "iceberg-property-macro"
 version = "0.10.1"
-source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=9d1e6e2889467c578e42c611e6922178d116ef21#9d1e6e2889467c578e42c611e6922178d116ef21"
+source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=7e035cce60f8dd0fd48489bc16defc73cb976403#7e035cce60f8dd0fd48489bc16defc73cb976403"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2168,7 +2168,7 @@ dependencies = [
 [[package]]
 name = "iceberg-storage-opendal"
 version = "0.10.1"
-source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=9d1e6e2889467c578e42c611e6922178d116ef21#9d1e6e2889467c578e42c611e6922178d116ef21"
+source = "git+https://github.com/PursuitOfDataScience/iceberg-rust?rev=7e035cce60f8dd0fd48489bc16defc73cb976403#7e035cce60f8dd0fd48489bc16defc73cb976403"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2208,6 +2208,9 @@ dependencies = [
  "iceberg-storage-opendal",
  "opendal",
  "parquet",
+ "parquet-variant",
+ "parquet-variant-compute",
+ "parquet-variant-json",
  "reqsign-aws-v4",
  "reqsign-core",
  "reqsign-file-read-tokio",

@@ -237,7 +237,9 @@ icebergr_properties <- function(tbl) {
 #'
 #' @return A tibble with one row per top-level field: `field_id`, `name`,
 #'   `type` (the Iceberg type), `required`, `identifier` (whether it is one of the
-#'   columns that identify a row) and `doc`.
+#'   columns that identify a row), `doc`, `initial_default` and `write_default`. The last two are
+#'   what the column holds in rows from before it was added, and in rows of data without the
+#'   column, as text, or `NA` for no default.
 #'
 #' @details
 #' Iceberg records a schema per snapshot, so a table whose columns were changed, by
@@ -266,7 +268,9 @@ icebergr_schema <- function(tbl, snapshot_id = NULL) {
     type = raw$field_type,
     required = raw$required,
     identifier = raw$identifier,
-    doc = raw$doc
+    doc = raw$doc,
+    initial_default = raw$initial_default,
+    write_default = raw$write_default
   )
 }
 

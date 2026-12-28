@@ -62,9 +62,20 @@ as_engine_text <- function(x) {
   out
 }
 
+# The rows of a table, and in format version 3 also the number that each of them has and
+# that of the commit which wrote it last, for expect_engines_agree().
+with_row_numbers <- function(tbl) {
+  columns <- icebergr_schema(tbl)$name
+  if (summary(tbl)$format_version > 2L) {
+    columns <- c(columns, "_row_id", "_last_updated_sequence_number")
+  }
+  icebergr_collect(icebergr_scan(tbl, select = columns), decimal = "character")
+}
+
 # Every engine must see exactly `tables`, a list of data frames named by table, in
 # the directory catalog at `warehouse`. `skip` names the engines, table by table,
-# that cannot read what a table holds. The checksums of citations are worked out again too.
+# that cannot read what a table holds, beside those that do not know a type yet.
+# The checksums of citations are worked out again too.
 expect_engines_agree <- function(warehouse, tables, skip = list()) {
   python <- Sys.getenv("ICEBERGR_TEST_PYTHON")
   testthat::skip_if(!nzchar(python), "ICEBERGR_TEST_PYTHON names no Python")
@@ -74,15 +85,23 @@ expect_engines_agree <- function(warehouse, tables, skip = list()) {
   array <- function(x) paste0("[", paste(x, collapse = ","), "]")
   value <- function(x) ifelse(is.na(x), "null", json_string(x))
   catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  new_types <- list(
+    variant = c("PyIceberg", "Spark"), geometry = c("PyIceberg", "Spark"),
+    geography = c("PyIceberg", "Spark", "DuckDB")
+  )
   want <- vapply(names(tables), function(name) {
     data <- tables[[name]]
+    tbl <- icebergr_table(catalog, name)
+    schema <- icebergr_schema(tbl)
+    cannot <- unlist(new_types[sub("[(].*$", "", schema$type)])
     cells <- lapply(data, function(x) value(as_engine_text(x)))
     rows <- if (nrow(data)) do.call(paste, c(unname(cells), sep = ","))
     paste0(
       json_string(name), ":{\"columns\":", array(json_string(names(data))),
       ",\"rows\":", array(sprintf("[%s]", rows)),
-      ",\"checksum\":", value(rows_checksum(as_lazy_scan(icebergr_table(catalog, name)))$checksum),
-      ",\"skip\":", array(json_string(as.character(skip[[name]]))), "}"
+      ",\"variants\":", array(json_string(schema$name[schema$type == "variant"])),
+      ",\"checksum\":", value(rows_checksum(as_lazy_scan(tbl))$checksum),
+      ",\"skip\":", array(json_string(as.character(c(skip[[name]], cannot)))), "}"
     )
   }, "")
   file <- withr::local_tempfile(fileext = ".json")

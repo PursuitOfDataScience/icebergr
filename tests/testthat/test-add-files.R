@@ -64,6 +64,72 @@ test_that("the rows of a file are the table's, whatever types they have", {
   expect_equal(icebergr_count(tbl), 0)
 })
 
+test_that("variants and places are the table's as well", {
+  skip_if_not_installed("blob")
+  data <- tibble::tibble(id = 1L, v = "1", place = blob::blob(as.raw(1)))
+  made <- function(v = "variant", place = "geometry", env = parent.frame()) {
+    local_table(data, types = c(v = v, place = place), format_version = 3, env = env)
+  }
+  # DuckDB has put parts of the variants into columns of their own.
+  file <- foreign_file("variants")
+  tbl <- add(made(), file)
+  got <- rows(tbl)
+  expect_equal(got$v, c('{"a":1,"b":"x","c":[1,2]}', '{"a":"two","b":"y"}', NA, '"text"'))
+  wkb <- function(x, y) c(as.raw(c(1, 1, 0, 0, 0)), writeBin(c(x, y), raw(), endian = "little"))
+  expect_equal(lapply(got$place, identity), list(wkb(1, 2), wkb(2, 2), wkb(3, 2), NULL))
+  stats <- icebergr_files(tbl)$column_stats[[1]]
+  expect_equal(stats$column, names(data))
+  expect_equal(stats$value_count, c(4, 4, 4))
+  expect_equal(stats$null_count, c(0, 1, 1))
+  expect_equal(is.na(stats$upper_bound), c(FALSE, TRUE, FALSE))
+  expect_equal(nrow(icebergr_check(tbl)), 0)
+  expect_equal(rows(icebergr_scan(tbl, filter = is.na(place)))$id, 4L)
+
+  # The rows are like any others.
+  tbl <- suppressMessages(icebergr_delete(tbl, id == 1))
+  expect_equal(rows(tbl)$v, got$v[-1])
+  expect_equal(rows(suppressMessages(icebergr_append(tbl, tibble::as_tibble(got[1, ]))))$v, got$v)
+
+  refused <- function(tbl, why, instead) {
+    error <- expect_error(add(tbl, file), why, fixed = TRUE)
+    expect_match(conditionMessage(error), instead, fixed = TRUE)
+  }
+  append <- "icebergr_append() takes the rows"
+  refused(made(v = "string"), "\"v\" is variant, and the table's is string", append)
+  refused(made(place = "binary"), "\"place\" is geometry(OGC:CRS84), and the table's is binary", append)
+  refused(made(place = "geometry(srid:3857)"), "geometry(OGC:CRS84), and the table's is geometry(srid:3857)", append)
+  refused(made(place = "geography"), "geometry(OGC:CRS84), and the table's is geography(OGC:CRS84, spherical)", append)
+  refused(made(v = "unknown"), "\"v\" is variant, and the table's is unknown", "icebergr_update_schema() gives it a type")
+  st <- tibble::tibble(id = 1L, v = data.frame(metadata = 1), place = data$place)
+  refused(
+    local_table(st, types = c(place = "geometry"), format_version = 3), "\"v\" is variant, and the table's is struct", append
+  )
+  expect_error(add(local_table(data["id"]), file), "columns that the table does not have: \"v\", \"place\"", fixed = TRUE)
+})
+
+test_that("a variant in another column is told from what it is in", {
+  data <- tibble::tibble(
+    id = 1:2, st = tibble::tibble(v = c('{"a":1}', NA)), v = c("2", "[3]"),
+    more = tibble::tibble(v = c("true", "4"), n = 1:2), many = list(c("1", '"x"'), NULL)
+  )
+  types <- c(st.v = "variant", v = "variant", more.v = "variant", many.element = "variant")
+  from <- icebergr_append(local_table(data, types = types, format_version = 3), data)
+  file <- withr::local_tempfile(fileext = ".parquet")
+  file.copy(icebergr_files(from)$file_path, file)
+  tbl <- add(local_table(data, types = types, format_version = 3), file)
+  expect_equal(rows(tbl), rows(from))
+  expect_equal(nrow(icebergr_check(tbl)), 0)
+
+  refused <- function(data, types, why) {
+    expect_error(add(local_table(data, types = types, format_version = 3), file), why, fixed = TRUE)
+  }
+  flat <- data
+  flat$st <- "1"
+  refused(flat, c(st = "variant", types[-1]), "\"st\" is struct, and the table's is variant")
+  refused(data, types[-1], "\"st.v\" is variant, and the table's is string")
+  refused(data, types[-4], "\"many.element\" is variant, and the table's is string")
+})
+
 test_that("a filter finds the rows of a file that was added", {
   tbl <- add(local_table(data.frame(id = 1L, name = "", x = 1)), foreign_file("groups"))
   data <- data.frame(

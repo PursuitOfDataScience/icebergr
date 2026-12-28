@@ -13,7 +13,7 @@ appended <- function(data, rows = 1L, version = 2, ...) {
 
 test_that("rows come back in the order in which they were appended", {
   data <- data.frame(id = 1:40, side = rep(c("b", "a"), 20))
-  for (version in 1:2) {
+  for (version in 1:3) {
     tbl <- appended(data, version = version)
     expect_equal(icebergr_collect(tbl), data, ignore_attr = TRUE)
     expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl))), 40)

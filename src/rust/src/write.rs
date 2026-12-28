@@ -54,6 +54,7 @@ use crate::refs::writable_branch;
 use crate::runtime::{block_on, check_interrupt};
 use crate::sort::sort_batch;
 use crate::storage::{Backend, backend_for};
+use crate::stored::Stored;
 use crate::table::RTable;
 
 /// Whether iceberg-rust will be able to derive the *next* metadata file name from
@@ -282,6 +283,7 @@ type DataWriterBuilder =
 #[derive(Clone)]
 pub struct Output {
     schema: SchemaRef,
+    stored: Stored,
     parquet: ParquetWriterBuilder,
     target_file_size: usize,
     file_io: FileIO,
@@ -298,9 +300,12 @@ impl Output {
         written: &Written,
     ) -> RResult<Self> {
         let metadata = table.metadata();
+        let stored = Stored::new(&schema)?;
+        let compression = settings.compression.clone();
         Ok(Self {
-            parquet: parquet_writer(metadata, schema.clone(), settings.compression.clone())?,
+            parquet: parquet_writer(metadata, stored.schema().clone(), compression)?,
             schema,
+            stored,
             target_file_size: metadata
                 .table_properties()
                 .write_target_file_size_bytes()
@@ -354,7 +359,10 @@ impl Output {
         // commit is refused.
         let key = (spec.spec_id() != 0 || !spec.fields().is_empty())
             .then(|| PartitionKey::new(spec.clone(), self.schema.clone(), values));
-        Ok(Sink::One(self.builder(order)?.build(key).await?))
+        Ok(Sink {
+            files: Files::One(self.builder(order)?.build(key).await?),
+            stored: self.stored.clone(),
+        })
     }
 
     /// Files for the rows of a file that is under `spec` with these `values`: they stay in their
@@ -394,18 +402,27 @@ impl Output {
             self.schema.clone(),
             spec.clone(),
         )?;
-        Ok(Sink::Each {
-            splitter,
-            writer: FanoutWriter::new(self.builder(order)?),
-            open: HashSet::new(),
-            limit,
+        Ok(Sink {
+            files: Files::Each {
+                splitter,
+                writer: FanoutWriter::new(self.builder(order)?),
+                open: HashSet::new(),
+                limit,
+            },
+            stored: self.stored.clone(),
         })
     }
 }
 
-/// The data files that rows go into: those of one partition, or of each that turns up.
+/// The data files that rows go into.
+pub struct Sink {
+    files: Files,
+    stored: Stored,
+}
+
+/// Those of one partition, or of each that turns up.
 #[allow(clippy::large_enum_variant)]
-pub enum Sink {
+enum Files {
     One(<DataWriterBuilder as IcebergWriterBuilder>::R),
     Each {
         splitter: RecordBatchPartitionSplitter,
@@ -425,13 +442,19 @@ impl Sink {
     /// groups are sized by the writer rather than by the calls it receives, so the files come
     /// out the same.
     pub fn pieces(&mut self, batch: &RecordBatch) -> RResult<Vec<Piece>> {
-        let Sink::Each {
+        let Self { files, stored } = self;
+        let part_of = |rows: RecordBatch| {
+            let part = stored.part_of(rows);
+            part.map_err(|e| ctx("could not write the data files", e))
+        };
+        let Files::Each {
             splitter,
             open,
             limit,
             ..
-        } = self
+        } = files
         else {
+            let batch = part_of(batch.clone())?;
             let starts = (0..batch.num_rows()).step_by(WRITE_SLICE_ROWS);
             return Ok(starts
                 .map(|start| {
@@ -453,15 +476,18 @@ impl Sink {
                  `max_partitions` if that many partitions is intended."
             )));
         }
-        Ok(parts.into_iter().map(|(k, rows)| (Some(k), rows)).collect())
+        let parts = parts.into_iter();
+        parts
+            .map(|(k, rows)| Ok((Some(k), part_of(rows)?)))
+            .collect()
     }
 
     pub async fn write(&mut self, (key, rows): Piece) -> iceberg::Result<()> {
         progress::rows_written(rows.num_rows());
-        match (self, key) {
-            (Sink::Each { writer, .. }, Some(key)) => writer.write(key, rows).await,
-            (Sink::One(writer), _) => writer.write(rows).await,
-            (Sink::Each { .. }, None) => Err(iceberg::Error::new(
+        match (&mut self.files, key) {
+            (Files::Each { writer, .. }, Some(key)) => writer.write(key, rows).await,
+            (Files::One(writer), _) => writer.write(rows).await,
+            (Files::Each { .. }, None) => Err(iceberg::Error::new(
                 iceberg::ErrorKind::Unexpected,
                 "internal error: rows without a partition",
             )),
@@ -469,9 +495,9 @@ impl Sink {
     }
 
     pub async fn close(self) -> iceberg::Result<Vec<DataFile>> {
-        match self {
-            Sink::One(mut writer) => writer.close().await,
-            Sink::Each { writer, .. } => writer.close().await,
+        match self.files {
+            Files::One(mut writer) => writer.close().await,
+            Files::Each { writer, .. } => writer.close().await,
         }
     }
 }

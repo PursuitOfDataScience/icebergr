@@ -36,8 +36,10 @@ mod runtime;
 mod scan;
 mod sort;
 mod storage;
+mod stored;
 mod table;
 mod upsert;
+mod variant;
 mod write;
 
 use extendr_api::prelude::*;

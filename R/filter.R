@@ -537,7 +537,7 @@ asked_column <- function(x, what, of, env, among = NULL) {
   if (!is.null(among) && !is.na(column$type) && !grepl(among, column$type, perl = TRUE)) {
     unsupported_filter(
       paste0(
-        "Iceberg has no ", what, " for a column of type ", column$type, ", which ",
+        "Iceberg has no ", sub("^a ", "", what), " for a column of type ", column$type, ", which ",
         encodeString(column$col, quote = "`"), " is"
       ),
       of

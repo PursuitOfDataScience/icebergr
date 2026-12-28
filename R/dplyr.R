@@ -23,6 +23,10 @@
 #' `tbl |> rename(when = recorded_at) |> filter(when > start)` finds its files as well as the
 #' table's own names would.
 #'
+#' Iceberg's metadata columns, which [icebergr_scan()] lists, are not the table's, so
+#' `everything()` does not bring them. A verb that names one gets it: ``select(tbl, id, `_file`)``,
+#' or ``count(tbl, `_file`)`` for the rows in each file.
+#'
 #' @section Verbs that read what they need:
 #' `count()`, `tally()`, `distinct()` and `pull()` return their result at once. They read the
 #' columns that they are about, and no others. A `count()` of all rows reads nothing.
@@ -126,13 +130,55 @@ dplyr_collect <- function(x, ...) icebergr_collect(x, ...)
 #' @noRd
 dplyr_select <- function(.data, ...) {
   scan <- as_lazy_scan(.data)
+  call <- rlang::current_env()
   # Without rows, but with the classes that the columns are collected as: where() asks
   # for those, and given logicals throughout it chose the wrong columns.
-  chosen <- tidyselect::eval_select(rlang::expr(c(...)), data = scan_prototype(scan))
+  choose <- function(scan) {
+    tidyselect::eval_select(rlang::expr(c(...)), data = scan_prototype(scan), error_call = call)
+  }
+  scan <- with_asked_metadata(scan, choose)
+  chosen <- choose(scan)
   if (!length(chosen)) {
     abort("`select()` chose no columns, and Iceberg cannot read zero columns.")
   }
   new_scan(choose_columns(scan, chosen, names(chosen)))
+}
+
+#' The scan with those of `named` too that are Iceberg's metadata columns
+#'
+#' They are not the table's, so `everything()` does not bring them.
+#' @noRd
+with_metadata <- function(scan, named) {
+  columns <- scan_columns(scan)
+  more <- setdiff(intersect(named, metadata_columns), c(columns$real, columns$name))
+  if (length(more)) {
+    scan$select <- c(columns$real, more)
+    if (!is.null(scan$names)) scan$names <- c(scan$names, more)
+  }
+  scan
+}
+
+#' The scan with the metadata columns that `choose()`, which chooses columns of a scan, asks for
+#' @noRd
+with_asked_metadata <- function(scan, choose) {
+  repeat {
+    lacks <- tryCatch(
+      {
+        choose(scan)
+        NULL
+      },
+      error = function(e) {
+        # all_of() has an error of its own around the one that says which.
+        while (!is.null(e) && !inherits(e, "vctrs_error_subscript_oob")) e <- e$parent
+        e$i
+      }
+    )
+    more <- with_metadata(scan, lacks)
+    if (identical(more$select, scan$select)) {
+      return(scan)
+    }
+    scan <- more
+  }
 }
 
 #' @noRd
@@ -195,12 +241,19 @@ refuse_groups <- function(by, verb, arg, call = rlang::caller_env()) {
 #' @noRd
 dplyr_pull <- function(.data, var = -1, name = NULL, ...) {
   scan <- as_lazy_scan(.data)
-  vars <- scan_vars(scan)
-  col <- tidyselect::vars_pull(vars, !!rlang::enquo(var))
+  call <- rlang::current_env()
+  find <- function(which) {
+    # A bare name is only looked up: the error does not say which one is missing.
+    if (rlang::quo_is_symbol(which)) scan <<- with_metadata(scan, rlang::as_name(which))
+    choose <- function(scan) tidyselect::vars_pull(scan_vars(scan), !!which, error_call = call)
+    scan <<- with_asked_metadata(scan, choose)
+    choose(scan)
+  }
+  col <- find(rlang::enquo(var))
   name <- rlang::enquo(name)
-  name <- if (!rlang::quo_is_null(name)) tidyselect::vars_pull(vars, !!name)
+  name <- if (!rlang::quo_is_null(name)) find(name)
   # Both in one read: the rows of two can come in different orders.
-  scan <- choose_columns(scan, match(unique(c(col, name)), vars))
+  scan <- choose_columns(scan, match(unique(c(col, name)), scan_vars(scan)))
   data <- icebergr_collect(new_scan(scan))
   out <- data[[col]]
   if (!is.null(name)) names(out) <- data[[name]]
@@ -243,8 +296,7 @@ choosing_functions <- c("across", "c_across", "cur_data", "cur_data_all", "if_al
 #' The scan with only the columns that some expressions read
 #' @noRd
 read_by <- function(scan, expressions, verb, call = rlang::caller_env()) {
-  vars <- scan_vars(scan)
-  of <- filter_columns(vars)
+  of <- filter_columns(union(scan_vars(scan), metadata_columns))
   chooses <- function(e) {
     is.call(e) && (called(e) %in% choosing_functions || any(vapply(as.list(e)[-1L], chooses, NA)))
   }
@@ -257,6 +309,8 @@ read_by <- function(scan, expressions, verb, call = rlang::caller_env()) {
     needed <- c(needed, if (is.symbol(e)) as.character(e) else value_columns(e, of, rlang::quo_get_env(quo)))
   }
   needed <- unique(needed)
+  scan <- with_metadata(scan, needed)
+  vars <- scan_vars(scan)
   at <- match(needed, vars)
   if (anyNA(at)) {
     abort(

@@ -6,7 +6,8 @@
 //! files to look in, of which only the columns of the key are read. The files that have such
 //! rows are read once more, to compare the other columns: a row that is already as the data
 //! has it is left alone, so the same upsert made twice changes nothing. A column that the data
-//! does not have keeps its value.
+//! does not have keeps its value, and so does the number that the row has from format version 3
+//! on.
 
 use std::collections::HashSet;
 use std::hash::{BuildHasher, RandomState};
@@ -30,16 +31,18 @@ use extendr_api::prelude::*;
 use futures::{FutureExt, TryStreamExt};
 use hashbrown::hash_table::{Entry, HashTable};
 use iceberg::expr::{Predicate, Reference};
+use iceberg::metadata_columns::RESERVED_FIELD_ID_LAST_UPDATED_SEQUENCE_NUMBER;
 use iceberg::scan::FileScanTask;
 use iceberg::spec::{Datum, PrimitiveType, Schema, SchemaRef, Type};
 use roaring::RoaringTreemap;
 
-use crate::align::{Aligner, show};
+use crate::align::{Aligner, default_column, show};
 use crate::commit::{Written, same_table};
 use crate::errors::{RError, RResult, ctx};
 use crate::predicate::between;
 use crate::rewrite::{
     Changed, FileReader, Goes, Rewrite, Scope, all_or_some, check_rewritable, with_places,
+    with_row_ids,
 };
 use crate::runtime::{Progress, run_all};
 use crate::table::{RTable, parse_json};
@@ -359,8 +362,11 @@ struct Compared {
 struct Complete {
     /// The table's columns, and those that the data brings.
     columns: ArrowSchemaRef,
-    /// What the table has in those that the data does not have. The first is a row of nulls,
-    /// for rows that are new.
+    /// The one of them that says which commit changed a row last. It is this one, which has no
+    /// number yet, and null says so.
+    changed: Option<usize>,
+    /// What the table has in those that the data does not have. The first is a row of what they
+    /// hold if nobody says, for rows that are new.
     pieces: Vec<RecordBatch>,
     /// The piece of each row of the data, and its row in that.
     at: Vec<Vec<(usize, usize)>>,
@@ -375,18 +381,26 @@ impl Complete {
         let failed = |e| ctx("could not put the rows together", e);
         let columns = iceberg::arrow::schema_to_arrow_schema(schema)
             .map_err(|e| ctx("could not put the rows together", e))?;
-        let fields = columns.fields().iter();
-        // Nullable here, since every column can be missing in this row.
-        let nulls = fields.filter(|field| batches[0].column_by_name(field.name()).is_none());
-        let nulls: Vec<_> = nulls
-            .map(|field| (field.name(), new_null_array(field.data_type(), 1), true))
-            .collect();
-        let nulls = if nulls.is_empty() {
+        let types = schema.as_struct().fields();
+        let changed = types
+            .iter()
+            .position(|column| column.id == RESERVED_FIELD_ID_LAST_UPDATED_SEQUENCE_NUMBER);
+        let fields = columns.fields().iter().zip(types);
+        let lacks = fields.filter(|(field, _)| batches[0].column_by_name(field.name()).is_none());
+        let unsaid: Vec<_> = lacks
+            .map(|(field, column)| {
+                let default = default_column(column, field.data_type(), 1)?;
+                let value = default.unwrap_or_else(|| new_null_array(field.data_type(), 1));
+                // Nullable here, since every column can be missing in this row.
+                Ok((field.name(), value, true))
+            })
+            .collect::<RResult<_>>()?;
+        let unsaid = if unsaid.is_empty() {
             RecordBatch::new_empty(ArrowSchema::empty().into())
         } else {
-            RecordBatch::try_from_iter_with_nullable(nulls).map_err(failed)?
+            RecordBatch::try_from_iter_with_nullable(unsaid).map_err(failed)?
         };
-        let mut pieces = vec![nulls];
+        let mut pieces = vec![unsaid];
         let mut at: Vec<_> = batches
             .iter()
             .map(|batch| vec![(0, 0); batch.num_rows()])
@@ -399,6 +413,7 @@ impl Complete {
         }
         Ok(Self {
             columns: columns.into(),
+            changed,
             pieces,
             at,
         })
@@ -412,9 +427,12 @@ impl Complete {
             .filter(|(written, _)| *written)
             .map(|(_, at)| *at)
             .collect();
-        let columns = self.columns.fields().iter().map(|field| {
+        let columns = self.columns.fields().iter().enumerate().map(|(i, field)| {
             if let Some(column) = given.column_by_name(field.name()) {
                 return Ok(column.clone());
+            }
+            if self.changed == Some(i) {
+                return Ok(new_null_array(field.data_type(), given.num_rows()));
             }
             let pieces: Option<Vec<_>> = self
                 .pieces
@@ -566,11 +584,15 @@ fn rs_table_upsert(
             "the data is missing column {name:?}, by which its rows are to be found in the table."
         )));
     }
-    // What the data does not say of a row: a column, and whether there has to be a value.
+    // What the data does not say of a row: a column, and whether a new row needs it to.
     let fields = joining.schema.as_struct().fields().iter();
     let lacking = fields.filter(|field| lacks(&field.name));
-    let lacking: Vec<_> = lacking.map(|f| (f.name.clone(), f.required)).collect();
-    let keyed = Arc::new(Keyed::new(batches, tbl.metadata().current_schema(), &by)?);
+    let lacking: Vec<_> = lacking
+        .map(|f| (f.name.clone(), f.required && f.write_default.is_none()))
+        .collect();
+    let metadata = tbl.metadata();
+    let own = with_row_ids(metadata, metadata.current_schema())?;
+    let keyed = Arc::new(Keyed::new(batches, &own, &by)?);
 
     let scope = Scope {
         filter: Some(keyed.filter()?),
@@ -648,7 +670,8 @@ fn rs_table_upsert(
             others.extend(compared.others);
         }
     }
-    let complete = Complete::new(&joining.schema, &keyed.batches, others)?;
+    let columns = with_row_ids(metadata, &joining.schema)?;
+    let complete = Complete::new(&columns, &keyed.batches, others)?;
     let goes = change.files.iter().zip(&found).map(|(file, rows)| {
         if !update {
             return Goes::Nothing;
@@ -667,7 +690,7 @@ fn rs_table_upsert(
         Has::Same => false,
         Has::One | Has::Several => update,
     };
-    let output = Output::new(&tbl.table, joining.schema.clone(), &settings, &written)?;
+    let output = Output::new(&tbl.table, columns, &settings, &written)?;
     let whole = keyed.batches.len() == 1;
     let rows = keyed.batches.iter().zip(&has).enumerate();
     let rows = rows.filter_map(|(b, (batch, has))| {

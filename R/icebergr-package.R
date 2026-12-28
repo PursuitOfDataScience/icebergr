@@ -16,7 +16,7 @@
 #' and projection pushdown, snapshot and branch time travel, Arrow streams out,
 #' partitioned appends, deletes, overwrites and upserts that honour the table's
 #' write properties, changes to a table's properties, columns, partitioning, sort
-#' order and format version, tags, branches and rollbacks, and upkeep:
+#' order and format version (1 to 3), tags, branches and rollbacks, and upkeep:
 #' compaction, snapshot expiry and the removal of files that nothing needs.
 #' [icebergr_spec_support()] reports the full matrix for your specific build.
 #'

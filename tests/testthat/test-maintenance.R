@@ -56,7 +56,7 @@ test_that("schema changes that cannot work are refused", {
   catalog <- local_directory_catalog()
   tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))
   expect_error(icebergr_update_schema(tbl, add = data.frame(id = 1L)), "already has")
-  expect_error(icebergr_update_schema(tbl, add = data.frame(x = 1L), types = c(x = "nope")), "not an Iceberg primitive type")
+  expect_error(icebergr_update_schema(tbl, add = data.frame(x = 1L), types = c(x = "nope")), "not an Iceberg type of single values")
   expect_error(icebergr_update_schema(tbl, drop = "nope"))
   expect_identical(icebergr_update_schema(tbl), tbl)
 })
@@ -119,8 +119,8 @@ test_that("a format version 1 table upgrades to 2 and stays readable", {
   expect_output(print(tbl), "format:   v2")
   expect_equal(nrow(icebergr_collect(tbl)), 2L)
   expect_identical(icebergr_upgrade_format(tbl, 2), tbl)
-  expect_error(icebergr_upgrade_format(tbl, 3), "must be 2")
-  expect_error(icebergr_create_table(catalog, "db.u", data.frame(id = 1L), format_version = 3), "1 or 2")
+  # Another is not made of a table by itself.
+  expect_equal(summary(icebergr_upgrade_format(tbl))$format_version, 2L)
 })
 
 test_that("sort orders are replaced, and data frames are written in that order", {

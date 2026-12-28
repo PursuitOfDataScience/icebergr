@@ -270,23 +270,6 @@ test_that("a stream cannot be written twice, so it is not retried", {
   expect_equal(in_order(suppressMessages(icebergr_overwrite(tbl, stream()))), sales[1, ])
 })
 
-test_that("a table of format version 3 is refused before anything is done", {
-  catalog <- local_catalog()
-  tbl <- icebergr_write(catalog, "db.t", sales)
-  file <- tbl$metadata_location
-  json <- sub('"format-version":2', '"format-version":3,"next-row-id":0', paste(readLines(file, warn = FALSE), collapse = ""))
-  path <- file.path(dirname(file), metadata_file_name())
-  writeLines(json, path)
-  other <- icebergr_catalog("memory", warehouse = catalog$warehouse)
-  icebergr_create_namespace(other, "db")
-  tbl <- icebergr_register_table(other, "db.t", path)
-  files <- on_disk(tbl)
-  expect_error(icebergr_delete(tbl, id == 1), "cannot delete rows from \"t\": it has format version 3", ignore.case = TRUE)
-  expect_error(icebergr_overwrite(tbl, sales), "version 3")
-  expect_error(icebergr_upsert(tbl, sales, by = "id"), "version 3")
-  expect_equal(on_disk(tbl), files)
-})
-
 # --- Overwrites -------------------------------------------------------------------
 
 test_that("an overwrite replaces all rows, those of a condition, or whole partitions", {
@@ -541,7 +524,7 @@ test_that("nested columns are compared, kept and written again", {
 # --- Branches ---------------------------------------------------------------------
 
 test_that("rows can be written to a branch, checked there and published", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     tbl <- local_sales(partition_by = "g", format_version = version)
     expect_error(icebergr_append(tbl, sales, branch = "audit"), "no branch \"audit\"", class = "icebergr_not_found")
     tbl <- icebergr_create_branch(tbl, "audit")

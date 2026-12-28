@@ -63,7 +63,7 @@ test_that("a table that was changed after its first rows reads the same elsewher
   tables$db.grown$lat <- NULL
 
   # Columns that are renamed, widened and moved, in files from before and after.
-  for (version in 1:2) {
+  for (version in 1:3) {
     name <- paste0("db.reshaped_v", version)
     first <- tibble::tibble(
       cust = 1:3, x = c(0.5, NA, 2), amount = c("1.25", NA, "-3.50"), Petal.Width = c("a", "b", NA),
@@ -135,12 +135,78 @@ test_that("a table whose rows were changed reads the same elsewhere", {
     name <- paste0("db.played", seed)
     tbl <- play_with_a_table(catalog, name, seed, steps = 15)$tbl
     # In R a struct without a value is one whose fields have none.
-    tables[[name]] <- icebergr_collect(tbl, decimal = "character")
+    tables[[name]] <- with_row_numbers(tbl)
     tables[[name]][] <- lapply(tables[[name]], function(x) {
       if (is.data.frame(x)) sub("^[{]a: None, b: None[}]$", NA, as_engine_text(x)) else x
     })
   }
   expect_engines_agree(catalog$warehouse, tables)
+})
+
+test_that("what format version 3 adds reads the same elsewhere", {
+  skip_if_not_installed("bit64")
+  catalog <- local_directory_catalog()
+  tables <- skip <- list()
+  put <- function(tbl, cannot = NULL) {
+    name <- paste(tbl$ident, collapse = ".")
+    tables[[name]] <<- with_row_numbers(tbl)
+    skip[[name]] <<- cannot
+    expect_equal(icebergr_check(tbl)$problem, character())
+  }
+
+  # Columns with a default, in files from before them, and in rows that have none for them.
+  with_defaults <- function(name, types) {
+    default <- default_values[types]
+    tbl <- icebergr_write(catalog, name, data.frame(id = 1:2), format_version = 3)
+    add <- tibble::as_tibble(lapply(default, function(x) if (is.raw(x)) list(x) else x))
+    tbl <- icebergr_update_schema(tbl, add = add, types = stats::setNames(nm = types), default = default)
+    icebergr_append(tbl, data.frame(id = 3L))
+  }
+  # Spark has neither of these, and PyIceberg no defaults of the second kind.
+  other <- c("time", "uuid", "fixed[4]")
+  nanos <- c("timestamp_ns", "timestamptz_ns")
+  put(with_defaults("db.defaults", setdiff(names(default_values), c(other, nanos))))
+  put(with_defaults("db.other_defaults", other), "Spark")
+  put(with_defaults("db.nano_defaults", nanos), c("Spark", "PyIceberg"))
+  # Another default later on, one that goes with its column to a wider type, and one that is gone.
+  tbl <- icebergr_write(catalog, "db.changed", data.frame(id = 1L), format_version = 3)
+  tbl <- icebergr_update_schema(tbl, add = data.frame(n = 1L, s = "", x = 1), default = list(n = 7L, s = "a", x = 0.5))
+  tbl <- icebergr_append(tbl, data.frame(id = 2L))
+  tbl <- icebergr_update_schema(tbl, types = c(n = "long"), default = list(n = 8, s = NA))
+  tbl <- icebergr_append(tbl, data.frame(id = 3L, s = "b", x = NA_real_))
+  put(suppressMessages(icebergr_upsert(tbl, data.frame(id = 4L, s = "c"), by = "id")))
+
+  at <- as.POSIXct(c("2026-01-02 03:04:05.25", "1969-12-31 23:59:59", NA), tz = "UTC")
+  tbl <- icebergr_write(catalog, "db.nanos", data.frame(id = 1:3, a = at, b = at),
+    types = c(a = "timestamp_ns", b = "timestamptz_ns"), partition_by = "day(a)", format_version = 3
+  )
+  put(suppressMessages(icebergr_delete(tbl, id == 3L)), "Spark")
+
+  # A column that waits for its type, in files from before and after it got one.
+  tbl <- icebergr_write(catalog, "db.untyped", data.frame(id = 1:2, u = NA), types = c(u = "unknown"), format_version = 3)
+  put(icebergr_append(tbl, data.frame(id = 3L, u = NA)))
+  tbl <- icebergr_write(catalog, "db.typed", data.frame(id = 1:2, u = NA), types = c(u = "unknown"), format_version = 3)
+  put(icebergr_append(icebergr_update_schema(tbl, types = c(u = "string")), data.frame(id = 3L, u = "a")))
+
+  # Values that others only know as bytes, through every change.
+  changed <- function(name, value, type) {
+    data <- tibble::tibble(id = 1:3, v = value[1:3])
+    tbl <- icebergr_write(catalog, name, data, types = c(v = type), format_version = 3)
+    tbl <- suppressMessages(icebergr_delete(tbl, id == 1L))
+    tbl <- suppressMessages(icebergr_upsert(tbl, tibble::tibble(id = 3:4, v = value[4:5]), by = "id"))
+    suppressMessages(icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE))
+  }
+  json <- c(
+    "1", "{\"a\":{\"b\":[1,2.5,\"x\",null,true]},\"\u00e9\":\"\u00e9\"}", "[]", "[9007199254740993,-0.00000001,[[]],{}]",
+    "12345678901234567890.123456789"
+  )
+  put(changed("db.variants", json, "variant"))
+  wkb <- function(x, y) c(as.raw(c(1, 1, 0, 0, 0)), writeBin(c(x, y), raw(), endian = "little"))
+  points <- list(wkb(1, 2), wkb(-0.5, 90), NULL, wkb(180, -90), wkb(0, 0))
+  put(changed("db.places", points, "geometry"))
+  put(changed("db.globe", points, "geography"))
+
+  expect_engines_agree(catalog$warehouse, tables, skip = skip)
 })
 
 test_that("the table's settings are those of its Parquet files", {

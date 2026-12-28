@@ -9,17 +9,17 @@
 //! of them is deleted.
 
 use std::collections::{HashMap, HashSet};
-use std::slice::Iter;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Fields, TimeUnit};
 use extendr_api::prelude::*;
 use futures::{StreamExt, TryStreamExt};
 use iceberg::io::FileIO;
+use iceberg::spec::geospatial::EdgeInterpolationAlgorithm as Edges;
 use iceberg::spec::{
-    DataFile, DataFileBuilder, Datum, ListType, Literal, MapType, MappedField, NameMapping,
-    NestedField, NestedFieldRef, PartitionField, PrimitiveType, Schema, SchemaRef, Struct,
-    StructType, TableMetadata, Transform, Type,
+    DataFile, DataFileBuilder, Datum, GeographyType, GeometryType, ListType, Literal, MapType,
+    MappedField, NameMapping, NestedField, NestedFieldRef, PartitionField, PrimitiveType, Schema,
+    SchemaRef, Struct, StructType, TableMetadata, Transform, Type, VariantType,
 };
 use iceberg::table::Table;
 use iceberg::transaction::{ActionCommit, ApplyTransactionAction, CustomAction};
@@ -27,7 +27,9 @@ use iceberg::transform::create_transform_function;
 use iceberg::writer::file_writer::ParquetWriter;
 use iceberg::{CommitErrorKind, ErrorKind, TableRequirement, TableUpdate};
 use parquet::arrow::{PARQUET_FIELD_ID_META_KEY, parquet_to_arrow_schema};
-use parquet::basic::{ConvertedType, LogicalType, Repetition, Type as PhysicalType};
+use parquet::basic::{
+    ConvertedType, EdgeInterpolationAlgorithm, LogicalType, Repetition, Type as PhysicalType,
+};
 use parquet::file::metadata::ParquetMetaData;
 use parquet::schema::types::{ColumnDescPtr, ColumnDescriptor, Type as ParquetType};
 
@@ -259,13 +261,17 @@ impl<'a> Target<'a> {
         // the other engines go by.
         let columns = parquet_to_arrow_schema(file, None)
             .map_err(|e| Misfit::new(format!("its columns cannot be read: {e}"), APPEND))?;
+        let mut in_variants = HashMap::new();
+        variants(file.root_schema(), 0, &mut in_variants);
         let mut walk = Walk {
             table: self.table,
             numbered: columns
                 .fields()
                 .iter()
                 .any(|field| field_id(field).is_some()),
-            leaves: file.columns().iter(),
+            leaves: file.columns(),
+            next: 0,
+            variants: in_variants,
         };
         let names: Vec<&MappedField> = self.names.fields().iter().collect();
         let of = self.schema.as_struct().fields();
@@ -477,7 +483,11 @@ struct Walk<'a> {
     table: &'a TableMetadata,
     numbered: bool,
     /// The columns that hold values, in the order in which the types have them.
-    leaves: Iter<'a, ColumnDescPtr>,
+    leaves: &'a [ColumnDescPtr],
+    /// The one of them that comes next.
+    next: usize,
+    /// How many of them each variant consists of, by its first one.
+    variants: HashMap<usize, usize>,
 }
 
 impl Walk<'_> {
@@ -593,6 +603,13 @@ impl Walk<'_> {
             .unwrap_or_default();
         let ty =
             match (field.data_type(), of.field_type.as_ref()) {
+                (DataType::Struct(parts), wanted) if self.is_variant(parts) => {
+                    if !matches!(wanted, Type::Variant(_)) {
+                        return Err(other_type(&path, "variant", wanted));
+                    }
+                    self.next += leaves_in(parts);
+                    Type::Variant(VariantType)
+                }
                 (DataType::Struct(fields), Type::Struct(of)) => {
                     let fields = self.fields(fields, of.fields(), &inner, Some(&path))?;
                     Type::Struct(StructType::new(fields))
@@ -616,8 +633,9 @@ impl Walk<'_> {
                 (DataType::List(_), wanted) => return Err(other_type(&path, "list", wanted)),
                 (DataType::Map(..), wanted) => return Err(other_type(&path, "map", wanted)),
                 (found, wanted) => {
-                    let column = self.leaves.next();
+                    let column = self.leaves.get(self.next);
                     let column = column.ok_or_else(|| internal("a column without values"))?;
+                    self.next += 1;
                     Type::Primitive(primitive(found, column, wanted, &path)?)
                 }
             };
@@ -630,6 +648,16 @@ impl Walk<'_> {
         }
         let field = NestedField::new(of.id, name, ty, !field.is_nullable());
         Ok(Arc::new(field))
+    }
+
+    /// Whether the struct of `parts`, which begins with the next column, is a variant. Parquet
+    /// says so, and Arrow's types do not.
+    fn is_variant(&self, parts: &Fields) -> bool {
+        // What the variant is in may begin with the same column, and has more of them or lacks
+        // this one.
+        let is_its_own =
+            |part: &Arc<Field>| part.name() == "metadata" && part.data_type() == &DataType::Binary;
+        self.variants.get(&self.next) == Some(&leaves_in(parts)) && parts.iter().any(is_its_own)
     }
 
     /// The elements of a list, or the keys or values of a map. Which they are is clear from
@@ -648,6 +676,33 @@ impl Walk<'_> {
         let names = names.iter().find(|entry| entry.field_id() == Some(of.id));
         self.field(field, of, names.copied(), Some(within), name)
     }
+}
+
+/// Finds the variants in a part of a file's schema whose first column is number `at`, and says
+/// how many columns that part has. A variant has two, and more if some of what is in it was put
+/// into columns of its own.
+fn variants(of: &ParquetType, at: usize, found: &mut HashMap<usize, usize>) -> usize {
+    if of.is_primitive() {
+        return 1;
+    }
+    let mut columns = 0;
+    for part in of.get_fields() {
+        columns += variants(part, at + columns, found);
+    }
+    if let Some(LogicalType::Variant(_)) = of.get_basic_info().logical_type_ref() {
+        found.insert(at, columns);
+    }
+    columns
+}
+
+/// How many columns hold the values of a struct.
+fn leaves_in(parts: &Fields) -> usize {
+    let mut leaves = 0;
+    parts.filter_leaves(|_, _| {
+        leaves += 1;
+        false
+    });
+    leaves
 }
 
 fn join(within: Option<&str>, name: &str) -> String {
@@ -676,13 +731,66 @@ fn misnumbered(name: &str) -> Misfit {
 }
 
 fn other_type(path: &str, is: &str, wanted: &Type) -> Misfit {
+    let instead = match wanted {
+        Type::Primitive(PrimitiveType::Unknown) => {
+            "A column of no known type has no values yet. icebergr_update_schema() gives it a \
+             type, with `types`."
+        }
+        _ => APPEND,
+    };
     Misfit::new(
         format!(
             "its column {path:?} is {is}, and the table's is {}",
             type_label(wanted)
         ),
-        APPEND,
+        instead,
     )
+}
+
+/// The type of a column with places in it, if that is what `column` is. Without a word about
+/// their coordinates or about what is between two points, Parquet means the same as Iceberg.
+fn places(column: &ColumnDescriptor, path: &str) -> Fits<Option<PrimitiveType>> {
+    let (crs, ty) = match column.logical_type_ref() {
+        Some(LogicalType::Geometry(of)) => (
+            &of.crs,
+            GeometryType::new(of.crs.clone()).map(PrimitiveType::Geometry),
+        ),
+        Some(LogicalType::Geography(of)) => {
+            let edges = match of.algorithm.unwrap_or_default() {
+                EdgeInterpolationAlgorithm::SPHERICAL => Edges::Spherical,
+                EdgeInterpolationAlgorithm::VINCENTY => Edges::Vincenty,
+                EdgeInterpolationAlgorithm::THOMAS => Edges::Thomas,
+                EdgeInterpolationAlgorithm::ANDOYER => Edges::Andoyer,
+                EdgeInterpolationAlgorithm::KARNEY => Edges::Karney,
+                other => {
+                    return Err(Misfit::new(
+                        format!(
+                            "its column {path:?} has edges that icebergr does not know: {other}"
+                        ),
+                        APPEND,
+                    ));
+                }
+            };
+            (
+                &of.crs,
+                GeographyType::new(of.crs.clone(), edges).map(PrimitiveType::Geography),
+            )
+        }
+        _ => return Ok(None),
+    };
+    // Some programs write all that is known about the coordinates there, as JSON.
+    ty.map(Some).map_err(|_| {
+        let crs = crs.as_deref().unwrap_or_default();
+        let short: String = crs.chars().take(60).collect();
+        let more = if short.len() < crs.len() { " ..." } else { "" };
+        Misfit::new(
+            format!(
+                "its column {path:?} describes its coordinates in a way that no type of Iceberg \
+                 can: {short}{more}"
+            ),
+            APPEND,
+        )
+    })
 }
 
 /// The type that a column has in the file, if the table's type `wanted` can hold it.
@@ -718,7 +826,9 @@ fn primitive(
             P::Time | P::Timestamp | P::Timestamptz | P::TimestampNs | P::TimestamptzNs
         )
     );
+    let places = places(column, path)?;
     let is = match found {
+        DataType::Binary if places.is_some() => places.unwrap_or(P::Binary),
         DataType::Boolean => P::Boolean,
         // The small unsigned ones all fit.
         DataType::Int8 | DataType::Int16 | DataType::Int32 | DataType::UInt8 | DataType::UInt16 => {
@@ -788,7 +898,7 @@ fn primitive(
     };
     match wanted {
         Type::Primitive(wanted) if is == *wanted || widens(&is, wanted) => Ok(is),
-        _ => Err(other_type(path, &is.to_string(), wanted)),
+        _ => Err(other_type(path, &type_label(&Type::Primitive(is)), wanted)),
     }
 }
 

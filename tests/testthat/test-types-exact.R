@@ -38,7 +38,7 @@ test_that("fixed and binary columns read as blob and filter on raw values", {
   h <- blob::as_blob(list(as.raw(1:16), as.raw(16:1)))
   b <- blob::as_blob(list(as.raw(1:3), raw(0)))
   tbl <- icebergr_write(catalog, "db.t", tibble::tibble(n = 1:2, h = h, b = b), types = c(h = "fixed[16]"))
-  expect_equal(icebergr_schema(tbl)$type[2:3], c("fixed(16)", "binary"))
+  expect_equal(icebergr_schema(tbl)$type[2:3], c("fixed[16]", "binary"))
   got <- icebergr_collect(tbl)
   got <- got[order(got$n), ]
   expect_s3_class(got$h, "blob")
@@ -143,13 +143,13 @@ test_that("type overrides name real columns and real types", {
   icebergr_create_namespace(catalog, "db")
   proto <- data.frame(id = character())
   expect_error(icebergr_create_table(catalog, "db.t", proto, types = c(nope = "uuid")), "no such")
-  expect_error(icebergr_create_table(catalog, "db.t", proto, types = c(id = "guid")), "not an Iceberg primitive type")
+  expect_error(icebergr_create_table(catalog, "db.t", proto, types = c(id = "guid")), "\"guid\" is not an Iceberg type")
   tbl <- icebergr_create_table(catalog, "db.t", data.frame(at = Sys.time()[0]), types = c(at = "timestamp"))
   expect_equal(icebergr_schema(tbl)$type, "timestamp")
   # Nanosecond timestamps are a format version 3 type.
   expect_error(
     icebergr_create_table(catalog, "db.u", data.frame(at = Sys.time()[0]), types = c(at = "timestamp_ns")),
-    "v2"
+    "format version 2"
   )
 })
 

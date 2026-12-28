@@ -16,10 +16,10 @@ use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
-    FormatVersion, ListType, MAIN_BRANCH, MapType, NestedFieldRef, NullOrder, PrimitiveType,
-    Schema, SchemaRef as IcebergSchemaRef, SnapshotRef, SnapshotRetention, SortDirection,
-    SortField, SortOrder, StructType, TableMetadata, Transform, Type, UnboundPartitionField,
-    UnboundPartitionSpec,
+    FormatVersion, ListType, Literal, MAIN_BRANCH, MapType, NestedField, NestedFieldRef, NullOrder,
+    PrimitiveType, Schema, SchemaRef as IcebergSchemaRef, SnapshotRef, SnapshotRetention,
+    SortDirection, SortField, SortOrder, StructType, TableMetadata, Transform, Type,
+    UnboundPartitionField, UnboundPartitionSpec, VariantType,
 };
 use iceberg::table::Table;
 use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
@@ -218,6 +218,8 @@ pub fn parse_snapshot_id(id: &str) -> RResult<i64> {
 /// true.
 pub fn type_label(ty: &Type) -> String {
     match ty {
+        // As the specification has it, and as `types` takes it.
+        Type::Primitive(PrimitiveType::Fixed(length)) => format!("fixed[{length}]"),
         Type::Primitive(p) => p.to_string(),
         Type::Struct(s) => {
             let fields: Vec<String> = s
@@ -343,19 +345,63 @@ pub fn parse_json<'a, T: Deserialize<'a>>(json: &'a str, what: &str) -> RResult<
         .map_err(|e| ctx(&format!("internal error: could not read the {what}"), e))
 }
 
-/// An Iceberg primitive type from its spec spelling, `decimal(38, 2)`,
+/// The Iceberg type of a single value from its spec spelling, `decimal(38, 2)`,
 /// `fixed[16]`, `timestamp_ns` and so on.
-pub fn parse_primitive(spelling: &str) -> RResult<PrimitiveType> {
+pub fn parse_type(spelling: &str) -> RResult<Type> {
     let trimmed = spelling.trim();
-    serde_json::from_value::<PrimitiveType>(serde_json::Value::String(trimmed.to_string())).map_err(
-        |_| {
-            RError::new(format!(
-                "{trimmed:?} is not an Iceberg primitive type. Use one of boolean, int, long, \
-             float, double, decimal(P, S), date, time, timestamp, timestamptz, \
-             timestamp_ns, timestamptz_ns, string, uuid, fixed[L] or binary."
-            ))
-        },
+    if trimmed == "variant" {
+        return Ok(Type::Variant(VariantType));
+    }
+    let primitive = serde_json::from_value(serde_json::Value::String(trimmed.to_string()));
+    primitive.map(Type::Primitive).map_err(|_| {
+        RError::new(format!(
+            "{trimmed:?} is not an Iceberg type of single values. Use one of boolean, int, long, \
+             float, double, decimal(P, S), date, time, timestamp, timestamptz, string, uuid, \
+             fixed[L] or binary. From format version 3 on there are also timestamp_ns, \
+             timestamptz_ns, variant, geometry, geography and unknown."
+        ))
+    })
+}
+
+/// Whether tables have a type from format version 3 on only.
+fn is_of_version_3(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Variant(_)
+            | Type::Primitive(
+                PrimitiveType::TimestampNs
+                    | PrimitiveType::TimestamptzNs
+                    | PrimitiveType::Unknown
+                    | PrimitiveType::Geometry(_)
+                    | PrimitiveType::Geography(_)
+            )
     )
+}
+
+/// Refuse a type that no table of this format version has, in a field called `path` or in one
+/// inside it.
+pub fn check_version(field: &NestedField, path: &str, version: FormatVersion) -> RResult<()> {
+    if version >= FormatVersion::V3 {
+        return Ok(());
+    }
+    if is_of_version_3(&field.field_type) {
+        return Err(RError::new(format!(
+            "column {path:?} cannot be of the type {} in a table of format version {}: tables \
+             have it from version 3 on.\n\
+             `icebergr_create_table(..., format_version = 3)` makes one of those, and \
+             `icebergr_upgrade_format(tbl, version = 3)` makes a table one.",
+            type_label(&field.field_type),
+            version as u8
+        )));
+    }
+    let within: Vec<&NestedFieldRef> = match field.field_type.as_ref() {
+        Type::Struct(s) => s.fields().iter().collect(),
+        Type::List(l) => vec![&l.element_field],
+        Type::Map(m) => vec![&m.key_field, &m.value_field],
+        _ => Vec::new(),
+    };
+    let mut within = within.into_iter();
+    within.try_for_each(|field| check_version(field, &format!("{path}.{}", field.name), version))
 }
 
 /// The Iceberg schema for data that comes as `arrow`, with the user's `overrides`.
@@ -375,7 +421,11 @@ pub fn iceberg_schema(
     let arrow = ArrowSchema::new(fields.collect::<RResult<Vec<_>>>()?);
     let schema = arrow_schema_to_schema_auto_assign_ids(&arrow)
         .map_err(|e| ctx("could not convert the data's types to Iceberg's", e))?;
-    apply_overrides(schema, overrides)
+    let schema = apply_overrides(schema, overrides)?;
+    for field in schema.as_struct().fields() {
+        check_version(field, &field.name, version)?;
+    }
+    Ok(schema)
 }
 
 /// The Arrow type that holds every value of `ty` and that iceberg-rust has an Iceberg type for.
@@ -430,7 +480,12 @@ fn storable(
                 };
                 return refuse(
                     "has times to the nanosecond, and tables hold those from format version 3 on",
-                    &format!("{} for microseconds", spelled(to)),
+                    &format!(
+                        "{} for microseconds, or have a table of that version, with \
+                         `format_version = 3` in icebergr_create_table() or with \
+                         icebergr_upgrade_format()",
+                        spelled(to)
+                    ),
                 );
             }
             let unit = match unit {
@@ -558,7 +613,7 @@ fn override_field(
     let own = overrides.get(&path);
     let mut new = field.as_ref().clone();
     new.field_type = Box::new(match own.and_then(|o| o.field_type.as_ref()) {
-        Some(chosen) => Type::Primitive(parse_primitive(chosen)?),
+        Some(chosen) => parse_type(chosen)?,
         None => match field.field_type.as_ref() {
             Type::Struct(s) => {
                 let fields = s.fields().iter().map(inside);
@@ -627,8 +682,8 @@ pub fn partition_source(
         && transform.result_type(&field.field_type).is_err()
     {
         return Err(RError::new(format!(
-            "cannot partition {source:?} by {spelling}: that transform does not apply to a {} \
-             column",
+            "cannot partition {source:?} by {spelling}: that transform does not apply to {} \
+             columns",
             type_label(&field.field_type)
         )));
     }
@@ -654,11 +709,27 @@ pub fn partition_spec(
     Ok(builder.build())
 }
 
+fn has_order(ty: &Type) -> bool {
+    match ty {
+        Type::Primitive(PrimitiveType::Geometry(_) | PrimitiveType::Geography(_)) => false,
+        ty => ty.is_primitive(),
+    }
+}
+
 /// Build the sort order R described, against `schema`.
 pub fn sort_order(schema: &Schema, fields: &[SortFieldSpec]) -> RResult<SortOrder> {
     let mut sort_fields = Vec::with_capacity(fields.len());
     for f in fields {
         let id = source_id(schema, &f.source, "sort")?;
+        if let Some(field) = schema.field_by_id(id)
+            && !has_order(&field.field_type)
+        {
+            return Err(RError::new(format!(
+                "cannot sort by {:?}: Iceberg has no order for {} columns",
+                f.source,
+                type_label(&field.field_type)
+            )));
+        }
         let direction = match f.direction.as_str() {
             "asc" => SortDirection::Ascending,
             "desc" => SortDirection::Descending,
@@ -857,6 +928,24 @@ fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> R
         })
         .collect();
 
+    let default = |of: &NestedField, value: &Option<Literal>| -> RResult<Rstr> {
+        let json = value
+            .clone()
+            .map(|value| value.try_into_json(&of.field_type));
+        Ok(
+            match json
+                .transpose()
+                .map_err(|e| ctx("could not read a default", e))?
+            {
+                None => Rstr::na(),
+                Some(serde_json::Value::String(text)) => Rstr::from(text),
+                Some(other) => Rstr::from(other.to_string()),
+            },
+        )
+    };
+    let initial = fields.iter().map(|f| default(f, &f.initial_default));
+    let written = fields.iter().map(|f| default(f, &f.write_default));
+
     // Named `field_type`, not `type`: `type` is a Rust keyword, so `list!` cannot
     // take it as an argument name. icebergr_schema() renames it back to `type`,
     // which is what the R-facing tibble has always been documented to have.
@@ -867,6 +956,8 @@ fn rs_table_schema(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> R
         required = required,
         identifier = identifier,
         doc = docs,
+        initial_default = initial.collect::<RResult<Vec<_>>>()?,
+        write_default = written.collect::<RResult<Vec<_>>>()?,
         inside = inside_structs(schema.as_struct())
     ))
 }

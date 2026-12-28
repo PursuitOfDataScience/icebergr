@@ -60,3 +60,12 @@ expect_same <- function(got, want, info = NULL) {
     info = info
   )
 }
+
+# One value of each type, as the default of a column with the name of the type.
+default_values <- list(
+  int = 7L, long = 8, float = 1.5, double = -0.25, `decimal(9, 2)` = 12.5, boolean = TRUE, string = "new \"one\"",
+  date = as.Date("2026-01-02"), time = structure(3600.5, units = "secs", class = c("hms", "difftime")),
+  timestamp = as.POSIXct("2026-01-02 03:04:05.25", tz = "UTC"), timestamptz = as.POSIXct("1969-12-31 23:59:59", tz = "UTC"),
+  timestamp_ns = as.POSIXct("2026-01-02 03:04:05.25", tz = "UTC"), timestamptz_ns = as.POSIXct("2026-01-02", tz = "UTC"),
+  uuid = "00112233-4455-6677-8899-aabbccddeeff", binary = as.raw(c(0, 255)), `fixed[4]` = as.raw(1:4)
+)

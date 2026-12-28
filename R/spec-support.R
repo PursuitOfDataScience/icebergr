@@ -12,7 +12,7 @@ feature_matrix <- function() {
     "Predicate pushdown", TRUE, NA_character_,
     "Projection pushdown", TRUE, NA_character_,
     "Row group pruning", TRUE, NA_character_,
-    "Metadata columns", TRUE, "_file, _pos, _spec_id and _partition can be selected",
+    "Metadata columns", TRUE, "_file, _pos, _spec_id and _partition can be selected, and the numbers of rows in format version 3",
     "Snapshot time travel", TRUE, NA_character_,
     "Timestamp time travel", TRUE, "Resolved in R against snapshot history; iceberg-rust takes only snapshot ids",
     "Branch and tag reads", TRUE, "icebergr_scan(ref =) and icebergr_refs()",
@@ -28,7 +28,7 @@ feature_matrix <- function() {
     "Overwrite writes", TRUE, "icebergr_overwrite() replaces all rows, those that a condition names, or the partitions of the new rows",
     "MERGE / upsert", TRUE, "icebergr_upsert() updates the rows that have the same key, adds the others and leaves equal ones alone",
     "Writes to a branch", TRUE, "branch = in every function that changes rows, and icebergr_fast_forward() to publish it",
-    "Create table", TRUE, "With a partition spec, sort order, properties, Iceberg types R cannot infer, required columns and format version 1 or 2",
+    "Create table", TRUE, "With a partition spec, sort order, properties, Iceberg types R cannot infer, required columns and format version 1, 2 or 3",
     "Partitioned table creation", TRUE, NA_character_,
     "Append to a partitioned table", TRUE, "Partition values come from iceberg-rust's transforms, which the package's tests check against the Iceberg specification's reference values",
     "Table write properties", TRUE, "write.parquet.*, write.target-file-size-bytes, write.data.path and write.object-storage.enabled govern the files an append writes",
@@ -52,6 +52,8 @@ feature_matrix <- function() {
     "Read equality deletes", TRUE, "Applied by iceberg-rust during the scan, except when the equality field is a list or a map column, which it refuses",
     "Nested types (read/write)", TRUE, "struct and list round trip; a struct arrives as a data frame column. A map column can be created, but writing map values needs the 'arrow' package: nanoarrow cannot build a map array on its own",
     "uuid and fixed columns", TRUE, "A uuid reads as its canonical string and is written from one; fixed and binary read as blob",
+    "Variant columns", TRUE, "JSON text in R, both ways; DuckDB gets them as its own type",
+    "Geometry and geography columns", TRUE, "A blob of well-known binary, both ways, which sf and wk read; files are not skipped by where a place is",
     "Exact decimals", TRUE, "decimal = \"character\" in icebergr_collect(); the default double holds about 15 digits",
     "Decimal predicates", TRUE, NA_character_,
     "Nanosecond timestamps", TRUE, "Read, written and filtered, but R's POSIXct is a double of seconds, so sub-microsecond precision is lost and nanoarrow warns on every such read",
@@ -60,13 +62,14 @@ feature_matrix <- function() {
     "Reading a single field of a struct", FALSE, "iceberg-rust reads a struct column as a whole; select it and take the field in R",
     "Table properties (read)", TRUE, NA_character_,
     "Table properties (write)", TRUE, NA_character_,
-    "Add and drop columns", TRUE, "Added columns are optional; a required one needs format version 3 initial defaults",
+    "Add and drop columns", TRUE, "An added column can be required if it has a default",
+    "Defaults of columns", TRUE, "In format version 3, for a whole column with single values and not for a field inside one",
     "Rename, retype or reorder columns", TRUE, "int widens to long, float to double, and a decimal to more digits; no data file is rewritten",
     "Partition evolution", TRUE, "icebergr_update_partitions(); files that are there stay under the partitioning they were written with",
     "Snapshot expiry", TRUE, "`delete_files = TRUE` also deletes the files that only the expired snapshots needed",
     "Orphan file removal", TRUE, "icebergr_remove_orphans() lists files that no snapshot needs, and deletes them if asked to",
     "Compaction", TRUE, "icebergr_compact() puts small files together, in the table's sort order, and takes deleted rows out of the files",
-    "Format version upgrade", TRUE, "Version 1 to 2; iceberg-rust 0.11 cannot write version 3 tables",
+    "Format version upgrade", TRUE, "To version 2 or 3; there is no way back",
     "Sort order replacement", TRUE, NA_character_,
     "dplyr verbs", TRUE, "filter(), select(), rename(), relocate() and slice_head() are lazy; count(), distinct() and pull() read the columns they name; ?icebergr_dplyr has the others",
     "Handles survive serialisation", TRUE, "A handle restored by readRDS() or sent to a parallel worker reads the same snapshot, with credentials from that session's environment",
@@ -76,7 +79,7 @@ feature_matrix <- function() {
     "Table encryption", FALSE, "Not exposed by this version of icebergr",
     "Spec v1 tables", TRUE, NA_character_,
     "Spec v2 tables", TRUE, NA_character_,
-    "Spec v3 tables", NA, "Read, with deletion vectors applied by iceberg-rust 0.11; writing to one is not supported"
+    "Spec v3 tables", TRUE, "Rows keep their numbers through every change; deletion vectors are applied and not written"
   )
 }
 
@@ -135,7 +138,7 @@ icebergr_spec_support <- function() {
     list(
       iceberg_rust_version = info$iceberg_rust_version,
       arrow_version = info$arrow_version,
-      spec_versions = c(1L, 2L),
+      spec_versions = 1:3,
       catalogs = info$catalogs,
       storage = info$storage,
       cargo_features = compiled,
@@ -159,11 +162,8 @@ print.icebergr_spec_support <- function(x, ...) {
   )
 
   supported <- x$features[isTRUE_vec(x$features$supported), , drop = FALSE]
-  # Not "not in this build": the two rows that really do depend on a build option
-  # were resolved to TRUE or FALSE above, so everything still NA by here is a
-  # feature this build has in part -- spec v3, whose metadata parses while its own
-  # features are not exposed. Filing that under "not in this build" said the
-  # opposite of what is true.
+  # Not "not in this build": the rows that really do depend on a build option were resolved
+  # to TRUE or FALSE above, so everything still NA by here is a feature this build has in part.
   partial <- x$features[is.na(x$features$supported), , drop = FALSE]
   unsupported <- x$features[isFALSE_vec(x$features$supported), , drop = FALSE]
 
@@ -187,7 +187,7 @@ print.icebergr_spec_support <- function(x, ...) {
 
 #' One feature and its reason, wrapped to the terminal
 #'
-#' The reasons are sentences, not labels -- several run past 140 characters, which
+#' The reasons are sentences, not labels. Several run past 140 characters, which
 #' a terminal wraps wherever it happens to land, mid-word and without indent.
 #' Wrapping here keeps the continuation aligned under the feature it belongs to.
 #' @noRd

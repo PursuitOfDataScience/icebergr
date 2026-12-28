@@ -2,9 +2,9 @@
 
     python parquet_files.py <directory>
 
-tests/testthat/parquet has the files that this wrote with pyarrow 27, so that the package's own
-tests need no Python. It has not the directories, whose names R would not have in a package. The
-engine tests run it again, with the pyarrow and the DuckDB of the day.
+tests/testthat/parquet has the files that this wrote with pyarrow 27 and DuckDB 2.0.1, so that the
+package's own tests need no Python. It has not the directories, whose names R would not have in a
+package. The engine tests run it again, with the pyarrow and the DuckDB of the day.
 """
 
 import datetime as dt
@@ -99,6 +99,17 @@ ds.write_dataset(
 with duckdb.connect() as con:
     con.register("rows", table)
     con.execute(f"copy rows to '{top / 'duckdb'}' (format parquet, partition_by (region, day), overwrite)")
+
+# Values without one type for all of them, and places. DuckDB puts what is in most of the values of
+# `v` into columns of their own.
+with duckdb.connect() as con:
+    con.execute(f"""copy (
+        select i::integer as id,
+          case i when 1 then {{'a': 1, 'b': 'x', 'c': [1, 2]}}::variant when 2 then {{'a': 'two', 'b': 'y'}}::variant
+            when 3 then null else 'text'::variant end as v,
+          case when i < 4 then ('POINT(' || i || ' 2)')::geometry end as place
+        from range(1, 5) t(i)
+      ) to '{top / 'variants.parquet'}' (format parquet, compression uncompressed, geoparquet_version 'none')""")
 
 # What cannot be part of a table as it is, or not of every table.
 ids = pa.array([1, 2, 3], pa.int32())

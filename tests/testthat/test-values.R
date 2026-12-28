@@ -395,6 +395,15 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
   # tibble() has none of these.
   code <- structure(list(a = expression(x, y)), class = "data.frame", row.names = 1:2)
   expect_error(icebergr_write(catalog, "db.t", code), "Column `a` holds R code", fixed = TRUE)
+  # As sf and wk have places, which tibble() knows only once they are loaded.
+  places <- list(
+    "sf::st_as_binary(x)" = structure(list(c(1, 2)), class = c("sfc_POINT", "sfc")),
+    "wk::as_wkb(x)" = structure(list(as.raw(1)), class = c("wk_wkb", "wk_vctr"))
+  )
+  for (how in names(places)) {
+    data <- structure(list(a = places[[how]]), class = "data.frame", row.names = 1L)
+    expect_error(icebergr_write(catalog, "db.t", data), paste0("blob::as_blob(unclass(", how, "))"), fixed = TRUE)
+  }
   expect_false(icebergr_table_exists(catalog, "db.t"))
 
   expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", "a"))), "more than one column named \"a\"")

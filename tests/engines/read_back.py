@@ -4,11 +4,13 @@ rows with what R says it wrote. For tests/testthat/test-engines-read.R.
 usage: python read_back.py WAREHOUSE EXPECTED.json [ICEBERG_SPARK_RUNTIME_JAR]
 
 WAREHOUSE is a directory catalog's. EXPECTED.json maps "db.table" to its "columns"
-and "rows", every value written as text and a missing one as null, and to the
-"checksum" that icebergr_cite() has for it, which is worked out here again. One line is
-printed for each table an engine reads differently, and then the exit status is 1.
+and "rows", every value written as text and a missing one as null, to the names of the
+columns that hold "variants", which are written as JSON, and to the "checksum" that
+icebergr_cite() has for it, which is worked out here again. One line is printed for each
+table an engine reads differently, and then the exit status is 1.
 """
 
+import base64
 import datetime as dt
 import decimal
 import hashlib
@@ -23,6 +25,14 @@ import uuid
 warehouse = pathlib.Path(sys.argv[1]).resolve()
 expected = json.load(open(sys.argv[2], encoding="utf-8"))
 jar = sys.argv[3] if len(sys.argv) > 3 else None
+
+# How version 3 follows a row, which an engine tells only if it is asked. PyIceberg cannot.
+LINEAGE = ["_row_id", "_last_updated_sequence_number"]
+
+
+def selected(name):
+    """What to ask for, with the numbers of the rows where R says what they are."""
+    return ["*"] + [column for column in expected[name]["columns"] if column in LINEAGE]
 
 
 def text(value):
@@ -65,6 +75,21 @@ def text(value):
     return str(value)
 
 
+def plain(value):
+    """What a variant holds, in the types that JSON has."""
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    if isinstance(value, float):
+        return decimal.Decimal(repr(value))
+    if isinstance(value, dt.datetime):
+        return value.isoformat(timespec="microseconds")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base64.b64encode(value).decode()
+    return value
+
+
 def ordered(rows):
     return sorted(rows, key=lambda row: [(v is None, v or "") for v in row])
 
@@ -87,7 +112,7 @@ def duckdb_reader():
     def read(name):
         path = newest(name)
         codec = ", metadata_compression_codec = 'gzip'" if ".gz." in path else ""
-        found = con.execute(f"SELECT * FROM iceberg_scan('{path}'{codec})")
+        found = con.execute(f"SELECT {', '.join(selected(name))} FROM iceberg_scan('{path}'{codec})")
         return [c[0] for c in found.description], found.fetchall()
 
     return read
@@ -165,7 +190,7 @@ def spark_reader():
 
     def read(name):
         # Rows as plain Python values, not Row objects, whatever is nested in them.
-        got = spark.table("h." + ".".join(f"`{part}`" for part in name.split(".")))
+        got = spark.table("h." + ".".join(f"`{part}`" for part in name.split("."))).select(*selected(name))
         plain = [tuple(row.asDict(recursive=True).values()) for row in got.collect()]
         return got.columns, plain
 
@@ -184,14 +209,23 @@ for engine, make in readers.items():
             continue
         try:
             columns, rows = read(name)
-            rows = ordered([[text(v) for v in row] for row in rows])
+            variants = [c in want["variants"] for c in columns]
+            rows = ordered([[text(plain(v) if j else v) for v, j in zip(row, variants)] for row in rows])
         except Exception as e:  # noqa: BLE001 - every failure is a finding
             print(f"{engine} cannot read {name}: {type(e).__name__}: {str(e)[:600]}")
             wrong += 1
             continue
-        if columns != want["columns"] or rows != ordered(want["rows"]):
-            print(f"{engine} reads {name} differently.\n  got  {columns} {rows[:6]}\n"
-                  f"  want {want['columns']} {ordered(want['rows'])[:6]}")
+        told = [i for i, c in enumerate(want["columns"]) if engine != "PyIceberg" or c not in LINEAGE]
+        for row in want["rows"]:
+            for i, column in enumerate(want["columns"]):
+                if column in want["variants"] and row[i] is not None:
+                    row[i] = text(json.loads(row[i], parse_float=decimal.Decimal))
+        right = [want["columns"][i] for i in told], ordered([[row[i] for i in told] for row in want["rows"]])
+        if (columns, rows) != right:
+            # Rows that one of them has and the other has not say more than the first ones.
+            other = [row for row in rows if row not in right[1]], [row for row in right[1] if row not in rows]
+            print(f"{engine} reads {name} differently.\n  got  {columns} {(other[0] or rows)[:6]}\n"
+                  f"  want {right[0]} {(other[1] or right[1])[:6]}")
             wrong += 1
 print(f"{len(expected)} tables, {', '.join(readers)}: {wrong} read differently")
 sys.exit(1 if wrong else 0)

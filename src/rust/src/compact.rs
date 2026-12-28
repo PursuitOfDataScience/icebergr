@@ -26,7 +26,9 @@ use crate::align::Aligner;
 use crate::commit::{Written, same_table};
 use crate::errors::{RError, RResult, ctx};
 use crate::read::{Batches, Room};
-use crate::rewrite::{FileReader, Rewrite, Scope, check_rewritable, filter, idle_deletes};
+use crate::rewrite::{
+    FileReader, Rewrite, Scope, check_rewritable, filter, idle_deletes, with_row_ids,
+};
 use crate::runtime::{Progress, block_on, internal, run_all};
 use crate::scan::by_age;
 use crate::sort::sorted_places;
@@ -458,7 +460,8 @@ fn rs_table_compact(
         .map(|file| file.data_file_path().to_string())
         .collect();
     let idle = block_on(idle_deletes(table, branch, &paths)).map_err(|e| ctx(what, e))?;
-    let (mut deletes, mut ptr, mut new) = (idle.len(), Robj::from(()), Vec::new());
+    let idle: HashSet<&str> = idle.iter().map(|delete| delete.file_path()).collect();
+    let (deletes, mut ptr, mut new) = (idle.len(), Robj::from(()), Vec::new());
 
     if let Some(now) = now
         && (!groups.is_empty() || deletes > 0)
@@ -475,7 +478,8 @@ fn rs_table_compact(
                  Without `where`, or with the file named in `files`, all of them are written again.",
             ));
         }
-        let output = Output::new(table, schema.clone(), &settings, &written)?;
+        let columns = with_row_ids(metadata, schema)?;
+        let output = Output::new(table, columns, &settings, &written)?;
         let order = metadata.default_sort_order();
         let compaction = Compaction {
             reader: change.reader.clone(),
@@ -492,8 +496,7 @@ fn rs_table_compact(
         });
         let files = files.map_err(|e| written.remove(ctx(what, e)))?;
         new = files.into_iter().flatten().collect();
-        let (table, gone) = change.commit_same_rows(new.clone())?;
-        (ptr, deletes) = (table.into(), gone);
+        ptr = change.commit_same_rows(new.clone())?.into();
     }
     let new_bytes: u64 = new.iter().map(|file| file.file_size_in_bytes()).sum();
     Ok(list!(

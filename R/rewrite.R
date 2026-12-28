@@ -338,13 +338,14 @@ key_columns <- function(tbl, by, call = rlang::caller_env()) {
       call = call
     )
   }
-  type <- schema$field_type[match(by, schema$name)]
-  nested <- grepl("^(struct|list|map)", type)
-  if (any(nested)) {
+  type <- sub("<.*$", "", schema$field_type[match(by, schema$name)])
+  # The same variant can be written in more than one way, and what has no type has no values.
+  unfit <- type %in% c("struct", "list", "map", "variant", "unknown")
+  if (any(unfit)) {
     abort(
       paste0(
-        "Rows cannot be told apart by ", quoted(by[nested]), ", which is a ",
-        sub("<.*$", "", type[nested][[1L]]), "."
+        "Rows cannot be told apart by ", quoted(by[unfit]), ", which ",
+        if (type[unfit][[1L]] == "unknown") "has no values yet" else paste("is a", type[unfit][[1L]]), "."
       ),
       call = call
     )

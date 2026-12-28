@@ -15,7 +15,9 @@ the current one. A character id from \code{\link[=icebergr_snapshots]{icebergr_s
 \value{
 A tibble with one row per top-level field: \code{field_id}, \code{name},
 \code{type} (the Iceberg type), \code{required}, \code{identifier} (whether it is one of the
-columns that identify a row) and \code{doc}.
+columns that identify a row), \code{doc}, \code{initial_default} and \code{write_default}. The last two are
+what the column holds in rows from before it was added, and in rows of data without the
+column, as text, or \code{NA} for no default.
 }
 \description{
 The schema of an Iceberg table

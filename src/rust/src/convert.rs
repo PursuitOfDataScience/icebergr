@@ -5,9 +5,10 @@
 //! a table with a uuid column, common in event data Spark and Flink write,
 //! could not be collected unless the column was left out. So before a batch
 //! reaches R, a uuid becomes its canonical hyphenated string and a `fixed[n]`
-//! becomes plain binary (a `blob` in R), at every depth. The raw Arrow stream
-//! (`as_nanoarrow_array_stream()`) is left exactly as Iceberg types it, for
-//! consumers such as arrow and DuckDB that read `FixedSizeBinary` natively.
+//! becomes plain binary (a `blob` in R), at every depth. A variant becomes JSON text;
+//! see variant.rs. A column of the type `unknown` holds nothing but `NA`. The raw Arrow stream (`as_nanoarrow_array_stream()`) is left exactly
+//! as Iceberg types it, for consumers such as arrow and DuckDB that read
+//! `FixedSizeBinary` natively.
 //!
 //! Iceberg's metadata columns (`_file`, `_spec_id`) arrive run-end encoded,
 //! since each holds one value per file. Neither nanoarrow's R conversion nor
@@ -26,7 +27,7 @@ use arrow_array::cast::AsArray;
 use arrow_array::types::{ArrowPrimitiveType, Int32Type, Int64Type};
 use arrow_array::{
     Array, ArrayRef, ArrowNativeTypeOp, GenericStringArray, LargeListArray, ListArray, MapArray,
-    OffsetSizeTrait, PrimitiveArray, RecordBatch, StringArray, StructArray,
+    OffsetSizeTrait, PrimitiveArray, RecordBatch, StringArray, StructArray, new_null_array,
 };
 use arrow_schema::{
     ArrowError, DataType, Field, FieldRef, Fields, Schema as ArrowSchema, SchemaRef,
@@ -34,6 +35,7 @@ use arrow_schema::{
 use iceberg::spec::{PrimitiveType, Schema, Type};
 
 use crate::errors::{RError, RResult};
+use crate::variant::{is_variant, to_json};
 
 /// The Arrow metadata key carrying a field's Iceberg id.
 const FIELD_ID: &str = "PARQUET:field_id";
@@ -59,11 +61,14 @@ fn field_id(field: &Field) -> Option<i32> {
 enum Kind {
     Uuid,
     Fixed,
+    Variant,
+    /// Has no type, and so no values. In R that is a column of `NA`.
+    Unknown,
 }
 
 /// Converts batches from iceberg-rust's Arrow types to ones their consumer can
-/// read: run-end encoding is always decoded, and with `for_r` the uuid and
-/// fixed columns nanoarrow cannot turn into R vectors are converted too.
+/// read: run-end encoding is always decoded, and with `for_r` the uuid, fixed and
+/// variant columns nanoarrow cannot turn into R vectors are converted too.
 #[derive(Debug, Clone)]
 pub struct ForR {
     kinds: HashMap<i32, Kind>,
@@ -89,9 +94,8 @@ fn collect_kinds(ty: &Type, id: i32, out: &mut HashMap<i32, Kind>) {
             collect_kinds(&m.key_field.field_type, m.key_field.id, out);
             collect_kinds(&m.value_field.field_type, m.value_field.id, out);
         }
-        // A variant arrives as its own Arrow encoding, which nanoarrow reads
-        // as a struct of binaries; there is nothing to rewrite here.
-        _ => {}
+        // Known by what Arrow says of it.
+        Type::Variant(_) => {}
     }
 }
 
@@ -122,6 +126,8 @@ impl ForR {
                     None => Kind::Fixed,
                 })
             }
+            DataType::Struct(_) if self.for_r && is_variant(field) => Some(Kind::Variant),
+            DataType::Null if self.for_r => Some(Kind::Unknown),
             _ => None,
         }
     }
@@ -129,8 +135,9 @@ impl ForR {
     /// The field as it will be after conversion.
     fn convert_field(&self, field: &Field) -> Field {
         let data_type = match (self.kind_of(field), field.data_type()) {
-            (Some(Kind::Uuid), _) => DataType::Utf8,
+            (Some(Kind::Uuid | Kind::Variant), _) => DataType::Utf8,
             (Some(Kind::Fixed), _) => DataType::Binary,
+            (Some(Kind::Unknown), _) => DataType::Boolean,
             (None, DataType::RunEndEncoded(_, values)) => {
                 return self
                     .convert_field(&field.clone().with_data_type(values.data_type().clone()));
@@ -174,7 +181,9 @@ impl ForR {
     fn convert_array(&self, array: &ArrayRef, field: &Field) -> Result<ArrayRef, ArrowError> {
         match (self.kind_of(field), field.data_type()) {
             (Some(Kind::Uuid), _) => uuid_to_strings(array),
+            (Some(Kind::Variant), _) => to_json(array),
             (Some(Kind::Fixed), _) => arrow_cast::cast(array, &DataType::Binary),
+            (Some(Kind::Unknown), _) => Ok(new_null_array(&DataType::Boolean, array.len())),
             (None, DataType::RunEndEncoded(_, values)) => {
                 let plain = arrow_cast::cast(array, values.data_type())?;
                 self.convert_array(
@@ -354,7 +363,7 @@ fn uuid_to_strings(array: &ArrayRef) -> Result<ArrayRef, ArrowError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arrow_array::FixedSizeBinaryArray;
+    use arrow_array::{FixedSizeBinaryArray, NullArray};
     use iceberg::spec::{NestedField, StructType};
 
     fn with_id(field: Field, id: i32) -> Field {
@@ -437,6 +446,32 @@ mod tests {
             .value(0)
             .to_string();
         assert_eq!(inner, "07070707-0707-0707-0707-070707070707");
+    }
+
+    #[test]
+    fn a_column_without_a_type_is_one_of_na() {
+        let none = || Field::new("u", DataType::Null, true);
+        let inner = StructArray::from(vec![(
+            Arc::new(none()) as FieldRef,
+            Arc::new(NullArray::new(2)) as ArrayRef,
+        )]);
+        let fields = vec![
+            none(),
+            Field::new("st", DataType::Struct(vec![none()].into()), true),
+        ];
+        let columns: Vec<ArrayRef> = vec![Arc::new(NullArray::new(2)), Arc::new(inner)];
+        let batch = RecordBatch::try_new(Arc::new(ArrowSchema::new(fields)), columns).unwrap();
+        let schema = Schema::builder().build().unwrap();
+        let out = ForR::new(&schema, true)
+            .convert_batch(batch.clone())
+            .unwrap();
+        let given = [out.column(0), out.column(1).as_struct().column(0)];
+        for column in given {
+            assert_eq!(column.data_type(), &DataType::Boolean);
+            assert_eq!(column.null_count(), 2);
+        }
+        let raw = ForR::new(&schema, false).convert_batch(batch).unwrap();
+        assert_eq!(raw.column(0).data_type(), &DataType::Null);
     }
 
     #[test]

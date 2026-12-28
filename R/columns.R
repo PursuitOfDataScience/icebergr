@@ -81,6 +81,13 @@ known_column <- function(x, path, call) {
     if (!is.null(attributes(x))) attributes(x) <- NULL
     return(x)
   }
+  as_wkb <- if (inherits(x, "sfc")) "sf::st_as_binary(x)" else if (inherits(x, "wk_vctr")) "wk::as_wkb(x)"
+  if (!is.null(as_wkb)) {
+    refuse(
+      "holds places, which Iceberg has as well-known binary",
+      paste0("Convert it with blob::as_blob(unclass(", as_wkb, ")). vignette(\"types\", package = \"icebergr\") has more.")
+    )
+  }
   refuse(
     paste0("is of class ", paste(class(x), collapse = "/"), ", which icebergr does not know"),
     "Convert it first, for example with as.numeric() or as.character()."

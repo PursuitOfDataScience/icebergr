@@ -283,7 +283,15 @@ test_that("an append to a table Spark made is what every engine then reads", {
     mig = data.frame(id = 8:9, v = c("x", "w"), ts = at(c("2020-01-01 12:00:00", NA)), g = c("a", "c")),
     objects = data.frame(id = 8:9, g = c("a", "c")),
     # A delete reaches the rows written before it only, so this "a" stays.
-    eqdel = data.frame(id = 8:9, v = c("a", "b")), posdel = data.frame(id = 8:9, v = c("3", "6"))
+    eqdel = data.frame(id = 8:9, v = c("a", "b")), posdel = data.frame(id = 8:9, v = c("3", "6")),
+    # In version 3 each row has a number, and those of `upgraded` get theirs now.
+    dv = data.frame(id = 18:19, v = c("3", "6")), dflt = data.frame(id = 8:9, n = c(1L, NA)),
+    moved = data.frame(id = 28:29, g = c("a", "c"), v = NA_character_),
+    vectors = data.frame(id = 28:29, g = c("a", "c"), v = NA_character_),
+    upgraded = data.frame(id = 28:29, g = c("a", "c"), v = NA_character_),
+    upgraded_on = data.frame(id = 28:29, g = c("a", "c"), v = NA_character_),
+    upgraded_twice = data.frame(id = 28:29, g = c("a", "c"), v = NA_character_),
+    variants = data.frame(id = 28:29, v = c("{\"list\":[1,\"2\",{}],\"new\":-1.25}", NA))
   )
   # DuckDB does not read the accent that Spark leaves in a manifest, and PyIceberg
   # does not support equality deletes.
@@ -296,7 +304,7 @@ test_that("an append to a table Spark made is what every engine then reads", {
     got <- icebergr_collect(after)
     expect_equal(sort(got$id), sort(c(before$id, rows[[name]]$id)), label = name)
     column <- setdiff(names(rows[[name]]), "id")[1]
-    if (!is.na(column)) {
+    if (!is.na(column) && name != "variants") {
       one <- rows[[name]][[column]][[1]]
       expect_equal(
         ids(after, filter = .data[[!!column]] == !!one),
@@ -305,7 +313,8 @@ test_that("an append to a table Spark made is what every engine then reads", {
       )
     }
     table <- paste(after$ident, collapse = ".")
-    tables[[table]] <- got
+    tables[[table]] <- with_row_numbers(after)
+    expect_false(anyNA(tables[[table]][["_row_id"]]))
     skip[[table]] <- cannot[[name]]
   }
   expect_engines_agree(file.path(engines(), "spark"), tables, skip = skip)
@@ -338,8 +347,6 @@ test_that("the columns and partitions of any table that Spark made can change he
     tbl <- icebergr_update_schema(tbl, rename = stats::setNames(new, old), drop = "added")
     tbl <- icebergr_update_partitions(tbl, drop = subset(icebergr_partitions(tbl), transform != "void")$name)
     if ("id" %in% old) tbl <- icebergr_update_partitions(tbl, add = "bucket(3, id)")
-    writable <- summary(tbl)$format_version < 3L && !any(grepl("geo|variant|unknown", icebergr_schema(tbl)$type))
-    if (!writable) next
     tbl <- icebergr_append(tbl, before)
     expect_equal(as_rows(icebergr_collect(tbl)[old]), rep(as_rows(before), each = 2L), info = name)
     if ("id" %in% old) {
@@ -358,10 +365,6 @@ test_that("the rows of any table that Spark made can change here", {
     tbl <- spark_copy(name)
     before <- tryCatch(icebergr_collect(tbl), error = function(e) NULL)
     if (is.null(before) || !"id" %in% names(before)) next
-    if (summary(tbl)$format_version > 2L) {
-      expect_error(icebergr_delete(tbl, id == 1), "it has format version 3, where each row", info = name)
-      next
-    }
     is <- function(rows, what) expect_equal(as_rows(icebergr_collect(tbl)), as_rows(rows), info = paste(name, what))
     n <- nrow(before)
     first <- before$id[[1L]]
@@ -380,7 +383,7 @@ test_that("the rows of any table that Spark made can change here", {
     is(rbind(before[-c(1L, n), ], more), "after an overwrite")
     expect_equal(icebergr_check(tbl)$problem, character(), info = name)
     table <- paste(tbl$ident, collapse = ".")
-    tables[[table]] <- icebergr_collect(tbl)
+    tables[[table]] <- with_row_numbers(tbl)
     # An equality delete of rows that no change was about is still there.
     if (name %in% c("eqdel", "mor")) skip[[table]] <- "PyIceberg"
   }
@@ -484,24 +487,29 @@ test_that("any table that Spark made is read by every engine once it is compacte
   for (name in basename(dirname(dirname(made)))) {
     tbl <- spark_copy(name)
     files <- icebergr_files(tbl)
-    compact <- function() suppressMessages(icebergr_compact(tbl, files = files$file_path, dry_run = FALSE))
-    if (summary(tbl)$format_version > 2L) {
-      expect_error(compact(), "it has format version 3, where each row", info = name)
-      next
-    }
-    before <- tryCatch(icebergr_collect(tbl), error = function(e) NULL)
+    compact <- function() suppressMessages(icebergr_compact(tbl, files = unique(files$file_path), dry_run = FALSE))
+    before <- tryCatch(with_row_numbers(tbl), error = function(e) NULL)
     if (is.null(before)) {
       expect_error(compact(), "write.format.default|has been dropped since", info = name)
       next
     }
-    after <- compact()
-    expect_equal(as_rows(icebergr_collect(after)), as_rows(before), info = name)
+    tables[[name]] <- with_row_numbers(after <- compact())
+    if (name == "upgraded") {
+      # Its rows had no numbers yet. This commit gives them theirs, as Java's does.
+      got <- as.list(tables[[name]])
+      expect_true(all(is.na(before[["_row_id"]])))
+      expect_equal(anyDuplicated(got[["_row_id"]]), 0L)
+      commit <- max(icebergr_snapshots(after)$sequence_number)
+      expect_true(all(got[["_last_updated_sequence_number"]] == commit))
+      before <- before[1:3]
+    }
+    expect_equal(as_rows(tables[[name]][names(before)]), as_rows(before), info = name)
     now <- icebergr_files(after)
     expect_true(all(now$content == "data"), info = name)
     expect_length(intersect(now$file_path, files$file_path), 0L)
     expect_equal(icebergr_snapshots(after)$operation[[nrow(icebergr_snapshots(after))]], "replace")
     expect_equal(icebergr_check(after)$problem, character(), info = name)
-    tables[[paste(after$ident, collapse = ".")]] <- icebergr_collect(after)
+    names(tables)[[length(tables)]] <- paste(after$ident, collapse = ".")
   }
   expect_gt(length(tables), 25L)
   expect_engines_agree(file.path(engines(), "spark"), tables)
@@ -587,10 +595,44 @@ test_that("the default of a v3 column fills files older than the column", {
 })
 
 test_that("a v3 table opens whatever types its columns have", {
-  for (name in c("unk", "geom", "geog", "variant")) {
+  read <- function(name) {
     tbl <- spark_table(name)
-    expect_equal(ids(tbl, select = "id"), 1:3)
     expect_length(icebergr_schema(tbl)$name, 2L)
+    got <- icebergr_collect(tbl)
+    got[order(got$id), ]
+  }
+  expect_equal(as.data.frame(read("unk")), data.frame(id = 1:3, u = NA))
+  expect_equal(as.data.frame(read("variant")), data.frame(id = 1:3, v = NA_character_))
+  points <- lapply(
+    c("0101000000000000000000f03f0000000000000040", "0101000000000000000000e0bf0000000000805640"),
+    function(x) as.raw(strtoi(substring(x, seq(1, 41, 2), seq(2, 42, 2)), 16L))
+  )
+  for (name in c("geom", "geog")) {
+    got <- read(name)
+    expect_equal(got$id, 1:6)
+    expect_equal(unclass(got$g), c(list(NULL, NULL, NULL), points, list(NULL)), ignore_attr = TRUE)
+  }
+})
+
+test_that("variants that Java wrote are JSON, also of types that JSON does not have", {
+  got <- icebergr_collect(spark_table("variants"))
+  expect_equal(got$v[order(got$id)], c(
+    "{\"a\":{\"b\":true},\"b\":7,\"list\":[\"x\",2,null]}", "[\"x\",2,null]", "\"t\u00e9xt \\\"1\\\"\"", "-5",
+    "9007199254740993", "0.5", "false", "null", "12345678901234567890.25", "\"2026-01-02\"",
+    "\"2026-01-02T03:04:05.250001+00:00\"", "\"1969-12-31T23:59:59.000000\"", "\"AP8Q\"", NA
+  ))
+})
+
+test_that("the rows of a v3 table have the numbers that Spark reads", {
+  want <- utils::read.delim(file.path(engines(), "spark_rows.tsv"),
+    header = FALSE, col.names = c("name", "id", "_row_id", "_last_updated_sequence_number"), check.names = FALSE
+  )
+  expect_equal(unique(want$name), c("dv", "moved", "vectors", "upgraded", "upgraded_on", "upgraded_twice"))
+  for (name in unique(want$name)) {
+    got <- icebergr_collect(icebergr_scan(spark_table(name), select = names(want)[-1L]))
+    got <- as.data.frame(lapply(got, as.numeric), check.names = FALSE)
+    of <- want[want$name == name, -1L]
+    expect_equal(got[order(got$id), ], of[order(of$id), ], ignore_attr = "row.names", info = name)
   }
 })
 

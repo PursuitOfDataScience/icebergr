@@ -265,7 +265,7 @@ test_that("a table is partitioned in another way from now on, and filters find a
     id = 1:40, day = as.Date("2025-12-20") + 0:39, code = rep(c("aa1", "ab2", "b3", NA), 10)
   )
   part <- split(data, rep(1:5, each = 8))
-  for (version in 1:2) {
+  for (version in 1:3) {
     tbl <- icebergr_write(catalog, paste0("db.v", version), part[[1]],
       partition_by = c("day(day)", "code"), format_version = version
     )
@@ -319,7 +319,7 @@ test_that("a change of the partitioning is one that Iceberg can make, or says wh
   expect_error(icebergr_update_partitions(tbl, drop = "nope("), "no such partition field|Cannot read")
   expect_error(icebergr_update_partitions(tbl, add = "Petal.Width"), "already partitioned by Petal.Width")
   expect_error(icebergr_update_partitions(tbl, add = "nope"), "no such column")
-  expect_error(icebergr_update_partitions(tbl, add = "day(Species)"), "does not apply to a string column")
+  expect_error(icebergr_update_partitions(tbl, add = "day(Species)"), "does not apply to string columns")
   expect_error(icebergr_update_partitions(tbl, add = c(Species = "day(at)")), "the name of a column")
   expect_error(
     icebergr_update_partitions(tbl, add = c(Petal.Width = "truncate(1, Petal.Width)"), drop = "Petal.Width"),

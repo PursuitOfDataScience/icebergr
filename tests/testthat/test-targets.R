@@ -46,7 +46,7 @@ test_that("a stored table is the one that it was, whatever has happened to it si
 })
 
 test_that("a table is restored in versions 1 and 2 of the format, and after a rollback", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     catalog <- local_directory_catalog()
     icebergr_create_namespace(catalog, "db")
     tbl <- icebergr_create_table(catalog, "db.t", data.frame(id = 1L), format_version = version)

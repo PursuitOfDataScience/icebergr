@@ -84,6 +84,36 @@ test_that("a map is a map in DuckDB", {
   expect_equal(icebergr_collect(back), icebergr_collect(tbl))
 })
 
+test_that("variants and geometries are DuckDB's own, there and back", {
+  con <- local_duckdb()
+  catalog <- local_directory_catalog()
+  point <- function(x, y) c(as.raw(c(1, 1, 0, 0, 0)), writeBin(c(x, y), raw(), endian = "little"))
+  data <- tibble::tibble(
+    id = 1:3, v = c("{\"a\":1,\"b\":[1.5,\"x\"]}", "\"text\"", NA), place = list(point(1, 2), NULL, point(3, 4.5)), u = NA,
+    st = tibble::tibble(v = c("7", NA, "[]"), n = 1:3)
+  )
+  types <- c(v = "variant", place = "geometry", u = "unknown", st.v = "variant")
+  tbl <- icebergr_write(catalog, "db.t", data, types = types, format_version = 3)
+  icebergr_to_duckdb(tbl, con, "t")
+  types <- ask_duckdb(con, "SELECT data_type AS type FROM duckdb_columns() WHERE table_name = 't'")$type
+  expect_equal(types, c("INTEGER", "VARIANT", "GEOMETRY", "\"NULL\"", "STRUCT(v VARIANT, n INTEGER)"))
+  got <- ask_duckdb(con, "SELECT v::VARCHAR AS v, v.b[1]::DOUBLE AS b, place::VARCHAR AS place, u, st.v::VARCHAR AS st FROM t")
+  expect_equal(got$v, c("{'a': 1, 'b': [1.5, x]}", "text", NA))
+  expect_equal(got$b, c(1.5, NA, NA))
+  expect_equal(got$place, c("POINT (1 2)", NA, "POINT (3 4.5)"))
+  expect_true(all(is.na(got$u)))
+  expect_equal(got$st, c("7", NA, "[]"))
+
+  back <- icebergr_append(tbl, DBI::dbGetQueryArrow(con, "SELECT * FROM t"))
+  rows <- icebergr_collect(back)
+  expect_equal(rows[order(rows$id), ], icebergr_collect(tbl)[rep(1:3, each = 2), ])
+  new <- icebergr_write(catalog, "db.new", DBI::dbGetQueryArrow(con, "SELECT * FROM t"), format_version = 3)
+  expect_equal(icebergr_schema(new)$type[-3L], icebergr_schema(tbl)$type[-3L])
+  # DuckDB does not say where on earth the points are.
+  expect_equal(icebergr_schema(new)$type[[3L]], "geometry(srid:0)")
+  expect_equal(icebergr_collect(new), icebergr_collect(tbl))
+})
+
 test_that("a scan is handed over with its filter, names and limit", {
   con <- local_duckdb()
   tbl <- local_fixture_table(rows = 50)

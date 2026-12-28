@@ -315,7 +315,7 @@ test_that("columns are those that the table has now", {
   expect_equal(icebergr_check(after)$problem, character())
 })
 
-test_that("tables of format version 1 are compacted, and of version 3 not yet", {
+test_that("tables of format version 1 are compacted", {
   tbl <- in_files(few, format_version = 1L, partition_by = "g")
   one <- compacted(tbl)
   expect_equal(one$numbers, c(files = 18, new_files = 3, delete_files = 0))
@@ -323,16 +323,6 @@ test_that("tables of format version 1 are compacted, and of version 3 not yet", 
   tbl <- icebergr_update_partitions(one$tbl, drop = "g")
   expect_equal(compacted(tbl, files = data_files(tbl))$numbers, c(files = 3, new_files = 1, delete_files = 0))
   expect_equal(sort(rows_in(icebergr_reload(tbl))$id), sort(rows_in(tbl)$id))
-
-  catalog <- local_catalog()
-  tbl <- in_files(few, catalog = catalog)
-  file <- tbl$metadata_location
-  json <- sub('"format-version":2', '"format-version":3,"next-row-id":0', paste(readLines(file, warn = FALSE), collapse = ""))
-  path <- file.path(dirname(file), metadata_file_name())
-  writeLines(json, path)
-  other <- icebergr_catalog("memory", warehouse = catalog$warehouse)
-  icebergr_create_namespace(other, "db")
-  expect_error(plan(icebergr_register_table(other, "db.t", path)), "cannot compact \"t\": it has format version 3", ignore.case = TRUE)
 })
 
 test_that("how the new files are written is up to the table and the call", {

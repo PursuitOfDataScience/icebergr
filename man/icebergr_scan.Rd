@@ -171,9 +171,13 @@ let \code{\link[=icebergr_expire_snapshots]{icebergr_expire_snapshots()}} keep m
 \code{select} may also name Iceberg's metadata columns, which are not part of the
 table's schema: \verb{_file} (the data file each row came from), \verb{_pos} (its
 position in that file), \verb{_spec_id} (the partition spec it was written
-under) and \verb{_partition} (its partition values, as a struct). They are
+under) and \verb{_partition} (its partition values, as a struct). In a table of format version 3
+there are also \verb{_row_id}, a number that a row keeps for as long as it is in the table, and
+\verb{_last_updated_sequence_number}, the \code{sequence_number} in \code{\link[=icebergr_snapshots]{icebergr_snapshots()}} of the commit
+that last changed it. Before version 3 these two are \code{NA}. Metadata columns are
 matched exactly, whatever \code{case_sensitive} says, and a table column of the
-same name wins.
+same name wins. dplyr's \code{select()}, \code{pull()}, \code{count()} and \code{distinct()} take them by their
+names as well.
 }
 
 \section{Column names and time travel}{

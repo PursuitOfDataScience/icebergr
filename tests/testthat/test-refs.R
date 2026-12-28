@@ -11,7 +11,7 @@ local_states <- function(env = parent.frame(), ...) {
 ids <- function(tbl, ...) sort(icebergr_collect(icebergr_scan(tbl, ...))$id)
 
 test_that("a tag names a state for good", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     on <- local_states(format_version = version)
     tbl <- icebergr_create_tag(on$tbl, "now")
     tbl <- icebergr_create_tag(tbl, "then", snapshot_id = on$first)
@@ -118,7 +118,7 @@ test_that("a tag or branch is dropped, and its snapshot stays", {
 })
 
 test_that("a table goes back to an earlier state, and forth again", {
-  for (version in 1:2) {
+  for (version in 1:3) {
     on <- local_states(format_version = version)
     tbl <- icebergr_rollback(on$tbl, on$first)
     expect_equal(ids(tbl), 1:2)
