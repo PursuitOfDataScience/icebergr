@@ -73,8 +73,9 @@ revive_table <- function(x) {
 #' Open an Iceberg table
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`. Nested namespaces are
-#'   written `"a.b.table"`.
+#' @param table The table's name with its namespace, `"namespace.table"`, or
+#'   `"a.b.table"` in a nested namespace. A name that has a dot in it is given with
+#'   each level by itself: `c("db", "daily.v2")`.
 #'
 #' @return An `icebergr_table` handle.
 #'
@@ -103,7 +104,7 @@ revive_table <- function(x) {
 icebergr_table <- function(catalog, table) {
   catalog <- live_catalog(catalog)
   ident <- parse_identifier(table)
-  ptr <- rs_table_open(catalog$ptr, ident$namespace, ident$name)
+  ptr <- looking_for(table, rs_table_open(catalog$ptr, ident$namespace, ident$name))
   new_icebergr_table(ptr, catalog)
 }
 
@@ -113,7 +114,7 @@ icebergr_table <- function(catalog, table) {
 #' error to be caught.
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`.
+#' @param table The table's name, `"namespace.table"` or `c("namespace", "table")`.
 #'
 #' @return `TRUE` or `FALSE`.
 #'
@@ -469,7 +470,7 @@ icebergr_manifests <- function(tbl, snapshot_id = NULL) {
 #' Drop a table from its catalog
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`.
+#' @param table The table's name, `"namespace.table"` or `c("namespace", "table")`.
 #' @param purge Also delete the table's data and metadata files. Irreversible.
 #'
 #' @return `catalog`, invisibly.
@@ -500,12 +501,14 @@ icebergr_drop_table <- function(catalog, table, purge = FALSE) {
   catalog <- live_catalog(catalog)
   check_bool(purge, "purge")
   ident <- parse_identifier(table)
-  left <- rs_drop_table(catalog$ptr, ident$namespace, ident$name, purge)
+  left <- looking_for(
+    table, rs_drop_table(catalog$ptr, ident$namespace, ident$name, purge)
+  )
   if (length(left)) {
     shown <- utils::head(left, 5L)
     rlang::inform(c(
       paste0(
-        "Table ", table, " is gone, and ", length(left), " file(s) in its directory are not: ",
+        "Table ", name_label(ident), " is gone, and ", length(left), " file(s) in its directory are not: ",
         paste(encodeString(shown, quote = "\""), collapse = ", "),
         if (length(left) > length(shown)) paste(" and", length(left) - length(shown), "more"), "."
       ),
@@ -521,8 +524,9 @@ icebergr_drop_table <- function(catalog, table, purge = FALSE) {
 #' Rename a table
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param from,to Table identifiers, `"namespace.table"`. `to` may name a
-#'   different namespace if the catalog allows moving tables between them.
+#' @param from,to The table's name now and then, each `"namespace.table"` or
+#'   `c("namespace", "table")`. `to` may name a different namespace if the catalog
+#'   allows moving tables between them.
 #'
 #' @return `catalog`, invisibly.
 #'
@@ -543,9 +547,9 @@ icebergr_drop_table <- function(catalog, table, purge = FALSE) {
 #' @export
 icebergr_rename_table <- function(catalog, from, to) {
   catalog <- live_catalog(catalog)
-  a <- parse_identifier(from)
-  b <- parse_identifier(to)
-  rs_rename_table(catalog$ptr, a$namespace, a$name, b$namespace, b$name)
+  a <- parse_identifier(from, "from")
+  b <- parse_identifier(to, "to")
+  looking_for(from, rs_rename_table(catalog$ptr, a$namespace, a$name, b$namespace, b$name))
   invisible(catalog)
 }
 
@@ -568,6 +572,7 @@ icebergr_rename_table <- function(catalog, from, to) {
 icebergr_count <- function(x) {
   if (inherits(x, "icebergr_table")) {
     tbl <- live_table(x, arg = "x")
+    rs_check_unrestricted(tbl$ptr)
     current <- rs_table_current_snapshot(tbl$ptr)
     if (is.null(current)) {
       return(0)

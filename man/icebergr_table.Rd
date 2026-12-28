@@ -9,8 +9,9 @@ icebergr_table(catalog, table)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}. Nested namespaces are
-written \code{"a.b.table"}.}
+\item{table}{The table's name with its namespace, \code{"namespace.table"}, or
+\code{"a.b.table"} in a nested namespace. A name that has a dot in it is given with
+each level by itself: \code{c("db", "daily.v2")}.}
 }
 \value{
 An \code{icebergr_table} handle.

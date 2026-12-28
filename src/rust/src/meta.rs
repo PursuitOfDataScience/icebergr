@@ -66,6 +66,7 @@ fn snapshot_of(
 /// statistics flattened into a second, long table keyed by the file's row.
 #[extendr]
 fn rs_table_files(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> RResult<List> {
+    tbl.check_unrestricted()?;
     let snapshot = snapshot_of(&tbl, snapshot_id.into_option())?;
     let metadata = tbl.metadata();
     let table = &tbl.table;
@@ -204,6 +205,7 @@ fn rs_table_files(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> RR
 /// The manifests of a snapshot, from its manifest list.
 #[extendr]
 fn rs_table_manifests(tbl: ExternalPtr<RTable>, snapshot_id: Nullable<String>) -> RResult<List> {
+    tbl.check_unrestricted()?;
     let snapshot = snapshot_of(&tbl, snapshot_id.into_option())?;
     let mut paths = Vec::new();
     let mut lengths = Vec::new();

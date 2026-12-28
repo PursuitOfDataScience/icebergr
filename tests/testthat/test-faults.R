@@ -63,6 +63,137 @@ test_that("a change that was made succeeds, whatever became of the answer", {
   expect_ids(tbl, seq_len(rows))
 })
 
+test_that("a catalog that is busy is asked again", {
+  on <- faulty_catalog()
+  busy <- function(status, times, wait = 1) ask(on$uri, paste("busy", status, times, wait, sep = "/"))
+  # Once for its configuration, and twice for the table.
+  for (status in c(429, 503)) {
+    busy(status, 3)
+    took <- system.time(tbl <- on$now())[["elapsed"]]
+    expect_gte(took, 3)
+    expect_ids(tbl, 1:3)
+  }
+  # With 429 a server says that it did not look at the request, so a change is sent again.
+  busy(429, 2)
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  expect_ids(on$now(), 1:4)
+  expect_equal(nrow(icebergr_snapshots(tbl)), 2L)
+
+  # Nobody waits for an hour, and who is not to wait at all does not.
+  busy(429, 1, 3600)
+  took <- system.time(err <- expect_error(on$now(), class = "icebergr_http_error"))[["elapsed"]]
+  expect_equal(err$status, 429L)
+  expect_match(conditionMessage(err), "429 Too Many Requests: busy", fixed = TRUE)
+  expect_match(conditionMessage(err), "asks to wait 3600 seconds before the next try", fixed = TRUE)
+  busy(503, 1, "Fri,%2031%20Dec%202100%2023:59:59%20GMT")
+  err <- expect_error(on$now(), class = "icebergr_http_error")
+  expect_match(conditionMessage(err), "asks to wait until Fri, 31 Dec 2100 23:59:59 GMT before", fixed = TRUE)
+  busy(503, 1, "no")
+  expect_error(
+    icebergr_catalog("rest", uri = on$uri, "rest.client.max-retries" = 0), "503 Service Unavailable: busy",
+    fixed = TRUE, class = "icebergr_http_error"
+  )
+})
+
+test_that("a catalog is reached through a proxy where there is one", {
+  on <- faulty_catalog()
+  # The name leads nowhere, and the proxy knows better.
+  open <- function() icebergr_table(icebergr_catalog("rest", uri = "http://catalog.invalid"), "db.t")
+  withr::local_envvar(HTTP_PROXY = on$uri, http_proxy = NA, NO_PROXY = NA, no_proxy = NA, REQUEST_METHOD = NA)
+  expect_ids(open(), 1:3)
+  withr::local_envvar(NO_PROXY = "other.example,catalog.invalid")
+  expect_error(open(), "http://catalog.invalid/v1/config", fixed = TRUE, class = "icebergr_error")
+})
+
+# Nothing that AWS's tools would find on this computer is to be of help.
+local_no_aws_key <- function(env = parent.frame()) {
+  withr::local_envvar(
+    AWS_ACCESS_KEY_ID = NA, AWS_SECRET_ACCESS_KEY = NA, AWS_SESSION_TOKEN = NA, AWS_PROFILE = NA,
+    AWS_REGION = NA, AWS_DEFAULT_REGION = NA, AWS_CONTAINER_CREDENTIALS_FULL_URI = NA,
+    AWS_CONTAINER_CREDENTIALS_RELATIVE_URI = NA, AWS_ROLE_ARN = NA, AWS_WEB_IDENTITY_TOKEN_FILE = NA,
+    AWS_EC2_METADATA_DISABLED = "true", AWS_CONFIG_FILE = "none", AWS_SHARED_CREDENTIALS_FILE = "none",
+    .local_envir = env
+  )
+}
+
+test_that("requests are signed with the AWS key that there is", {
+  skip_if(!"s3" %in% icebergr_spec_support()$cargo_features, "this build has no S3")
+  local_no_aws_key()
+  on <- faulty_catalog()
+  on$get("sign/glue/us-east-1")
+  open <- function(..., region = "us-east-1") {
+    suppressWarnings(icebergr_catalog(
+      "rest",
+      uri = on$uri, "rest.sigv4-enabled" = TRUE, "rest.signing-name" = "glue",
+      "rest.signing-region" = region, ...
+    ))
+  }
+  own <- c("rest.access-key-id" = "AKIDUSER", "rest.secret-access-key" = "se/cret+1")
+  opened_with <- function(props, ...) do.call(open, c(as.list(props), list(...)))
+  # With a body and without one, and with a path that has to be encoded.
+  works <- function(catalog) {
+    tbl <- icebergr_table(catalog, "db.t")
+    rows <- icebergr_count(tbl)
+    tbl <- icebergr_append(tbl, data.frame(id = rows + 1L))
+    expect_ids(tbl, seq_len(rows + 1L))
+    expect_true(icebergr_table_exists(catalog, "db.t"))
+    expect_false(icebergr_table_exists(catalog, c("a b", "c/d+e")))
+  }
+  works(opened_with(own))
+  guest <- c(AWS_ACCESS_KEY_ID = "ASIDGUEST", AWS_SECRET_ACCESS_KEY = "se/cret+2", AWS_SESSION_TOKEN = "a+token/=")
+  withr::with_envvar(guest, works(open()))
+  withr::with_envvar(c(AWS_CONTAINER_CREDENTIALS_FULL_URI = paste0(on$uri, "/key")), works(open()))
+  file <- withr::local_tempfile(lines = c("[me]", "aws_access_key_id = AKIDUSER", "aws_secret_access_key = se/cret+1"))
+  withr::with_envvar(c(AWS_SHARED_CREDENTIALS_FILE = file, AWS_PROFILE = "me"), works(open()))
+  # The region can come from where AWS's tools have it, too.
+  withr::with_envvar(c(guest, AWS_REGION = "us-east-1"), works(open(region = "")))
+
+  refused <- function(code, message, class = "icebergr_error") {
+    err <- expect_error(code, class = class)
+    expect_match(conditionMessage(err), message, fixed = TRUE)
+  }
+  refused(open(), "found no AWS key to sign the request with")
+  refused(open(), "Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
+  refused(opened_with(own[1L]), "are of use only together")
+  refused(opened_with(own, region = ""), "such as \"us-east-1\"")
+  refused(opened_with(own, region = "eu-west-1"), "scoped to a valid region", "icebergr_http_error")
+  own[[2L]] <- "another"
+  refused(opened_with(own), "does not match the signature you provided", "icebergr_http_error")
+})
+
+test_that("AWS's own catalogs are signed for unasked, and see no other catalog's token", {
+  skip_if(!"s3" %in% icebergr_spec_support()$cargo_features, "this build has no S3")
+  local_no_aws_key()
+  on <- faulty_catalog()
+  on$get("sign/s3tables/eu-west-1")
+  withr::local_envvar(
+    AWS_ACCESS_KEY_ID = "AKIDUSER", AWS_SECRET_ACCESS_KEY = "se/cret+1", ICEBERGR_REST_TOKEN = "of-another",
+    ICEBERGR_ALLOW_INSECURE_CREDENTIALS = "true",
+    # The requests to Amazon end here.
+    HTTP_PROXY = on$uri, http_proxy = NA, NO_PROXY = NA, no_proxy = NA, REQUEST_METHOD = NA
+  )
+  uri <- "http://s3tables.eu-west-1.amazonaws.com/iceberg"
+  tbl <- icebergr_table(icebergr_catalog("rest", uri = uri), "db.t")
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  expect_ids(tbl, 1:4)
+  expect_equal(on$get("seen"), "none")
+  # Another catalog behind AWS's gateway may well want it.
+  icebergr_catalog(
+    "rest",
+    uri = "http://catalog.invalid", "rest.auth.type" = "sigv4", "rest.signing-name" = "s3tables",
+    "rest.signing-region" = "eu-west-1"
+  )
+  expect_equal(on$get("seen"), "Bearer of-another")
+
+  # A signature is good for one address.
+  on$get(paste0("move/", utils::URLencode("http://elsewhere.invalid/x?token=y", reserved = TRUE)))
+  err <- expect_error(icebergr_catalog("rest", uri = uri), class = "icebergr_error")
+  expect_match(
+    conditionMessage(err), "refused to follow a redirect to http://elsewhere.invalid, because the request is signed",
+    fixed = TRUE
+  )
+})
+
 test_that("a change that was refused is an error and leaves nothing behind", {
   on <- faulty_catalog()
   on$mode("409all")
@@ -314,4 +445,18 @@ test_that("a change dated before the last one is refused, and the clock is named
     expect_ids(icebergr_reload(tbl), 1:4)
   }
   expect_length(data_files(warehouse), 2L)
+})
+
+test_that("a table of which only a part may be seen still takes rows, and still shows none", {
+  on <- faulty_catalog()
+  restrict <- function(json) ask(on$uri, "restrict/", utils::URLencode(json, reserved = TRUE))
+  restrict('{"required-row-filter":{"type":"eq","term":"id","value":1}}')
+  tbl <- on$now()
+  expect_error(icebergr_collect(tbl), class = "icebergr_restricted")
+  tbl <- icebergr_append(tbl, data.frame(id = 4L))
+  expect_error(icebergr_collect(tbl), class = "icebergr_restricted")
+  tbl <- icebergr_update_properties(tbl, set = c(owner = "me"))
+  expect_error(icebergr_count(tbl), class = "icebergr_restricted")
+  restrict("{}")
+  expect_ids(icebergr_reload(tbl), 1:4)
 })

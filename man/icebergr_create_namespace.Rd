@@ -9,7 +9,9 @@ icebergr_create_namespace(catalog, namespace, properties = NULL)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{namespace}{The namespace to create. Accepts \code{"db"} or \code{c("a", "b")}.}
+\item{namespace}{The namespace to create: \code{"db"}, or \code{"a.b"} or \code{c("a", "b")} for \code{b} in
+\code{a}. A name that has a dot in it is one of a vector of several, or stands in \code{\link[=I]{I()}}:
+\code{I("a.b")}.}
 
 \item{properties}{Optional named character vector of namespace properties,
 such as \code{c(owner = "analytics")}. A \code{directory} catalog stores none.}

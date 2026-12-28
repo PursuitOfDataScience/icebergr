@@ -38,6 +38,8 @@ pub enum Kind {
     Unknown,
     /// More has happened to the table since a snapshot than that rows were appended.
     NotIncremental,
+    /// The catalog lets this account see only a part of the table.
+    Restricted,
     /// The catalog or storage took longer than the user allows.
     TimedOut,
     /// The user pressed Ctrl-C.
@@ -53,6 +55,7 @@ impl Kind {
             Kind::Conflict => "conflict",
             Kind::Unknown => "unknown",
             Kind::NotIncremental => "not_incremental",
+            Kind::Restricted => "restricted",
             Kind::TimedOut => "timed_out",
             Kind::Interrupted => "interrupted",
         }
@@ -112,6 +115,21 @@ impl Answer {
     fn code(&self) -> Option<i32> {
         self.status.split(' ').next()?.parse().ok()
     }
+
+    /// How long the server asks to wait: a number of seconds, or until a date.
+    fn wait(&self) -> Option<String> {
+        let asked = header(&self.headers, "retry-after")?;
+        Some(match asked.parse::<u64>() {
+            Ok(seconds) => format!("{seconds} seconds"),
+            Err(_) => format!("until {asked}"),
+        })
+    }
+}
+
+/// The value of one of the `headers`, as Rust prints a map of them.
+fn header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = headers.split_once(&format!("\"{name}\": \""))?;
+    value.split('"').next()
 }
 
 /// The message in the body of an error response.
@@ -273,12 +291,16 @@ fn scrub_userinfo(text: &str) -> String {
             .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
             .unwrap_or(tail.len());
         let (authority, after) = tail.split_at(end);
+        // Azure's locations have the name of a container where a user's would be.
+        let container = ["abfss://", "abfs://", "wasbs://", "wasb://"]
+            .iter()
+            .any(|scheme| head.ends_with(scheme));
         match authority.rfind('@') {
-            Some(at) => {
+            Some(at) if !container || authority[..at].contains(':') => {
                 out.push_str("<redacted>@");
                 out.push_str(&authority[at + 1..]);
             }
-            None => out.push_str(authority),
+            _ => out.push_str(authority),
         }
         rest = after;
     }
@@ -400,6 +422,49 @@ pub fn scrub<E: std::fmt::Display>(e: E) -> String {
     scrub_params(&scrub_userinfo(&e.to_string()))
 }
 
+/// `text` without the headers that a storage client prints of the answer to a request.
+///
+/// They are many times longer than what the store said, which comes after them. The one that
+/// tells where a bucket is stays.
+fn without_headers(text: &str) -> String {
+    const BEFORE: &str = "response: Parts ";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(BEFORE) {
+        let parts = &rest[at + BEFORE.len()..];
+        let Some(len) = braces_len(parts.as_bytes()) else {
+            break;
+        };
+        let (parts, after) = parts.split_at(len);
+        out.push_str(&rest[..at]);
+        let status = parts.trim_start_matches(['{', ' ']);
+        out.push_str(status.split(',').next().unwrap_or(status));
+        if let Some(region) = header(parts, "x-amz-bucket-region") {
+            out.push_str(", x-amz-bucket-region: ");
+            out.push_str(region);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The length of `text` up to the brace that closes the one it begins with.
+fn braces_len(text: &[u8]) -> Option<usize> {
+    let mut i = text.starts_with(b"{").then_some(1)?;
+    let mut open = 1;
+    while open > 0 {
+        match text.get(i)? {
+            b'{' => open += 1,
+            b'}' => open -= 1,
+            b'"' => i += 1 + quoted_len(&text[i + 1..], b'"'),
+            _ => {}
+        }
+        i += 1;
+    }
+    Some(i)
+}
+
 /// `e` as iceberg-rust's error, if it is one.
 fn as_iceberg<'a>(e: &'a (dyn StdError + 'static)) -> Option<&'a iceberg::Error> {
     match e.downcast_ref::<Failed>() {
@@ -507,96 +572,207 @@ const EXPIRED_TOKEN: &str = "A token is good for a limited time. If the one in \
      ICEBERGR_REST_TOKEN has expired, set a new one, and open the catalog and its tables again. \
      With ICEBERGR_REST_CREDENTIAL, icebergr gets its tokens itself and renews them.";
 
-/// What a failure means and what to do about it, by the words that tell it.
+const NO_TOKEN: &str = "The server wants to know who you are, and icebergr has nothing to tell it. \
+     Set the environment variable ICEBERGR_REST_TOKEN to a token, or ICEBERGR_REST_CREDENTIAL to \
+     \"client-id:client-secret\".";
+
+const WRONG_ADDRESS: &str = "Is this the address of an Iceberg REST catalog? `uri` is what comes \
+     before `/v1/config`, and that often has a path, as in \"https://host/api/catalog\". \
+     ?icebergr_first_connection has those of several products.";
+
+const TOKEN_ADDRESS: &str = "Many products give out tokens at another address than the catalog's. \
+     The environment variable ICEBERGR_REST_OAUTH2_SERVER_URI is for that.";
+
+const PROXY_PASSWORD: &str = "The proxy in the way wants a name and a password, which go into the \
+     environment variable HTTPS_PROXY: \"http://name:password@proxy.example.com:8080\".";
+
+const OUT_OF_REACH: &str = "This computer cannot reach that server. A company's servers often \
+     answer only in its own network or over its VPN, and those outside only through a proxy, \
+     which the environment variable HTTPS_PROXY names.";
+
+const EXPIRED_KEY: &str = "A temporary key for the storage has expired. If the catalog gave it, \
+     icebergr_reload() gets another. If it is your own, set a new one where that one is, such as \
+     in AWS_SESSION_TOKEN, and open the catalog and its tables again.";
+
+/// What a failure means and what to do about it, by the words that tell it, which are all in
+/// its text.
 ///
 /// For a table that icebergr cannot read, whether its data is intact and what does read it. A
 /// line that is indented is a command.
-const ADVICE: &[(&str, &str)] = &[
+const ADVICE: &[(&[&str], &str)] = &[
     (
-        "No CA certificates were loaded",
+        &["No CA certificates were loaded"],
         "HTTPS needs root certificates to tell who answers, and this machine has none. On Linux \
          they come with the package `ca-certificates`. If they are in a file elsewhere, name it \
          in the environment variable SSL_CERT_FILE.",
     ),
     (
-        "io operation timeout reached",
+        &["invalid peer certificate: UnknownIssuer"],
+        "The server's certificate is from an authority that this computer does not know. A \
+         company or its proxy can have one of its own: add that to those of the system, or name a \
+         file with it in the environment variable SSL_CERT_FILE, as ?icebergr_first_connection \
+         shows.",
+    ),
+    (
+        &["invalid peer certificate: certificate expired"],
+        "Either the server's certificate has expired, or the clock of this computer is wrong.",
+    ),
+    (
+        &["received corrupt message of type InvalidContentType"],
+        "The server answered without encryption. Its address may have another port, or begin with \
+         http://.",
+    ),
+    (&["dns error"], OUT_OF_REACH),
+    (&["Connect", "timed out"], OUT_OF_REACH),
+    (&["Connect", "Network is unreachable"], OUT_OF_REACH),
+    (&["Connect", "No route to host"], OUT_OF_REACH),
+    (&["proxy authorization required"], PROXY_PASSWORD),
+    (&["407 Proxy Authentication Required"], PROXY_PASSWORD),
+    (
+        &["tunnel error"],
+        "The proxy that the environment variable HTTPS_PROXY names did not let this through. A \
+         host that is reached without one goes into NO_PROXY.",
+    ),
+    (
+        &["io operation timeout reached"],
         "One request to the storage took longer than its limit, which is 30 seconds unless the \
          catalog property `opendal.io-timeout-ms` says otherwise. Raise it for a connection that \
          is slow.",
     ),
     (
-        "file in orc format is not supported",
+        &["file in orc format is not supported"],
         "The data is intact, and Spark, Trino and PyIceberg read it. To read it here, let Spark \
          write the table's files again, as Parquet:\n  \
          ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
          CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
     ),
     (
-        "file in avro format is not supported",
+        &["file in avro format is not supported"],
         "The data is intact, and Spark and Trino read it. To read it here, let Spark write the \
          table's files again, as Parquet:\n  \
          ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
          CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
     ),
     (
-        "Equality delete field id",
+        &["Equality delete field id"],
         "Rows were deleted by the values of a column that has been dropped since, and icebergr \
          cannot apply such a delete. The data is intact: DuckDB's iceberg_scan() reads the table, \
          and a snapshot from before the column was dropped can be read here, with the \
          `snapshot_id` of icebergr_scan().",
     ),
     (
-        ": the file stores it as ",
+        &[": the file stores it as "],
         "The file was probably added to the table without a look at its types, as Spark's \
          `add_files` does it. The data is intact, and the other columns can be read, with the \
          `select` of icebergr_scan().",
     ),
     (
-        "Partition value is not compatible",
+        &["Partition value is not compatible"],
         "Another writer has dropped a column that the rows were partitioned by when the table was \
          opened. Nothing was changed. Open the table again, with icebergr_reload(), and write to \
          that.",
     ),
     (
-        "to unknown snapshot",
+        &["to unknown snapshot"],
         "Another writer has expired the snapshot since the table was opened. icebergr_reload() has \
          the table as it is now.",
     ),
     (
-        "index overflow decoding byte array",
+        &["index overflow decoding byte array"],
         "A column holds more than 2 GB of text or bytes in one batch. Give icebergr_scan() a \
          smaller `batch_size`.",
     ),
     (
-        "encountered non UTF-8 data",
+        &["encountered non UTF-8 data"],
         "Text in an Iceberg table is UTF-8, and a column of this file holds other bytes. The other \
          columns can be read, with the `select` of icebergr_scan().",
     ),
     (
-        "multiple fields for name",
+        &["multiple fields for name"],
         "Iceberg calls a field inside a column `column.field`, so no column can have that name as \
          well. Rename one of the two.",
     ),
     (
-        "Unsupported table format version",
+        &["Unsupported table format version"],
         "This release of icebergr reads the versions 1 to 3. The data is intact, and a later \
          release may read it.",
     ),
     (
-        "Unknown type \"",
+        &["Unknown type \""],
         "This release of icebergr does not know a type that the table uses. The data is intact, \
          and a later release may read it.",
     ),
     (
-        "no KeyManagementClient was provided",
+        &["no KeyManagementClient was provided"],
         "The files of this table are encrypted, and icebergr cannot ask a key management service \
          for the key. The data is intact: an engine that is set up with that service reads it.",
     ),
+    (
+        &["region is missing"],
+        "The catalog did not say in which region the bucket is. Set the environment variable \
+         AWS_REGION, or give icebergr_catalog() the property `s3.region`, such as \"us-east-1\".",
+    ),
+    (
+        &["PermanentRedirect"],
+        "The bucket is in another region than the one that was asked: `x-amz-bucket-region` in \
+         the answer names it. Set the environment variable AWS_REGION to that, or the property \
+         `s3.region` of icebergr_catalog().",
+    ),
+    (
+        &["AuthorizationHeaderMalformed", "expecting"],
+        "Set the environment variable AWS_REGION to the region that is expected, or the property \
+         `s3.region` of icebergr_catalog().",
+    ),
+    (
+        &["RequestTimeTooSkewed"],
+        "The clock of this computer is wrong by a quarter of an hour or more. S3 refuses its \
+         requests until it is right.",
+    ),
+    (
+        &["failed to load signing credential", "service: s3"],
+        "The catalog gave no key for this storage, and there is none on this computer. Set \
+         AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, with AWS_SESSION_TOKEN for a temporary \
+         one, or sign in with AWS's command line tools. For data that is open to everybody, give \
+         icebergr_catalog() `s3.allow-anonymous` = TRUE.",
+    ),
+    (
+        &["failed to load signing credential", "service: gcs"],
+        "The catalog gave no key for this storage, and there is none on this computer. Run \
+         `gcloud auth application-default login`, or name a key file in the environment variable \
+         GOOGLE_APPLICATION_CREDENTIALS. For data that is open to everybody, give \
+         icebergr_catalog() `gcs.allow-anonymous` = TRUE.",
+    ),
+    (
+        &["failed to load signing credential", "service: azdls"],
+        "The catalog gave no key for this storage, and there is none on this computer. Run \
+         `az login`, or set ICEBERGR_ADLS_SAS_TOKEN, or ICEBERGR_ADLS_ACCOUNT_NAME with \
+         ICEBERGR_ADLS_ACCOUNT_KEY.",
+    ),
+    (
+        &["found no AWS key to sign the request with"],
+        "Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, with AWS_SESSION_TOKEN for a temporary \
+         one, or sign in with AWS's command line tools. To send the token in ICEBERGR_REST_TOKEN \
+         instead, give icebergr_catalog() `rest.auth.type` = \"oauth2\".",
+    ),
+    (&["ExpiredToken"], EXPIRED_KEY),
+    (
+        &["security token included in the request is expired"],
+        EXPIRED_KEY,
+    ),
+    (
+        &["Signature not valid in the specified time frame"],
+        EXPIRED_KEY,
+    ),
+    (&["service: gcs", "Invalid Credentials"], EXPIRED_KEY),
 ];
 
 /// Wrap an error with context.
 pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
-    let e: &(dyn StdError + 'static) = &e;
+    explain(what, &e, EXPIRED_TOKEN)
+}
+
+/// `of_token` is what to do where a catalog refuses the token, or the lack of one.
+fn explain(what: &str, e: &(dyn StdError + 'static), of_token: &'static str) -> RError {
     let stopped = |e: &(dyn StdError + 'static)| match e.downcast_ref::<Failed>() {
         Some(Failed::Stopped(stopped)) => Some(*stopped),
         _ => e.downcast_ref::<Stopped>().copied(),
@@ -621,12 +797,18 @@ pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
     let unauthorized = answer
         .as_ref()
         .is_some_and(|a| a.code() == Some(401) && !a.about_token);
-    let said = scrub(describe(e));
+    let wait = answer.as_ref().and_then(Answer::wait);
+    let said = without_headers(&scrub(describe(e)));
     let advice = if unauthorized {
-        Some(EXPIRED_TOKEN)
+        Some(of_token)
     } else {
         let mut known = ADVICE.iter();
-        known.find_map(|(words, advice)| said.contains(words).then_some(*advice))
+        known.find_map(|(words, advice)| {
+            words
+                .iter()
+                .all(|word| said.contains(word))
+                .then_some(*advice)
+        })
     };
     let error = RError {
         message: format!("{what}: {said}"),
@@ -640,6 +822,10 @@ pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
         }),
         files: Vec::new(),
     };
+    let error = match wait {
+        Some(wait) => error.with_line(format!("It asks to wait {wait} before the next try.")),
+        None => error,
+    };
     match advice {
         Some(advice) => error.with_line(advice),
         None => error,
@@ -651,16 +837,54 @@ pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
 /// Lists the property keys that were supplied so the user can see what the
 /// catalog was given, and deliberately never their values.
 pub fn config_err<E: StdError + 'static>(what: &str, keys: &[String], e: E) -> RError {
-    let listed = if keys.is_empty() {
+    ctx(what, e).with_line(supplied(keys))
+}
+
+fn supplied(keys: &[String]) -> String {
+    let mut sorted = keys.to_vec();
+    sorted.sort();
+    let listed = if sorted.is_empty() {
         "none".to_string()
     } else {
-        let mut sorted = keys.to_vec();
-        sorted.sort();
         sorted.join(", ")
     };
-    ctx(what, e).with_line(format!(
-        "Properties supplied (keys only, values withheld): {listed}"
-    ))
+    format!("Properties supplied (keys only, values withheld): {listed}")
+}
+
+/// The same for the first request to a REST catalog, which can go to anything else, or
+/// without what the catalog wants to know.
+pub fn no_catalog<E: StdError + 'static>(keys: &[String], e: E) -> RError {
+    let given = |names: &[&str]| {
+        let known = |key: &String| names.iter().any(|name| key.eq_ignore_ascii_case(name));
+        keys.iter().any(known)
+    };
+    let of_token = if given(&["token", "credential", "header.authorization"]) {
+        EXPIRED_TOKEN
+    } else {
+        NO_TOKEN
+    };
+    let error = explain("could not connect to the REST catalog", &e, of_token);
+    let answer = error.answer.as_deref();
+    let not_there = answer.is_some_and(|a| matches!(a.code(), Some(404 | 405)));
+    let says = |texts: &[&str]| texts.iter().any(|text| error.message.contains(text));
+    let no_endpoint = says(&["may not be a token endpoint"]);
+    let error = if no_endpoint || answer.is_some_and(|a| a.about_token) {
+        if (no_endpoint || not_there) && !given(&["oauth2-server-uri"]) {
+            error.with_line(TOKEN_ADDRESS)
+        } else {
+            error
+        }
+    } else if not_there
+        || says(&[
+            "Failed to parse response from rest catalog server",
+            "refused to follow a redirect to another address",
+        ])
+    {
+        error.with_line(WRONG_ADDRESS)
+    } else {
+        error
+    };
+    error.with_line(supplied(keys))
 }
 
 /// An error for a feature that exists in Iceberg but is not compiled in.
@@ -714,6 +938,14 @@ mod tests {
     }
 
     #[test]
+    fn a_container_in_azure_is_no_user() {
+        let text = "Failed to load manifest list abfss://lake@acct.dfs.core.windows.net/t/m.avro";
+        assert_eq!(scrub(text), text);
+        let got = scrub("wasbs://user:pa55@acct.blob.core.windows.net/t");
+        assert!(!got.contains("pa55"), "{got}");
+    }
+
+    #[test]
     fn several_urls_are_all_handled() {
         let got = scrub("https://a:b@one/ then https://c:d@two/x");
         assert!(!got.contains("b@") && !got.contains("d@"), "{got}");
@@ -729,6 +961,45 @@ mod tests {
             got.contains("foo=1"),
             "the innocent parameter survives: {got}"
         );
+    }
+
+    #[test]
+    fn the_headers_of_what_a_store_answered_are_left_out() {
+        let said = r#"at read, context: { uri: https://b.s3.amazonaws.com/x, response: Parts { status: 403, version: HTTP/1.1, headers: {"x-amz-id-2": "a}\"{", "server": "AmazonS3"} }, service: s3 } => S3Error { code: "InvalidAccessKeyId" }"#;
+        assert_eq!(
+            without_headers(said),
+            r#"at read, context: { uri: https://b.s3.amazonaws.com/x, status: 403, service: s3 } => S3Error { code: "InvalidAccessKeyId" }"#
+        );
+        let moved = r#"response: Parts { status: 301, version: HTTP/1.1, headers: {"x-amz-bucket-region": "us-east-1"} } => S3Error"#;
+        assert_eq!(
+            without_headers(moved),
+            "status: 301, x-amz-bucket-region: us-east-1 => S3Error"
+        );
+        for odd in [
+            "",
+            "response: Parts ",
+            "response: Parts }",
+            "response: Parts { status: 403, headers: {\"a\": \"b",
+        ] {
+            assert_eq!(without_headers(odd), odd);
+        }
+    }
+
+    #[test]
+    fn a_store_without_a_key_is_told_apart_from_the_others() {
+        let advice = |service: &str| {
+            let said = format!(
+                "Unexpected (persistent) at read, context: {{ called: reqsign::Sign, service: \
+                 {service}, path: x }} => signing http request, source: failed to load signing \
+                 credential"
+            );
+            let e = iceberg::Error::new(iceberg::ErrorKind::Unexpected, said);
+            ctx("could not plan the scan", e).to_string()
+        };
+        assert!(advice("s3").contains("AWS_ACCESS_KEY_ID"));
+        assert!(advice("gcs").contains("gcloud"));
+        assert!(advice("azdls").contains("az login"));
+        assert!(!advice("fs").contains("computer"));
     }
 
     #[test]

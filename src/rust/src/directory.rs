@@ -95,6 +95,16 @@ fn check_level(level: &str) -> Result<()> {
             ),
         ));
     }
+    // Windows would make the directory without them, and so give a table another name.
+    if cfg!(windows) && level.ends_with(['.', ' ']) {
+        return Err(Error::new(
+            ErrorKind::DataInvalid,
+            format!(
+                "{level:?} cannot name a namespace or table in a directory catalog on Windows, \
+                 where no directory's name ends in a dot or a space."
+            ),
+        ));
+    }
     if level.len() > MAX_NAME {
         return Err(Error::new(
             ErrorKind::DataInvalid,

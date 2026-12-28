@@ -735,6 +735,7 @@ pub fn check_rewritable(tbl: &RTable, settings: &Settings, what: &str) -> RResul
             tbl.table.identifier().name()
         )));
     }
+    tbl.check_unrestricted()?;
     check_writable(tbl, settings, what)
 }
 

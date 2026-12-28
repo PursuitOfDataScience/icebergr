@@ -18,18 +18,38 @@ table from then on:
   page                       502 with the page of a proxy, and it is never made
   silent                     no answer comes, and it is never made
 
+GET /busy/STATUS/TIMES/WAIT makes it answer the next TIMES requests with STATUS, whatever they
+are, and ask for WAIT with a Retry-After header, unless WAIT is "no". It does nothing else.
+
 GET /life/SECONDS makes it want a token with every request, and lets the tokens that it
 issues live that long. GET /tokens says how many it has issued.
+
+GET /vend/SECONDS/HOW makes it hand out a key to S3 with each table, to a client that asks
+for one. It lasts that long, and is among the table's properties if HOW is "config", and in
+a list of credentials if HOW is "list". s3_proxy.py knows these keys. With 0 seconds it
+hands out no more. GET /address/URL makes it say that S3 is there, and GET /restrict/JSON
+sends that text along as the table's read restrictions.
+
+GET /sign/NAME/REGION makes it want a signature with every request, for that service and
+region of AWS, by one of the keys in KEYS, and has AWS's own library for Python say whether
+it is right. GET /key gives the second one away, as AWS does to the containers that it runs.
+GET /seen says which token the last request had besides. GET /move/URL makes it send
+everybody there.
+
+It also takes the requests that a client sends to a proxy, for a catalog at any address.
 """
 
 import copy
+import hashlib
 import http.server
 import json
 import os
+import re
 import socketserver
 import sys
 import threading
 import time
+import urllib.parse
 import uuid
 
 warehouse = sys.argv[2]
@@ -37,8 +57,18 @@ if "://" not in warehouse:
     warehouse = "file://" + os.path.abspath(warehouse)
 lock = threading.RLock()
 tables = {}
-state = {"mode": "ok", "life": None}
+state = {
+    "mode": "ok", "busy": None, "life": None, "vend": None, "address": None, "restrict": None,
+    "sign": None, "seen": "none", "move": None,
+}
 issued = {}
+
+# Each key's secret, and the token without which it is of no use.
+KEYS = {"AKIDUSER": ("se/cret+1", None), "ASIDGUEST": ("se/cret+2", "a+token/=")}
+SIGNATURE = re.compile(
+    "AWS4-HMAC-SHA256 Credential=([^/]+)/[0-9]{8}/([^/]+)/([^/]+)/aws4_request, *"
+    "SignedHeaders=([^,]+), *Signature=([0-9a-f]{64})"
+)
 
 
 def now():
@@ -183,10 +213,12 @@ class Catalog(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def answer(self, status, body=None, kind="application/json"):
+    def answer(self, status, body=None, kind="application/json", headers=()):
         data = b"" if body is None else (body if isinstance(body, str) else json.dumps(body)).encode()
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        for name, value in headers:
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -196,10 +228,91 @@ class Catalog(http.server.BaseHTTPRequestHandler):
 
     def loaded(self, name):
         table = tables[name]
-        self.answer(200, {"metadata-location": table["location"], "metadata": table["metadata"]})
+        answer = {"metadata-location": table["location"], "metadata": table["metadata"]}
+        if state["vend"] and self.headers["X-Iceberg-Access-Delegation"] == "vended-credentials":
+            until = now() + int(1000 * float(state["vend"][0]))
+            key = {
+                "s3.access-key-id": "until-%d" % until,
+                "s3.secret-access-key": "secret",
+                "s3.session-token": "token-%d" % until,
+                "s3.session-token-expires-at-ms": str(until),
+            }
+            if state["vend"][1] == "config":
+                answer["config"] = key
+            else:
+                answer["storage-credentials"] = [
+                    {"prefix": "s3", "config": {**key, "s3.access-key-id": "wrong"}},
+                    {"prefix": table["metadata"]["location"], "config": key},
+                ]
+        if state["address"]:
+            answer.setdefault("config", {})["s3.endpoint"] = state["address"]
+        if state["restrict"]:
+            answer["read-restrictions"] = json.loads(state["restrict"])
+        self.answer(200, answer)
 
     def parts(self):
-        return [p for p in self.path.split("?")[0].split("/") if p]
+        # A client gives a proxy the whole address. That of an AWS catalog ends in "iceberg".
+        parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        return parts[1:] if parts[0] == "iceberg" else parts
+
+    def misfit(self, body):
+        """What is wrong with the signature of a request, or None."""
+        from botocore.auth import SigV4Auth
+        from botocore.awsrequest import AWSRequest
+        from botocore.credentials import Credentials
+
+        given = SIGNATURE.fullmatch(self.headers["Authorization"] or "")
+        if not given:
+            return "Missing Authentication Token"
+        key, region, name, signed, signature = given.groups()
+        if [name, region] != state["sign"]:
+            return "Credential should be scoped to a valid region."
+        if key not in KEYS or KEYS[key][1] != self.headers["X-Amz-Security-Token"]:
+            return "The security token included in the request is invalid."
+        signed = signed.split(";")
+        # Whatever can change what is asked for has to be signed.
+        must = ["host", "x-amz-date", "x-amz-content-sha256", "x-amz-security-token"]
+        must += ["content-type", "original-authorization", "x-iceberg-access-delegation"]
+        if [name for name in must if name in self.headers and name not in signed]:
+            return "'Host' or 'X-Amz-Date' must be a 'SignedHeader' in the AWS 'Authorization'"
+        if hashlib.sha256(body).hexdigest() != self.headers["X-Amz-Content-SHA256"]:
+            return "The body is not what was signed"
+        path = urllib.parse.urlsplit(self.path)._replace(scheme="", netloc="").geturl()
+        request = AWSRequest(
+            method=self.command,
+            url="http://" + self.headers["Host"] + path,
+            headers={name: self.headers[name] for name in signed},
+            data=body,
+        )
+        request.context["timestamp"] = self.headers["X-Amz-Date"]
+        signer = SigV4Auth(Credentials(key, *KEYS[key]), name, region)
+        text = signer.string_to_sign(request, signer.canonical_request(request))
+        if signer.signature(text, request) == signature:
+            return None
+        return "The request signature we calculated does not match the signature you provided."
+
+    def is_signed(self, body=b""):
+        """Whether the request is signed as it should be, or need not be."""
+        state["seen"] = self.headers["Original-Authorization"] or "none"
+        if state["move"]:
+            self.answer(307, headers=[("Location", state["move"])])
+            return False
+        misfit = self.misfit(body) if state["sign"] else None
+        if misfit:
+            self.problem(403, "ForbiddenException", misfit)
+        return not misfit
+
+    def is_busy(self):
+        """Whether the request was turned away."""
+        with lock:
+            if not state["busy"] or int(state["busy"][1]) < 1:
+                return False
+            status, times, wait = state["busy"]
+            state["busy"] = [status, int(times) - 1, wait]
+        headers = [] if wait == "no" else [("Retry-After", urllib.parse.unquote(wait))]
+        body = {"error": {"message": "busy", "type": "SlowDownException", "code": int(status)}}
+        self.answer(int(status), body, headers=headers)
+        return True
 
     def signed_in(self):
         """Whether the request has a token that is still good, or needs none."""
@@ -215,12 +328,33 @@ class Catalog(http.server.BaseHTTPRequestHandler):
         if parts[0] == "fault":
             state["mode"] = parts[1]
             return self.answer(200, {"mode": parts[1]})
+        if parts[0] == "busy":
+            state["busy"] = parts[1:]
+            return self.answer(200, {"busy": parts[1:]})
         if parts[0] == "life":
             state["life"] = float(parts[1])
             return self.answer(200, {"life": state["life"]})
         if parts[0] == "tokens":
             return self.answer(200, str(len(issued)), "text/plain")
-        if not self.signed_in():
+        if parts[0] == "vend":
+            state["vend"] = parts[1:] if float(parts[1]) else None
+            return self.answer(200, {"vend": parts[1:]})
+        if parts[0] in ("address", "restrict"):
+            state[parts[0]] = urllib.parse.unquote(parts[1])
+            return self.answer(200, {parts[0]: state[parts[0]]})
+        if parts[0] == "sign":
+            state["sign"] = parts[1:]
+            return self.answer(200, {"sign": parts[1:]})
+        if parts[0] == "seen":
+            return self.answer(200, state["seen"], "text/plain")
+        if parts[0] == "key":
+            secret, token = KEYS["ASIDGUEST"]
+            key = {"AccessKeyId": "ASIDGUEST", "SecretAccessKey": secret, "Token": token}
+            return self.answer(200, {**key, "Expiration": "2100-01-01T00:00:00Z"})
+        if parts[0] == "move":
+            state["move"] = urllib.parse.unquote(parts[1])
+            return self.answer(200, {"move": state["move"]})
+        if self.is_busy() or not self.signed_in() or not self.is_signed():
             return
         with lock:
             if parts[1:] == ["config"]:
@@ -237,9 +371,12 @@ class Catalog(http.server.BaseHTTPRequestHandler):
         self.problem(404, "NoSuchTableException", "there is no such table")
 
     def do_HEAD(self):
-        self.answer(204 if self.parts()[-1] in tables else 404)
+        if self.is_signed():
+            self.answer(204 if self.parts()[-1] in tables else 404)
 
     def do_DELETE(self):
+        if not self.is_signed():
+            return
         with lock:
             tables.pop(self.parts()[-1], None)
         self.answer(204)
@@ -247,12 +384,14 @@ class Catalog(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         parts, mode = self.parts(), state["mode"]
+        if self.is_busy():
+            return
         if parts[-1] == "tokens":
             token = "T%d" % (len(issued) + 1)
             issued["Bearer " + token] = time.time()
             answer = {"access_token": token, "token_type": "bearer", "expires_in": state["life"]}
             return self.answer(200, answer)
-        if not self.signed_in():
+        if not self.signed_in() or not self.is_signed(body):
             return
         request = json.loads(body)
         if mode.startswith("409"):

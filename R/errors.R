@@ -24,6 +24,10 @@
 #' * `icebergr_commit_unknown`: nobody can say whether the change was made; see below.
 #' * `icebergr_not_incremental`: more has happened to a table since a snapshot than that rows
 #'   were appended, so `icebergr_scan(after = )` cannot read what is new.
+#' * `icebergr_restricted`: the catalog lets this account see only a part of a table, and
+#'   wants the reader to leave out the rest or to mask it. icebergr does not do that yet, so it
+#'   shows none of the table's rows, files or bounds and changes no row that is there. Its
+#'   metadata can be looked at, and rows can be appended.
 #' * `icebergr_timeout`: the catalog or the storage took longer than
 #'   `ICEBERGR_TIMEOUT_SECONDS`, which is 300 unless it is set.
 #' * `icebergr_http_error`: a server refused a request. The condition has the `status`
@@ -97,6 +101,7 @@ raise <- function(e, call = user_call()) {
       conflict = "icebergr_concurrent_commit",
       unknown = "icebergr_commit_unknown",
       not_incremental = "icebergr_not_incremental",
+      restricted = "icebergr_restricted",
       timed_out = "icebergr_timeout"
     ),
     if (!is.null(answer)) "icebergr_http_error",

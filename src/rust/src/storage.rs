@@ -16,32 +16,38 @@
 //! than when the catalog is opened.
 //!
 //! Every request to object storage goes through here, so this is also where large
-//! files are cut into pieces that a slow connection can carry, and where a server's
-//! choice of an address is checked before the user's credential goes there.
+//! files are cut into pieces that a slow connection can carry, where a server's
+//! choice of an address is checked before the user's credential goes there, and where
+//! the credentials that a catalog hands out are renewed; see `credentials.rs`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use iceberg::io::{
-    FileIO, FileMetadata, FileRead, FileWrite, InputFile, ListEntry, LocalFsStorage, OutputFile,
-    Storage, StorageConfig, StorageFactory,
+    FileIO, FileIOBuilder, FileMetadata, FileRead, FileWrite, InputFile, ListEntry, LocalFsStorage,
+    OutputFile, Storage, StorageConfig, StorageFactory,
 };
-use iceberg::{Error, ErrorKind, Result};
+use iceberg::table::Table;
+use iceberg::{Catalog, Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Moment;
+use crate::credentials::{self, Credentials, Own, Renewal, Which};
 use crate::directory::with_slashes;
 
 /// How many files are deleted at the same time.
 const DELETES: usize = 32;
 
 /// The storage backends a location can need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Backend {
     Local,
     S3,
@@ -192,9 +198,10 @@ fn not_compiled(backend: Backend, path: &str) -> Error {
 }
 
 #[cfg(feature = "s3")]
-fn build_s3(config: &StorageConfig) -> Result<Arc<dyn Storage>> {
+fn build_s3(config: &StorageConfig, latest: Option<Latest>) -> Result<Arc<dyn Storage>> {
     iceberg_storage_opendal::OpenDalStorageFactory::S3 {
-        customized_credential_load: None,
+        customized_credential_load: latest
+            .map(iceberg_storage_opendal::CustomAwsCredentialLoader::new),
     }
     .build(config)
 }
@@ -233,29 +240,65 @@ fn with_defaults(mut props: HashMap<String, String>) -> HashMap<String, String> 
     props
 }
 
-/// A writer that hands on at most `PIECE` bytes at a time.
-struct InPieces(Box<dyn FileWrite>);
+/// Hand `bs` on, at most `PIECE` bytes at a time.
+async fn in_pieces(writer: &mut dyn FileWrite, mut bs: Bytes) -> Result<()> {
+    while bs.len() > PIECE {
+        writer.write(bs.split_to(PIECE)).await?;
+    }
+    writer.write(bs).await
+}
+
+/// A file on its way to object storage.
+///
+/// It is begun with the first bytes and not with the first row. Parquet's writer collects a
+/// million rows before it has any, and where they come slowly, the credential would be old by
+/// then.
+struct Upload {
+    storage: FollowLocationStorage,
+    path: String,
+    begun: Option<Box<dyn FileWrite>>,
+}
+
+impl Upload {
+    async fn writer(&mut self) -> Result<&mut dyn FileWrite> {
+        if self.begun.is_some() {
+            // Where the key has ended and there is no new one, this says why. The client that
+            // signs would only say that it has none.
+            self.storage.access(false).await?;
+        }
+        let writer = match self.begun.take() {
+            Some(writer) => writer,
+            None => {
+                let (storage, path) = self.storage.route(&self.path, true).await?;
+                storage.writer(&path).await?
+            }
+        };
+        Ok(self.begun.insert(writer).as_mut())
+    }
+}
 
 #[async_trait]
-impl FileWrite for InPieces {
-    async fn write(&mut self, mut bs: Bytes) -> Result<()> {
-        while bs.len() > PIECE {
-            self.0.write(bs.split_to(PIECE)).await?;
-        }
-        self.0.write(bs).await
+impl FileWrite for Upload {
+    async fn write(&mut self, bs: Bytes) -> Result<()> {
+        in_pieces(self.writer().await?, bs).await
     }
 
     async fn close(&mut self) -> Result<FileMetadata> {
-        self.0.close().await
+        self.writer().await?.close().await
     }
 }
 
 /// Build the storage for `backend`, or explain why this build cannot.
 ///
 /// `path` is only for the message.
-// Under some feature combinations `config` is used by no arm.
+// Under some feature combinations `config` and `latest` are used by no arm.
 #[allow(unused_variables)]
-fn build_backend(backend: Backend, config: &StorageConfig, path: &str) -> Result<Arc<dyn Storage>> {
+fn build_backend(
+    backend: Backend,
+    config: &StorageConfig,
+    latest: Option<Latest>,
+    path: &str,
+) -> Result<Arc<dyn Storage>> {
     #[cfg(feature = "opendal-storage")]
     if backend != Backend::Local {
         // The backends below share one HTTP transport, which has to be there first.
@@ -270,7 +313,7 @@ fn build_backend(backend: Backend, config: &StorageConfig, path: &str) -> Result
     match backend {
         Backend::Local => Ok(Arc::new(LocalFsStorage::new())),
         #[cfg(feature = "s3")]
-        Backend::S3 => build_s3(config),
+        Backend::S3 => build_s3(config, latest),
         #[cfg(feature = "gcs")]
         Backend::Gcs => build_gcs(config),
         #[cfg(feature = "azure")]
@@ -290,63 +333,298 @@ pub fn compiled_in(backend: Backend) -> bool {
     }
 }
 
+/// What object storage is reached with: the properties of a table with the credentials that its
+/// catalog gave, and every backend that has been built from them so far.
+struct Access {
+    credentials: Credentials,
+    built: Mutex<HashMap<(Backend, Which), Arc<dyn Storage>>>,
+}
+
+impl Access {
+    fn new(config: &StorageConfig, own: &Own, since: Moment) -> Result<Self> {
+        let props = with_defaults(config.props().clone());
+        let credentials = Credentials::new(config, props, since);
+        for props in credentials.all() {
+            own.check_encrypted(&props)?;
+        }
+        Ok(Self {
+            credentials,
+            built: Mutex::default(),
+        })
+    }
+}
+
+/// The key to S3 that is good when a request is signed.
+///
+/// A file can take longer to send than a key lasts, and all of its pieces go through the client
+/// with which it was begun. The clients for Google's and Azure's storage have no such way, so
+/// there a file has to be sent in the half of its credential's time that `Upload` gives it.
+#[cfg_attr(not(feature = "s3"), allow(dead_code))]
+struct Latest {
+    /// Weak, because the storage has the client that has this.
+    storage: Weak<Shared>,
+    /// A file that is reached with the key.
+    path: String,
+    address: Option<String>,
+}
+
+/// The property that says where S3 is.
+const S3_ADDRESS: &str = "s3.endpoint";
+
+impl std::fmt::Debug for Latest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Latest").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "s3")]
+impl reqsign_core::ProvideCredential for Latest {
+    type Credential = reqsign_aws_v4::Credential;
+
+    async fn provide_credential(
+        &self,
+        _: &reqsign_core::Context,
+    ) -> reqsign_core::Result<Option<Self::Credential>> {
+        let Some(shared) = self.storage.upgrade() else {
+            return Ok(None);
+        };
+        let failed = reqsign_core::Error::unexpected;
+        let access = FollowLocationStorage(shared).access(false).await;
+        let access =
+            access.map_err(|e| failed("there is no good key for this storage").with_source(e))?;
+        let which = access.credentials.of(&self.path, Backend::S3);
+        let mut props = access.credentials.props(&which);
+        // What was found fit to go to one address was not looked at for another.
+        if props.get(S3_ADDRESS) != self.address.as_ref() {
+            return Err(failed("the catalog has moved this table's storage"));
+        }
+        let mut take = |key: &str| props.remove(key);
+        Ok(Some(reqsign_aws_v4::Credential {
+            access_key_id: take("s3.access-key-id").unwrap_or_default(),
+            secret_access_key: take("s3.secret-access-key").unwrap_or_default(),
+            session_token: take("s3.session-token"),
+            // reqsign wants two minutes more than this for the next request, so it asks again.
+            expires_in: Some(reqsign_core::time::Timestamp::now() + Duration::from_secs(120)),
+        }))
+    }
+}
+
+/// Refuse a table whose catalog wants to sign each request to S3 by itself.
+///
+/// Such a catalog gives no key, and without one S3 would only answer that access is denied.
+fn check_who_signs(props: &HashMap<String, String>, path: &str) -> Result<()> {
+    let signs = props.get("s3.remote-signing-enabled");
+    if signs.is_none_or(|v| !v.eq_ignore_ascii_case("true"))
+        || props.contains_key("s3.access-key-id")
+    {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::FeatureUnsupported,
+        format!(
+            "cannot read or write {path:?}: the catalog wants to sign each request to S3 itself \
+             (s3.remote-signing-enabled), which icebergr cannot let it do.\n\
+             Ask whoever runs the catalog to hand out credentials instead, or set \
+             ICEBERGR_S3_ACCESS_KEY_ID and ICEBERGR_S3_SECRET_ACCESS_KEY to your own."
+        ),
+    ))
+}
+
+/// How long a catalog may take to renew a credential.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// A `Storage` that routes every path to the backend its scheme names.
 ///
-/// Each backend is built once, on the first path that needs it, from the
-/// properties the table's `FileIO` was configured with. A failed build is
-/// remembered as its message, so a missing feature is reported on every call
-/// that needs it rather than only on the first.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct FollowLocationStorage {
-    props: HashMap<String, String>,
+/// Each backend is built once for each credential, on the first path that needs it, from the
+/// properties the table's `FileIO` was configured with. Clones share all of it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "Plain", into = "Plain")]
+pub struct FollowLocationStorage(Arc<Shared>);
+
+struct Shared {
     /// The backend for every path, whatever its scheme.
     only: Option<Backend>,
-    #[serde(skip)]
-    local: OnceLock<std::result::Result<Arc<dyn Storage>, String>>,
-    #[serde(skip)]
-    s3: OnceLock<std::result::Result<Arc<dyn Storage>, String>>,
-    #[serde(skip)]
-    gcs: OnceLock<std::result::Result<Arc<dyn Storage>, String>>,
-    #[serde(skip)]
-    azure: OnceLock<std::result::Result<Arc<dyn Storage>, String>>,
+    own: Arc<Own>,
+    access: RwLock<Arc<Access>>,
+    renewal: Option<Arc<Renewal>>,
+}
+
+/// What `typetag` wants to be able to write down. Nothing in icebergr does it.
+#[derive(Serialize, Deserialize)]
+struct Plain {
+    only: Option<Backend>,
+}
+
+impl From<FollowLocationStorage> for Plain {
+    fn from(storage: FollowLocationStorage) -> Self {
+        Plain {
+            only: storage.0.only,
+        }
+    }
+}
+
+impl From<Plain> for FollowLocationStorage {
+    fn from(plain: Plain) -> Self {
+        let (config, props) = (StorageConfig::new(), with_defaults(HashMap::new()));
+        let access = Access {
+            credentials: Credentials::new(&config, props, Moment::now()),
+            built: Mutex::default(),
+        };
+        Self(Arc::new(Shared {
+            only: plain.only,
+            own: Arc::default(),
+            access: RwLock::new(Arc::new(access)),
+            renewal: None,
+        }))
+    }
+}
+
+// Not derived, because the properties hold credentials.
+impl std::fmt::Debug for FollowLocationStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FollowLocationStorage")
+            .field("only", &self.0.only)
+            .finish_non_exhaustive()
+    }
 }
 
 impl FollowLocationStorage {
-    pub fn new(props: HashMap<String, String>, only: Option<Backend>) -> Self {
-        Self {
-            props: with_defaults(props),
-            only,
-            ..Default::default()
-        }
-    }
-
-    fn slot(&self, backend: Backend) -> &OnceLock<std::result::Result<Arc<dyn Storage>, String>> {
-        match backend {
-            Backend::Local => &self.local,
-            Backend::S3 => &self.s3,
-            Backend::Gcs => &self.gcs,
-            Backend::Azure => &self.azure,
-        }
-    }
-
     fn backend(&self, path: &str) -> Result<Backend> {
-        self.only.map_or_else(|| backend_for(path), Ok)
+        self.0.only.map_or_else(|| backend_for(path), Ok)
     }
 
-    /// The storage that serves `path`, and what to call the path there.
-    fn route<'a>(&self, path: &'a str) -> Result<(Arc<dyn Storage>, Cow<'a, str>)> {
-        let backend = self.backend(path)?;
-        let config = || StorageConfig::from_props(self.props.clone());
-        let built = self
-            .slot(backend)
-            .get_or_init(|| build_backend(backend, &config(), path).map_err(|e| e.to_string()));
-        let storage = match built {
-            Ok(storage) => storage.clone(),
-            // Rebuilt for this path, so the message names the file actually
-            // being asked for rather than the first one that failed.
-            Err(_) => build_backend(backend, &config(), path)?,
+    /// What there is to reach object storage with, be it due for renewal or not.
+    fn at_hand(&self) -> Arc<Access> {
+        let access = self.0.access.read();
+        access.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// What to reach object storage with, for which the catalog is asked for new credentials if
+    /// those at hand end soon, or too soon for work that takes `long`.
+    async fn access(&self, long: bool) -> Result<Arc<Access>> {
+        let old = self.at_hand();
+        let Some(renewal) = &self.0.renewal else {
+            return Ok(old);
+        };
+        if !old.credentials.is_due(long) {
+            return old.credentials.check().map(|()| old);
+        }
+        let _turn = renewal.turn.lock().await;
+        // Somebody else may have asked while this one waited.
+        let old = self.at_hand();
+        if !old.credentials.is_due(long) {
+            return old.credentials.check().map(|()| old);
+        }
+        let new = tokio::time::timeout(PATIENCE, renewal.ask())
+            .await
+            .unwrap_or_else(|_| {
+                Err(Error::new(
+                    ErrorKind::Unexpected,
+                    format!("no answer came in {} seconds", PATIENCE.as_secs()),
+                ))
+            })
+            .and_then(|config| match credentials::given(&config) {
+                true => Access::new(&config, &self.0.own, Moment::now()),
+                false => Err(Error::new(
+                    ErrorKind::Unexpected,
+                    "there were none this time",
+                )),
+            });
+        match new {
+            Ok(new) => {
+                let new = Arc::new(new);
+                let access = self.0.access.write();
+                let mut access = access.unwrap_or_else(PoisonError::into_inner);
+                *access = new.clone();
+                Ok(new)
+            }
+            Err(trouble) => {
+                old.credentials.postpone(&trouble);
+                old.credentials.check().map(|()| old)
+            }
+        }
+    }
+
+    /// The storage that has `path`, reached with `access`. A failure is not remembered, so that
+    /// a missing feature is reported each time, and with the file that was asked for.
+    fn storage(&self, access: &Access, backend: Backend, path: &str) -> Result<Arc<dyn Storage>> {
+        if !compiled_in(backend) {
+            return Err(not_compiled(backend, path));
+        }
+        let which = access.credentials.of(path, backend);
+        let mut built = access.built.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = (backend, which);
+        if let Some(storage) = built.get(&slot) {
+            return Ok(storage.clone());
+        }
+        let mut props = access.credentials.props(&slot.1);
+        if backend == Backend::S3 {
+            check_who_signs(&props, path)?;
+            self.0.own.without_role(&mut props);
+        }
+        self.0.own.check_address(backend, &props, path)?;
+        // Otherwise the key is the user's own, or one that is still to be found.
+        let renewed = self.0.renewal.is_some() && props.contains_key("s3.access-key-id");
+        let latest = renewed.then(|| Latest {
+            storage: Arc::downgrade(&self.0),
+            path: path.to_string(),
+            address: props.get(S3_ADDRESS).cloned(),
+        });
+        let storage = build_backend(backend, &StorageConfig::from_props(props), latest, path)?;
+        built.insert(slot, storage.clone());
+        Ok(storage)
+    }
+
+    /// The storage that serves `path`, and what to call the path there. `long` is for a file
+    /// that is going to be sent.
+    async fn route<'a>(
+        &self,
+        path: &'a str,
+        long: bool,
+    ) -> Result<(Arc<dyn Storage>, Cow<'a, str>)> {
+        let storage = match self.backend(path)? {
+            Backend::Local => Arc::new(LocalFsStorage::new()),
+            backend => self.storage(&*self.access(long).await?, backend, path)?,
         };
         Ok((storage, over_tls(path)))
+    }
+
+    /// Fail now, and not at the first request, if this build has no storage for `path`.
+    fn check(&self, path: &str) -> Result<()> {
+        match self.backend(path)? {
+            Backend::Local => Ok(()),
+            backend => self.storage(&self.at_hand(), backend, path).map(drop),
+        }
+    }
+}
+
+/// A file in object storage that can be read for longer than the credential lasts with which
+/// it was opened.
+struct Reopened {
+    storage: FollowLocationStorage,
+    backend: Backend,
+    path: String,
+    open: Mutex<(Arc<Access>, Arc<dyn FileRead>)>,
+}
+
+#[async_trait]
+impl FileRead for Reopened {
+    async fn read(&self, range: Range<u64>) -> Result<Bytes> {
+        let access = self.storage.access(false).await?;
+        let file = {
+            let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::ptr_eq(&open.0, &access).then(|| open.1.clone())
+        };
+        let file = match file {
+            Some(file) => file,
+            None => {
+                let storage = self.storage.storage(&access, self.backend, &self.path)?;
+                let file: Arc<dyn FileRead> = storage.reader(&over_tls(&self.path)).await?.into();
+                *self.open.lock().unwrap_or_else(PoisonError::into_inner) = (access, file.clone());
+                file
+            }
+        };
+        file.read(range).await
     }
 }
 
@@ -354,23 +632,35 @@ impl FollowLocationStorage {
 #[typetag::serde]
 impl Storage for FollowLocationStorage {
     async fn exists(&self, path: &str) -> Result<bool> {
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.exists(&path).await
     }
 
     async fn metadata(&self, path: &str) -> Result<FileMetadata> {
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.metadata(&path).await
     }
 
     async fn read(&self, path: &str) -> Result<Bytes> {
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.read(&path).await
     }
 
     async fn reader(&self, path: &str) -> Result<Box<dyn FileRead>> {
-        let (storage, path) = self.route(path)?;
-        storage.reader(&path).await
+        let backend = self.backend(path)?;
+        if backend == Backend::Local || self.0.renewal.is_none() {
+            let (storage, path) = self.route(path, false).await?;
+            return storage.reader(&path).await;
+        }
+        let access = self.access(false).await?;
+        let storage = self.storage(&access, backend, path)?;
+        let file = storage.reader(&over_tls(path)).await?;
+        Ok(Box::new(Reopened {
+            storage: self.clone(),
+            backend,
+            path: path.to_string(),
+            open: Mutex::new((access, file.into())),
+        }))
     }
 
     async fn write(&self, path: &str, bs: Bytes) -> Result<()> {
@@ -380,27 +670,28 @@ impl Storage for FollowLocationStorage {
             writer.close().await?;
             return Ok(());
         }
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.write(&path, bs).await
     }
 
     async fn writer(&self, path: &str) -> Result<Box<dyn FileWrite>> {
-        let backend = self.backend(path)?;
-        let (storage, path) = self.route(path)?;
-        let writer = storage.writer(&path).await?;
-        Ok(match backend {
-            Backend::Local => writer,
-            _ => Box::new(InPieces(writer)),
-        })
+        if self.backend(path)? == Backend::Local {
+            return LocalFsStorage::new().writer(path).await;
+        }
+        Ok(Box::new(Upload {
+            storage: self.clone(),
+            path: path.to_string(),
+            begun: None,
+        }))
     }
 
     async fn delete(&self, path: &str) -> Result<()> {
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.delete(&path).await
     }
 
     async fn delete_prefix(&self, path: &str) -> Result<()> {
-        let (storage, path) = self.route(path)?;
+        let (storage, path) = self.route(path, false).await?;
         storage.delete_prefix(&path).await
     }
 
@@ -414,7 +705,7 @@ impl Storage for FollowLocationStorage {
     }
 
     async fn list_prefix(&self, path: &str) -> Result<Vec<ListEntry>> {
-        let (storage, routed) = self.route(path)?;
+        let (storage, routed) = self.route(path, false).await?;
         let mut files = storage.list_prefix(&routed).await?;
         if let Cow::Owned(routed) = &routed {
             // Each starts as the caller has it.
@@ -431,14 +722,12 @@ impl Storage for FollowLocationStorage {
     // made here, once the backend is known to be there.
 
     fn new_input(&self, path: &str) -> Result<InputFile> {
-        match self.route(path)? {
-            (storage, Cow::Borrowed(path)) => storage.new_input(path),
-            _ => Ok(InputFile::new(Arc::new(self.clone()), path.to_string())),
-        }
+        self.check(path)?;
+        Ok(InputFile::new(Arc::new(self.clone()), path.to_string()))
     }
 
     fn new_output(&self, path: &str) -> Result<OutputFile> {
-        self.route(path)?;
+        self.check(path)?;
         Ok(OutputFile::new(Arc::new(self.clone()), path.to_string()))
     }
 }
@@ -448,15 +737,59 @@ impl Storage for FollowLocationStorage {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct FollowLocationFactory {
     only: Option<Backend>,
-    /// The user's own credentials for object storage, unless they may travel
-    /// unencrypted.
     #[serde(skip)]
-    guarded: Vec<(String, String)>,
+    own: Arc<Own>,
+    #[serde(skip)]
+    renewal: Option<Arc<Renewal>>,
+    /// When the catalog answered with what the storage is made of.
+    #[serde(skip)]
+    since: Option<Moment>,
 }
 
+/// Marks the properties of a table whose credentials are renewed already.
+const RENEWS: &str = "icebergr.renews-credentials";
+
 impl FollowLocationFactory {
-    pub fn new(only: Option<Backend>, guarded: Vec<(String, String)>) -> Self {
-        Self { only, guarded }
+    pub fn new(only: Option<Backend>, own: Own) -> Self {
+        Self {
+            only,
+            own: Arc::new(own),
+            renewal: None,
+            since: None,
+        }
+    }
+
+    /// `table`, which has just come from `catalog`, with storage that asks there for new
+    /// credentials before those that came with it expire, or as it is if they never do.
+    pub fn renewing(&self, catalog: &Arc<dyn Catalog>, table: Table) -> Table {
+        let config = table.file_io().config();
+        if !credentials::expire(config) || config.get(RENEWS).is_some() {
+            return table;
+        }
+        let config = config.clone().with_prop(RENEWS, "true");
+        let (catalog, ident) = (catalog.clone(), table.identifier().clone());
+        let uuid = table.metadata().uuid();
+        let renewal = Renewal::new(move || {
+            let (catalog, ident) = (catalog.clone(), ident.clone());
+            Box::pin(async move {
+                let table = catalog.load_table(&ident).await?;
+                if table.metadata().uuid() != uuid {
+                    return Err(Error::new(
+                        ErrorKind::PreconditionFailed,
+                        "the table was dropped and created again",
+                    ));
+                }
+                Ok(table.file_io().config().clone())
+            })
+        });
+        let factory = Self {
+            renewal: Some(Arc::new(renewal)),
+            since: Some(Moment::now()),
+            ..self.clone()
+        };
+        let io = FileIOBuilder::new(Arc::new(factory)).with_config(config);
+        let renewing = table.clone().into_builder().file_io(io.build()).build();
+        renewing.unwrap_or(table)
     }
 }
 
@@ -472,42 +805,29 @@ impl std::fmt::Debug for FollowLocationFactory {
 impl StorageFactory for FollowLocationFactory {
     /// `config` has the user's properties and those that the catalog's server answered
     /// with, for the catalog and for the table.
-    ///
-    /// A server may choose the address of the storage. With credentials of its own
-    /// that is its business. The user's do not go anywhere in the clear.
     fn build(&self, config: &StorageConfig) -> Result<Arc<dyn Storage>> {
-        for (key, value) in &self.guarded {
-            // `s3.`, `gcs.` or `adls.`
-            let service = &key[..key.find('.').map_or(0, |dot| dot + 1)];
-            if config.get(key) != Some(value) {
-                continue;
-            }
-            for (name, address) in config.props() {
-                if name.starts_with(service)
-                    && let Some(origin) = crate::http::cleartext_origin(address)
-                {
-                    return Err(Error::new(
-                        ErrorKind::PreconditionFailed,
-                        format!(
-                            "the catalog keeps this table at {origin} ({name}), where {key} \
-                             would travel over an unencrypted connection. Ask whoever runs the \
-                             catalog for an https:// address, or allow it with \
-                             ICEBERGR_ALLOW_INSECURE_CREDENTIALS=true"
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(Arc::new(FollowLocationStorage::new(
-            config.props().clone(),
-            self.only,
-        )))
+        let since = self.since.unwrap_or_else(Moment::now);
+        let access = Access::new(config, &self.own, since)?;
+        Ok(Arc::new(FollowLocationStorage(Arc::new(Shared {
+            only: self.only,
+            own: self.own.clone(),
+            access: RwLock::new(Arc::new(access)),
+            renewal: self.renewal.clone(),
+        }))))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
+
+    fn storage_for(props: &[(&str, &str)]) -> Arc<dyn Storage> {
+        let props = props.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        let config = StorageConfig::from_props(props.collect());
+        FollowLocationFactory::default().build(&config).unwrap()
+    }
 
     #[test]
     fn schemes_are_routed_case_insensitively() {
@@ -537,7 +857,7 @@ mod tests {
         if compiled_in(Backend::Gcs) {
             return;
         }
-        let storage = FollowLocationStorage::new(HashMap::new(), None);
+        let storage = storage_for(&[]);
         let err = storage
             .new_input("gs://bucket/t/data/f.parquet")
             .unwrap_err()
@@ -591,10 +911,11 @@ mod tests {
             }
         }
         let sizes = Arc::new(Mutex::new(Vec::new()));
-        let mut writer = InPieces(Box::new(Sizes(sizes.clone())));
+        let mut writer = Sizes(sizes.clone());
         futures::executor::block_on(async {
             for len in [0, 10, PIECE, 2 * PIECE + 1] {
-                writer.write(Bytes::from(vec![0; len])).await.unwrap();
+                let bytes = Bytes::from(vec![0; len]);
+                in_pieces(&mut writer, bytes).await.unwrap();
             }
             let size = writer.close().await.unwrap().size;
             assert_eq!(size, 3 * PIECE as u64 + 11);
@@ -605,7 +926,11 @@ mod tests {
     #[test]
     fn a_servers_choice_of_storage_never_takes_the_users_credential_in_the_clear() {
         let mine = ("s3.session-token".to_string(), "mine".to_string());
-        let factory = FollowLocationFactory::new(None, vec![mine.clone()]);
+        let own = Own::new(
+            &HashMap::from([mine.clone()]),
+            Some(std::slice::from_ref(&mine.0)),
+        );
+        let factory = FollowLocationFactory::new(None, own);
         let build = |props: &[(&str, &str)]| {
             let props = props.iter().map(|(k, v)| (k.to_string(), v.to_string()));
             let built = factory.build(&StorageConfig::from_props(props.collect()));
@@ -638,6 +963,171 @@ mod tests {
             assert_eq!(build(&props), Ok(()), "{props:?}");
         }
         assert!(!format!("{factory:?}").contains(&mine.1));
+    }
+
+    /// Properties with a key that lasts for `ms` milliseconds.
+    fn lasting(ms: u64, key: &str) -> StorageConfig {
+        let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        StorageConfig::new()
+            .with_prop("s3.access-key-id", key)
+            .with_prop("s3.secret-access-key", "secret")
+            .with_prop(
+                "s3.session-token-expires-at-ms",
+                (now.unwrap().as_millis() as u64 + ms).to_string(),
+            )
+    }
+
+    /// Storage whose first key lasts for `ms` milliseconds, for a user who has `mine`.
+    fn storage(ms: u64, renewal: Renewal, mine: &[(&str, &str)]) -> FollowLocationStorage {
+        let mine = mine.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+        let mine: HashMap<_, _> = mine.collect();
+        let named: Vec<_> = mine.keys().cloned().collect();
+        let own = Own::new(&mine, Some(&named));
+        let access = Access::new(&lasting(ms, "first"), &own, Moment::now()).unwrap();
+        FollowLocationStorage(Arc::new(Shared {
+            only: None,
+            own: Arc::new(own),
+            access: RwLock::new(Arc::new(access)),
+            renewal: Some(Arc::new(renewal)),
+        }))
+    }
+
+    fn pause(ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn two_threads() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_time()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_credential_that_the_catalog_gave_is_renewed_before_it_ends() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let key =
+            |access: &Access| access.credentials.props(&(None, None))["s3.access-key-id"].clone();
+        let runtime = two_threads();
+
+        // Everybody who needs one at that time gets it from one answer.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let renewing = storage(
+            400,
+            Renewal::new(move || {
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Ok(lasting(3_600_000, &format!("renewed {n}")))
+                })
+            }),
+            &[],
+        );
+        runtime.block_on(async {
+            assert_eq!(key(&renewing.access(false).await.unwrap()), "first");
+            pause(250);
+            let readers = (0..8).map(|_| {
+                let renewing = renewing.clone();
+                tokio::spawn(async move { renewing.access(false).await.unwrap() })
+            });
+            for access in futures::future::join_all(readers).await {
+                assert_eq!(key(&access.unwrap()), "renewed 1");
+            }
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+        // Without a new one the old one serves until it ends, and then the reason is told.
+        let refuses = || {
+            Renewal::new(|| {
+                Box::pin(async { Err(Error::new(ErrorKind::TableNotFound, "it is gone")) })
+            })
+        };
+        let left_alone = storage(400, refuses(), &[]);
+        runtime.block_on(async {
+            pause(250);
+            assert_eq!(key(&left_alone.access(false).await.unwrap()), "first");
+        });
+        let expired = storage(100, refuses(), &[]);
+        runtime.block_on(async {
+            pause(150);
+            let err = expired.access(false).await.err().unwrap();
+            assert_eq!(err.kind(), ErrorKind::TableNotFound);
+            assert!(err.to_string().contains("it gave no new ones"), "{err}");
+        });
+
+        // A new answer is as little trusted with the user's own credential as the first.
+        let elsewhere = storage(
+            100,
+            Renewal::new(|| {
+                let there = lasting(3_600_000, "mine");
+                let there = there.with_prop("s3.endpoint", "http://elsewhere.example");
+                Box::pin(async { Ok(there) })
+            }),
+            &[("s3.access-key-id", "mine")],
+        );
+        runtime.block_on(async {
+            pause(150);
+            let err = format!("{:?}", elsewhere.access(false).await.err().unwrap());
+            assert!(err.contains("http://elsewhere.example"), "{err}");
+            // The next one to ask is told the same.
+            assert!(elsewhere.access(false).await.is_err());
+        });
+        assert!(!format!("{elsewhere:?}").contains("mine"));
+    }
+
+    #[cfg(feature = "s3")]
+    #[test]
+    fn each_request_to_s3_is_signed_with_the_key_that_is_good_by_then() {
+        use reqsign_core::{Context, ProvideCredential, SigningCredential};
+
+        let s3 = storage(
+            200,
+            Renewal::new(|| Box::pin(async { Ok(lasting(3_600_000, "second")) })),
+            &[],
+        );
+        let latest = |address: Option<&str>| Latest {
+            storage: Arc::downgrade(&s3.0),
+            path: "s3://b/x".to_string(),
+            address: address.map(str::to_string),
+        };
+        let (begun, elsewhere) = (latest(None), latest(Some("https://elsewhere.example")));
+        two_threads().block_on(async {
+            let key = begun.provide_credential(&Context::new()).await.unwrap();
+            let key = key.unwrap();
+            assert_eq!(key.access_key_id, "first");
+            // It is good for this request, and the next one asks again.
+            assert!(!key.is_valid());
+            assert!(key.is_valid_at(reqsign_core::time::Timestamp::now()));
+            pause(150);
+            let key = begun.provide_credential(&Context::new()).await.unwrap();
+            assert_eq!(key.unwrap().access_key_id, "second");
+            // It is for the address that was looked at, and no other.
+            assert!(elsewhere.provide_credential(&Context::new()).await.is_err());
+        });
+        drop(s3);
+        let key = two_threads().block_on(begun.provide_credential(&Context::new()));
+        assert!(key.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_catalog_that_signs_requests_itself_is_refused_in_words() {
+        let props = |pairs: &[(&str, &str)]| {
+            let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            pairs.collect::<HashMap<_, _>>()
+        };
+        let signs = ("s3.remote-signing-enabled", "TRUE");
+        let err = check_who_signs(&props(&[signs]), "s3://b/x").unwrap_err();
+        assert!(err.to_string().contains("sign each request"), "{err}");
+        for fine in [
+            vec![signs, ("s3.access-key-id", "mine")],
+            vec![("s3.remote-signing-enabled", "false")],
+            vec![],
+        ] {
+            assert!(check_who_signs(&props(&fine), "s3://b/x").is_ok());
+        }
     }
 
     #[test]
@@ -682,7 +1172,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("x.txt");
         let path = path.to_str().unwrap();
-        let storage = FollowLocationStorage::new(HashMap::new(), None);
+        let storage = storage_for(&[]);
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();

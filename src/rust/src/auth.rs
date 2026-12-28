@@ -33,23 +33,29 @@ use crate::http::cleartext_origin;
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
 
 /// No token is trusted for longer, whatever the server says.
-const A_MONTH: Duration = Duration::from_secs(30 * 24 * 3600);
+pub const A_MONTH: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// A moment, by two clocks. One stands still while the computer sleeps, and somebody
 /// can set the other.
 #[derive(Debug, Clone, Copy)]
-struct Moment(Instant, SystemTime);
+pub struct Moment(Instant, SystemTime);
 
 impl Moment {
-    fn now() -> Self {
+    pub fn now() -> Self {
         Moment(Instant::now(), SystemTime::now())
     }
 
-    fn after(self, wait: Duration) -> Self {
+    pub fn after(self, wait: Duration) -> Self {
         Moment(self.0 + wait, self.1 + wait)
     }
 
-    fn is_past(self) -> bool {
+    /// The time from this one until `ms` milliseconds after 1970, by the clock of the system.
+    pub fn until(self, ms: u64) -> Duration {
+        let here = self.1.duration_since(SystemTime::UNIX_EPOCH);
+        Duration::from_millis(ms).saturating_sub(here.unwrap_or_default())
+    }
+
+    pub fn is_past(self) -> bool {
         Instant::now() >= self.0 || SystemTime::now() >= self.1
     }
 }
@@ -182,6 +188,8 @@ pub struct SignIn {
     token: Arc<Mutex<Option<Token>>>,
     /// Whether the user has a credential that must not travel unencrypted.
     guard: bool,
+    /// Whether a token is of no use there.
+    without_token: bool,
 }
 
 impl SignIn {
@@ -189,6 +197,16 @@ impl SignIn {
         SignIn {
             token: Arc::default(),
             guard,
+            without_token: false,
+        }
+    }
+
+    /// Give no token to a catalog that takes none, though the user has one for another.
+    #[cfg(feature = "s3")]
+    pub fn without_token(guard: bool) -> Self {
+        SignIn {
+            without_token: true,
+            ..SignIn::new(guard)
         }
     }
 
@@ -198,7 +216,7 @@ impl SignIn {
         let headers = own_headers(props)?;
         let source = match auth_type.as_deref() {
             // The client adds the user's own headers after this one.
-            _ if headers.contains_key(AUTHORIZATION) => Source::Nothing,
+            _ if self.without_token || headers.contains_key(AUTHORIZATION) => Source::Nothing,
             Some(AUTH_TYPE_NONE) => Source::Nothing,
             None | Some(AUTH_TYPE_OAUTH2) => {
                 if let Some(token) = get(REST_CATALOG_PROP_TOKEN) {
@@ -224,7 +242,7 @@ impl SignIn {
                     ErrorKind::FeatureUnsupported,
                     format!(
                         "icebergr cannot sign in with {REST_CATALOG_PROP_AUTH_TYPE} = {other:?}, \
-                         only with \"{AUTH_TYPE_OAUTH2}\" or \"{AUTH_TYPE_NONE}\""
+                         only with \"{AUTH_TYPE_OAUTH2}\", \"sigv4\" or \"{AUTH_TYPE_NONE}\""
                     ),
                 ));
             }

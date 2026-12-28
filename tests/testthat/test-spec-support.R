@@ -35,6 +35,7 @@ test_that("the things this version deliberately omits are marked unsupported", {
   # Not our omission, but upstream's, and worth stating plainly.
   expect_true("Hadoop/filesystem catalog" %in% unsupported)
   expect_true("Reading a single field of a struct" %in% unsupported)
+  expect_true("Row filters and masks of a catalog" %in% unsupported)
 })
 
 test_that("an upstream gap is not reported as our scope choice", {
@@ -89,6 +90,10 @@ test_that("build-dependent features resolve to TRUE or FALSE, never NA", {
     expect_false(is.na(got))
     expect_equal(got, feature %in% support$cargo_features)
   }
+  has <- function(feature) features$supported[features$feature == feature]
+  expect_equal(has("Signed REST requests (AWS SigV4)"), has("Object storage (S3)"))
+  stores <- vapply(rows[c("s3", "gcs", "azure")], has, logical(1))
+  expect_equal(has("Storage keys from the catalog"), any(stores))
 })
 
 test_that("spec support prints without error", {

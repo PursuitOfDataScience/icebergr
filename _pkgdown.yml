@@ -66,6 +66,7 @@ reference:
     the environment, never from arguments.
   contents:
   - icebergr_catalog
+  - icebergr_first_connection
   - icebergr_list_namespaces
   - icebergr_list_tables
   - icebergr_create_namespace

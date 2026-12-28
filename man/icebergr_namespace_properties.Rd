@@ -9,7 +9,7 @@ icebergr_namespace_properties(catalog, namespace)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{namespace}{The namespace. Accepts \code{"db"} or \code{c("a", "b")}.}
+\item{namespace}{The namespace. Accepts \code{"db"}, \code{"a.b"} or \code{c("a", "b")}.}
 }
 \value{
 A tibble of \code{name} and \code{value}, ordered by name.

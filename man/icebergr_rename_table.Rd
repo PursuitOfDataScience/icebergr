@@ -9,8 +9,9 @@ icebergr_rename_table(catalog, from, to)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{from, to}{Table identifiers, \code{"namespace.table"}. \code{to} may name a
-different namespace if the catalog allows moving tables between them.}
+\item{from, to}{The table's name now and then, each \code{"namespace.table"} or
+\code{c("namespace", "table")}. \code{to} may name a different namespace if the catalog
+allows moving tables between them.}
 }
 \value{
 \code{catalog}, invisibly.

@@ -231,7 +231,7 @@ test_that("every address a credential could go to is checked, not only three of 
   expect_equal(guarded_props(list(uri = "https://c", token = "t")), "token")
   expect_equal(guarded_props(list(uri = "https://c")), character())
   withr::local_envvar(ICEBERGR_ALLOW_INSECURE_CREDENTIALS = "true")
-  expect_equal(guarded_props(list(uri = "https://c", token = "t")), character())
+  expect_null(guarded_props(list(uri = "https://c", token = "t")))
 })
 
 test_that("a password in an address is refused, because it would be saved with the catalog", {

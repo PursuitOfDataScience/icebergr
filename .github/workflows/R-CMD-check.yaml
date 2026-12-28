@@ -820,6 +820,14 @@ jobs:
       - name: cargo clippy (every optional feature)
         run: cargo clippy --manifest-path src/rust/Cargo.toml --features s3,gcs,azure,glue --all-targets -- -D warnings
 
+      # The code for the keys that a catalog hands out and for requests that are
+      # signed is in these builds only, so its unit tests are too. What R installs
+      # for r-universe has the same three features. libR as in cargo-check above.
+      - name: cargo test (as r-universe builds it)
+        run: |
+          export LD_LIBRARY_PATH="$(R RHOME)/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          cargo test --manifest-path src/rust/Cargo.toml --features s3,gcs,azure --lib
+
   # The rustc floor in DESCRIPTION is a promise to CRAN, and it needs a job that
   # keeps it honest. Nothing above tests it: every other job uses
   # dtolnay/rust-toolchain@stable, so a floor that has quietly drifted upwards

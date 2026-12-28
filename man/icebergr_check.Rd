@@ -10,7 +10,8 @@ icebergr_check(x, table = NULL)
 \item{x}{An \code{icebergr_table} from \code{\link[=icebergr_table]{icebergr_table()}}. For a table that does not open, the
 \code{icebergr_catalog} it is in.}
 
-\item{table}{With a catalog, the table's identifier, \code{"namespace.table"}.}
+\item{table}{With a catalog, the table's name, \code{"namespace.table"} or
+\code{c("namespace", "table")}.}
 }
 \value{
 A tibble with one row per problem, and so with no rows for a table that is intact:

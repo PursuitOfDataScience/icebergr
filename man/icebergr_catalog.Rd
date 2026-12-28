@@ -33,7 +33,7 @@ processes appending to one table can each commit the same version; see
 \item{\code{"glue"}}{AWS Glue.}
 }}
 
-\item{uri}{Catalog URI. Required for \code{type = "rest"}, ignored otherwise.}
+\item{uri}{The address of the catalog. Required for \code{type = "rest"}, ignored otherwise.}
 
 \item{warehouse}{Warehouse location. A local directory for \code{type = "memory"} and
 \code{type = "directory"}; for REST catalogs, the warehouse name or location the
@@ -69,6 +69,10 @@ operation that needs it, so a mistake shows there, at \code{\link[=icebergr_tabl
 example. For \code{type = "memory"} and \code{type = "directory"} the \code{warehouse} has to be
 an existing directory.
 }
+\details{
+\link{icebergr_first_connection} helps with a catalog that others run: what to ask them for, the
+addresses of the products, and what to do about certificates and proxies.
+}
 \section{Credentials}{
 
 Credentials are read from environment variables, never from arguments:
@@ -93,13 +97,9 @@ the catalog's own.}
 connection string stands for the first three.}
 }
 
-The standard \verb{AWS_*} variables are a fallback for the \verb{ICEBERGR_S3_*} ones,
-but only for a connection that addresses object storage: \code{storage = "s3"},
-\code{type = "glue"}, or an \verb{s3://} \code{warehouse}. They are \emph{not} forwarded to a
-catalog that has no object storage in sight, because a third-party REST
-catalog controls each table's \code{location} and may answer with its own
-\code{s3.endpoint}, at which point ambient keys would sign requests to a host it
-chose. Set \code{storage = "s3"} if a REST catalog identified by name needs them.
+The standard \verb{AWS_*} variables are a fallback for the \verb{ICEBERGR_S3_*} ones if the
+connection is to object storage by itself: with \code{storage = "s3"}, \code{type = "glue"} or an
+\verb{s3://} \code{warehouse}. The next section is about any other.
 
 A credential is never sent over an unencrypted connection. An \verb{http://} address
 in any property, \code{uri} and \code{s3.endpoint} among them, is an error whenever a
@@ -116,12 +116,54 @@ with the catalog. A credential property passed through \code{...} anyway is acce
 but warned about, since a script is the one place it should not be.
 }
 
+\section{Keys to the storage}{
+
+Most REST catalogs hand out keys to the storage, each for one table and for an hour or so.
+icebergr asks for them, uses them for the files of that table, and asks for the next ones
+before they end. If you have given a key to the storage yourself, in one of the variables
+above, that one is used and the catalog is not asked. The property
+\code{`header.X-Iceberg-Access-Delegation`} has the last word: \code{"vended-credentials"} asks,
+and \code{""} does not, for a catalog that answers the question with an error.
+
+Without a key from the catalog or from you, icebergr looks where the tools of AWS, Google
+and Azure look: in the \verb{AWS_*} variables, in profiles, for the role of a virtual machine, or
+for the account that \code{gcloud} or \code{az} is signed in with. What it finds goes to Amazon,
+Google and Microsoft only. A catalog can say that a table is at any address, such as an
+S3-compatible store of its own. For that one, name the address in \code{ICEBERGR_S3_ENDPOINT}, or
+give a key in \code{ICEBERGR_S3_ACCESS_KEY_ID} and \code{ICEBERGR_S3_SECRET_ACCESS_KEY}.
+}
+
+\section{AWS's REST catalogs}{
+
+Glue and S3 Tables can be reached with \code{type = "rest"}, at
+\verb{https://glue.REGION.amazonaws.com/iceberg} with the number of the account as the
+\code{warehouse}, and at \verb{https://s3tables.REGION.amazonaws.com/iceberg} with the ARN of the
+table bucket. Each request is signed with your AWS key (SigV4), which is looked for where
+AWS's own tools look, so \code{AWS_PROFILE} and the role of a virtual machine work. This takes a
+build with the feature \code{s3}, which the r-universe binaries have. A token in
+\code{ICEBERGR_REST_TOKEN} is not sent there, unless \code{rest.auth.type} is \code{"oauth2"}.
+
+These properties are for signing elsewhere, or otherwise:
+\itemize{
+\item \code{rest.sigv4-enabled}: \code{TRUE} for a catalog behind AWS's API gateway.
+\item \code{rest.signing-region} and \code{rest.signing-name}: what to sign for, if the address does not
+tell. The name is \code{"execute-api"} unless it is given.
+\item \code{rest.access-key-id}, \code{rest.secret-access-key} and \code{rest.session-token}: another key than
+the one that would be found.
+\item \code{client.assume-role.arn}: a role to take with that key.
+}
+}
+
 \section{Slow connections and lost answers}{
 
 A request to object storage has 30 seconds, and files are sent in pieces of 8 MiB.
 For a connection that sends less than 300 kB per second, pass
-\code{`opendal.io-timeout-ms`} with more milliseconds, and see \link{icebergr_errors} for
-what happens when the answer to a change is lost.
+\code{`opendal.io-timeout-ms`} with more milliseconds.
+
+A REST catalog that says that it is busy is asked again, five times at most and within half
+a minute; \code{`rest.client.max-retries`} is for another number. A change is repeated only
+if the server says that it did nothing. See \link{icebergr_errors} for what happens when the
+answer to a change is lost.
 }
 
 \examples{
@@ -135,5 +177,12 @@ catalog
 # A REST catalog. The token comes from the environment, not from here.
 Sys.setenv(ICEBERGR_REST_TOKEN = "...")
 catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
+
+# AWS Glue, with the AWS key that this computer has.
+catalog <- icebergr_catalog(
+  "rest",
+  uri = "https://glue.us-east-1.amazonaws.com/iceberg",
+  warehouse = "123456789012"
+)
 }
 }

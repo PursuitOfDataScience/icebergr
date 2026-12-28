@@ -20,8 +20,8 @@ icebergr_write(
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}. A missing namespace is
-created.}
+\item{table}{The table's name, \code{"namespace.table"} or \code{c("namespace", "table")}. A
+missing namespace is created.}
 
 \item{data}{The rows to write: a data frame, or anything
 \code{\link[=icebergr_append]{icebergr_append()}} accepts.}

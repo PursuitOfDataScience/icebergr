@@ -64,6 +64,8 @@ rs_table_exists <- function(cat, namespace, name) {
   rust(.Call(wrap__rs_table_exists, cat, namespace, name))
 }
 
+rs_check_unrestricted <- function(tbl) rust(.Call(wrap__rs_check_unrestricted, tbl))
+
 rs_table_reload <- function(tbl) rust(.Call(wrap__rs_table_reload, tbl))
 
 rs_create_table <- function(cat, namespace, name, schema_addr, location,
@@ -79,6 +81,8 @@ rs_create_table <- function(cat, namespace, name, schema_addr, location,
 rs_register_table <- function(cat, namespace, name, metadata_location) {
   rust(.Call(wrap__rs_register_table, cat, namespace, name, metadata_location))
 }
+
+rs_outside <- function(cat, location, root) rust(.Call(wrap__rs_outside, cat, location, root))
 
 rs_table_identifier <- function(tbl) rust(.Call(wrap__rs_table_identifier, tbl))
 

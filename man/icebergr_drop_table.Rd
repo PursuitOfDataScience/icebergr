@@ -9,7 +9,7 @@ icebergr_drop_table(catalog, table, purge = FALSE)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}.}
+\item{table}{The table's name, \code{"namespace.table"} or \code{c("namespace", "table")}.}
 
 \item{purge}{Also delete the table's data and metadata files. Irreversible.}
 }

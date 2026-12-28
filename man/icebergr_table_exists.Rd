@@ -9,7 +9,7 @@ icebergr_table_exists(catalog, table)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}.}
+\item{table}{The table's name, \code{"namespace.table"} or \code{c("namespace", "table")}.}
 }
 \value{
 \code{TRUE} or \code{FALSE}.

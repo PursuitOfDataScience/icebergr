@@ -181,6 +181,79 @@ test_that("a token endpoint that refuses, or is none, is named", {
   expect_error(connect(`oauth2-server-uri` = web$url("/empty")), "has no access_token")
 })
 
+# A server that is no catalog, in each of the ways in which one is met: the address of a web
+# page, of nothing, of a page to sign in at, and of a server that wants to know who asks.
+local_no_catalog <- function(env = parent.frame()) {
+  app <- webfakes::new_app()
+  app$locals$asked <- character()
+  app$use(function(req, res) {
+    app$locals$asked <- c(app$locals$asked, req$path)
+    "next"
+  })
+  app$get("/asked", function(req, res) res$send(paste(app$locals$asked, collapse = "\n")))
+  json <- function(res, status, text) res$set_status(status)$set_type("application/json")$send(text)
+  app$all(webfakes::new_regexp("^/page/"), function(req, res) {
+    res$set_type("text/html")$send("<!DOCTYPE html><html><body>Welcome</body></html>")
+  })
+  app$all(webfakes::new_regexp("^/nothing/"), function(req, res) json(res, 404L, '{"message": "No route"}'))
+  app$all(webfakes::new_regexp("^/login/"), function(req, res) {
+    res$redirect("https://login.example.com/authorize?client=1", 302L)
+  })
+  app$all(webfakes::new_regexp("^/who/"), function(req, res) {
+    json(res, 401L, '{"error": {"message": "Who are you?", "type": "NotAuthorizedException", "code": 401}}')
+  })
+  app$get(webfakes::new_regexp("^/iceberg/v1/config$"), function(req, res) {
+    json(res, 200L, '{"defaults": {}, "overrides": {}}')
+  })
+  local_web(app, env)
+}
+
+test_that("the usual mistakes of a first connection say what to do", {
+  withr::local_envvar(ICEBERGR_REST_TOKEN = NA, ICEBERGR_REST_CREDENTIAL = NA)
+  web <- local_no_catalog()
+  says <- function(at, ...) {
+    uri <- if (grepl("^https?:", at)) at else paste0(base_url(web), "/", at)
+    err <- expect_error(icebergr_catalog("rest", uri = uri, ...), "Could not connect to the REST catalog")
+    conditionMessage(err)
+  }
+  for (at in c("page", "nothing", "login")) {
+    message <- says(at)
+    expect_match(message, "Is this the address of an Iceberg REST catalog?", fixed = TRUE, info = at)
+    expect_match(message, "?icebergr_first_connection", fixed = TRUE, info = at)
+  }
+  # Who has given nothing is told how to, and who has is told that it may be too old.
+  message <- says("who")
+  expect_match(message, "Who are you?", fixed = TRUE)
+  expect_match(message, "Set the environment variable ICEBERGR_REST_TOKEN to a token", fixed = TRUE)
+  withr::with_envvar(c(ICEBERGR_REST_TOKEN = "SECRET-abc"), {
+    message <- says("who")
+    expect_match(message, "A token is good for a limited time", fixed = TRUE)
+    expect_no_match(message, "SECRET-abc", fixed = TRUE)
+  })
+  # The catalog's address may be right where that of the tokens is not.
+  withr::with_envvar(c(ICEBERGR_REST_CREDENTIAL = "id:SECRET-abc"), {
+    for (at in c("page", "nothing")) {
+      message <- says(at)
+      expect_match(message, "ICEBERGR_REST_OAUTH2_SERVER_URI", fixed = TRUE, info = at)
+      message <- says(at, `oauth2-server-uri` = web$url("/nothing/token"))
+      expect_no_match(message, "ICEBERGR_REST_OAUTH2_SERVER_URI", fixed = TRUE, info = at)
+      expect_no_match(message, "SECRET-abc", fixed = TRUE)
+    }
+  })
+  expect_match(says(sub("^http", "https", base_url(web))), "answered without encryption")
+  expect_match(says("https://no-such-host.invalid"), "This computer cannot reach that server")
+})
+
+test_that("a catalog's address may have a slash at its end", {
+  web <- local_no_catalog()
+  for (end in c("", "/", "//", " ")) {
+    expect_no_error(icebergr_catalog("rest", uri = paste0(base_url(web), "/iceberg", end)))
+  }
+  con <- url(web$url("/asked"))
+  on.exit(close(con))
+  expect_equal(readLines(con, warn = FALSE), c(rep("/iceberg/v1/config", 4L), "/asked"))
+})
+
 test_that("a credential does not follow a server that moves it to plain http", {
   app <- webfakes::new_app()
   app$post("/v1/oauth/tokens", function(req, res) {

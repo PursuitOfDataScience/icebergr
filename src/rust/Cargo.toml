@@ -37,7 +37,14 @@ default = []
 # serving local paths work without them. tools/config.R turns all three on for
 # r-universe builds, which have network access, so its binaries reach object
 # storage while the CRAN source package stays within its size budget.
-s3 = ["opendal-storage", "iceberg-storage-opendal/opendal-s3"]
+s3 = [
+  "opendal-storage",
+  "iceberg-storage-opendal/opendal-s3",
+  "dep:http",
+  "dep:reqsign-aws-v4",
+  "dep:reqsign-core",
+  "dep:reqsign-file-read-tokio",
+]
 gcs = ["opendal-storage", "iceberg-storage-opendal/opendal-gcs"]
 azure = ["opendal-storage", "iceberg-storage-opendal/opendal-azdls"]
 # What the three share; not meant to be asked for on its own.
@@ -58,14 +65,21 @@ extendr-api = { version = "0.9", features = ["result_condition"] }
 # named here, for all four crates, because every build has to compile the same
 # code: only a CRAN build reads vendor.tar.xz, and [patch.crates-io] would be
 # ignored, since main still calls itself 0.10.1.
-iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8b009f77a8286fef478b155cfea0853c1b058725" }
-iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8b009f77a8286fef478b155cfea0853c1b058725" }
-iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8b009f77a8286fef478b155cfea0853c1b058725", optional = true }
+iceberg = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "9d1e6e2889467c578e42c611e6922178d116ef21" }
+iceberg-catalog-rest = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "9d1e6e2889467c578e42c611e6922178d116ef21" }
+iceberg-catalog-glue = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "9d1e6e2889467c578e42c611e6922178d116ef21", optional = true }
 # default-features = false so that each storage feature above selects only its
 # own opendal service.
-iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "8b009f77a8286fef478b155cfea0853c1b058725", optional = true, default-features = false }
+iceberg-storage-opendal = { git = "https://github.com/PursuitOfDataScience/iceberg-rust", rev = "9d1e6e2889467c578e42c611e6922178d116ef21", optional = true, default-features = false }
 # Direct only to install its HTTP transport; see http.rs.
 opendal = { version = "0.59", optional = true, default-features = false, features = ["http-transport-reqwest"] }
+
+# What opendal signs its requests to S3 with, which aws.rs needs for AWS's REST catalogs. All of
+# these come with the `s3` feature anyway.
+http = { version = "1", optional = true }
+reqsign-aws-v4 = { version = "3.5", optional = true }
+reqsign-core = { version = "3.3", optional = true }
+reqsign-file-read-tokio = { version = "3", optional = true }
 
 # Must match the arrow version iceberg-rust builds against, or the Arrow types
 # are distinct at the type level and nothing lines up. The "ffi" feature is what

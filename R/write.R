@@ -4,7 +4,9 @@
 #' Create a namespace
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param namespace The namespace to create. Accepts `"db"` or `c("a", "b")`.
+#' @param namespace The namespace to create: `"db"`, or `"a.b"` or `c("a", "b")` for `b` in
+#'   `a`. A name that has a dot in it is one of a vector of several, or stands in [I()]:
+#'   `I("a.b")`.
 #' @param properties Optional named character vector of namespace properties,
 #'   such as `c(owner = "analytics")`. A `directory` catalog stores none.
 #'
@@ -42,7 +44,7 @@ icebergr_create_namespace <- function(catalog, namespace, properties = NULL) {
 #' Drop a namespace
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param namespace The namespace to drop. Accepts `"db"` or `c("a", "b")`.
+#' @param namespace The namespace to drop. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 #'
 #' @return `catalog`, invisibly.
 #'
@@ -68,20 +70,20 @@ icebergr_drop_namespace <- function(catalog, namespace) {
   children <- tryCatch(rs_list_namespaces(catalog$ptr, levels), error = function(e) character())
   if (length(tables) || length(children)) {
     abort(c(
-      paste0("Namespace ", paste(levels, collapse = "."), " is not empty."),
+      paste0("Namespace ", name_label(levels), " is not empty."),
       i = if (length(tables)) paste0("Tables: ", paste(tables, collapse = ", "), "."),
       i = if (length(children)) paste0("Namespaces: ", paste(children, collapse = ", "), "."),
       i = "Drop them first with icebergr_drop_table() and icebergr_drop_namespace()."
     ))
   }
-  rs_drop_namespace(catalog$ptr, levels)
+  looking_for(namespace, rs_drop_namespace(catalog$ptr, levels), table = FALSE)
   invisible(catalog)
 }
 
 #' The properties of a namespace
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param namespace The namespace. Accepts `"db"` or `c("a", "b")`.
+#' @param namespace The namespace. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 #'
 #' @return A tibble of `name` and `value`, ordered by name.
 #'
@@ -94,13 +96,15 @@ icebergr_drop_namespace <- function(catalog, namespace) {
 #' @export
 icebergr_namespace_properties <- function(catalog, namespace) {
   catalog <- live_catalog(catalog)
-  as_result_tbl(rs_namespace_properties(catalog$ptr, as_namespace(namespace)))
+  levels <- as_namespace(namespace)
+  raw <- looking_for(namespace, rs_namespace_properties(catalog$ptr, levels), table = FALSE)
+  as_result_tbl(raw)
 }
 
 #' Set and remove namespace properties
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param namespace The namespace. Accepts `"db"` or `c("a", "b")`.
+#' @param namespace The namespace. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 #' @param set A named character vector of properties to set.
 #' @param unset A character vector of property names to remove.
 #'
@@ -124,7 +128,11 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
       "`set` and `unset` both name ", paste(encodeString(both, quote = "\""), collapse = ", "), "."
     ))
   }
-  rs_update_namespace(catalog$ptr, as_namespace(namespace), names(set), unname(set), unset)
+  levels <- as_namespace(namespace)
+  looking_for(
+    namespace, rs_update_namespace(catalog$ptr, levels, names(set), unname(set), unset),
+    table = FALSE
+  )
   invisible(catalog)
 }
 
@@ -135,8 +143,8 @@ icebergr_update_namespace <- function(catalog, namespace, set = NULL, unset = NU
 #' frame has no concept of them.
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`. The namespace must
-#'   already exist; see [icebergr_create_namespace()].
+#' @param table The table's name, `"namespace.table"` or `c("namespace", "table")`. The
+#'   namespace must already exist; see [icebergr_create_namespace()].
 #' @param data A data frame whose columns define the schema. No rows are written;
 #'   only the column names and types are used (see [icebergr_write()] to create
 #'   and fill a table in one call). An Arrow schema is also accepted.
@@ -258,11 +266,11 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
 
   # The schema object has to outlive the call: Rust only borrows it.
   holder <- export_schema(data)
-  ptr <- rs_create_table(
+  ptr <- looking_for(table, rs_create_table(
     catalog$ptr, ident$namespace, ident$name, holder$addr, location,
     partition_json, sort_json, overrides_json, names(props), unname(props),
     as.integer(format_version)
-  )
+  ))
   new_icebergr_table(ptr, catalog)
 }
 
@@ -275,7 +283,8 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
 #' under its warehouse by path.
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`, to register it under.
+#' @param table The name to register it under, `"namespace.table"` or
+#'   `c("namespace", "table")`.
 #' @param metadata_location The table's directory, its `metadata` directory, or
 #'   one metadata file in it. Given a directory, the metadata file with the
 #'   highest version is used, which is the table's current state. A location in
@@ -283,9 +292,10 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
 #'   the file. A local path has to exist, and may start with `file:`, as Java writes it.
 #' @param confine Whether to require `metadata_location` to sit inside the
 #'   catalog's own `warehouse`. `TRUE` (the default) refuses anything outside
-#'   it; `FALSE` allows any path. Ignored when the catalog has no local warehouse
-#'   directory to confine against, such as a REST catalog identified by name or
-#'   one whose warehouse is in object storage.
+#'   it; `FALSE` allows any path. Neither says anything about a warehouse that is not a
+#'   local directory, such as one that a REST catalog knows by name or one in object
+#'   storage. `"strict"` refuses the table if anything that it names is outside; see
+#'   below.
 #'
 #' @section Choosing the metadata file:
 #' Every commit writes a new metadata file, and only the newest describes the
@@ -312,6 +322,17 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
 #' the paths *within* the file, so treat `confine = FALSE` as equivalent to
 #' running the file's author's code against your filesystem.
 #'
+#' `confine = "strict"` vets those too, for a table from somebody that you have no reason
+#' to trust. Before it registers anything it goes through all of the table: its location,
+#' the places that its properties give for new files, its earlier metadata files, its
+#' files with statistics, and every snapshot's manifests, data files and delete files,
+#' those of earlier states included. If one of them is outside the warehouse, with every
+#' symbolic link followed, the table is refused, and no file outside is ever opened.
+#' It also works for a warehouse in object storage. It reads the table with what
+#' [icebergr_catalog()] was given for the storage, since a catalog hands out keys of its
+#' own only for tables that it has. It takes longer the more manifests there are, and
+#' vouches for the table as it is then.
+#'
 #' @return An `icebergr_table` handle.
 #'
 #' @examples
@@ -334,7 +355,10 @@ icebergr_register_table <- function(catalog, table, metadata_location,
                                     confine = TRUE) {
   catalog <- live_catalog(catalog)
   check_string(metadata_location, "metadata_location", allow_null = FALSE)
-  check_bool(confine, "confine")
+  strict <- identical(confine, "strict")
+  if (!strict && !isTRUE(confine) && !isFALSE(confine)) {
+    abort("`confine` must be TRUE, FALSE or \"strict\".")
+  }
   ident <- parse_identifier(table)
 
   # Only a local path can be checked for, or resolved, here. An `s3://` location
@@ -362,6 +386,10 @@ icebergr_register_table <- function(catalog, table, metadata_location,
   # storage, or be a name, which has no scheme either: "analytics" is not the directory of
   # that name that the working directory may have.
   warehouse <- catalog$warehouse
+  if (strict) {
+    check_all_inside(catalog, location)
+    confine <- FALSE
+  }
   if (confine && !is.null(warehouse) && is_local_dir(warehouse)) {
     warehouse <- local_path(warehouse)
     confine <- is_absolute(warehouse) && dir.exists(warehouse)
@@ -391,8 +419,45 @@ icebergr_register_table <- function(catalog, table, metadata_location,
     # Some servers have only locations with a scheme, so one that was given is kept.
     location <- paste0(scheme, if (!startsWith(location, "/")) "/", location)
   }
-  ptr <- rs_register_table(catalog$ptr, ident$namespace, ident$name, location)
+  ptr <- looking_for(
+    table, rs_register_table(catalog$ptr, ident$namespace, ident$name, location)
+  )
   new_icebergr_table(ptr, catalog)
+}
+
+# Refuse a table that names anything outside the catalog's warehouse.
+#' @noRd
+check_all_inside <- function(catalog, location, call = rlang::caller_env()) {
+  root <- catalog$warehouse
+  is_place <- !is.null(root) && (!is_local_dir(root) || is_absolute(local_path(root)))
+  if (!is_place) {
+    abort(c(
+      "`confine = \"strict\"` needs a warehouse to keep the table in.",
+      i = if (is.null(root)) {
+        "This catalog has no `warehouse`."
+      } else {
+        paste0(
+          "This catalog's is known by its name, ", encodeString(root, quote = "\""),
+          ", which does not say where it is."
+        )
+      }
+    ), call = call)
+  }
+  outside <- rs_outside(catalog$ptr, location, root)
+  n <- length(outside$path)
+  if (n) {
+    first <- lapply(outside, utils::head, n = 3L)
+    named <- paste0(
+      first$what, ": ", encodeString(first$path, quote = "\""),
+      ifelse(nzchar(first$really), paste0(", which a link takes to ", first$really), "")
+    )
+    abort(c(
+      "The table names files outside the catalog's warehouse, so it was not registered.",
+      stats::setNames(named, rep("x", length(named))),
+      x = if (n > 3L) paste("and", counted(n - 3L), "more"),
+      i = paste0("The warehouse is ", encodeString(root, quote = "\""), ".")
+    ), call = call)
+  }
 }
 
 # The version a metadata file name carries: `v<N>.metadata.json` (Spark's
@@ -818,8 +883,8 @@ package_version_string <- function() {
 #' table is created from `data` when it does not exist, and `data` is appended.
 #'
 #' @param catalog An `icebergr_catalog` from [icebergr_catalog()].
-#' @param table A table identifier, `"namespace.table"`. A missing namespace is
-#'   created.
+#' @param table The table's name, `"namespace.table"` or `c("namespace", "table")`. A
+#'   missing namespace is created.
 #' @param data The rows to write: a data frame, or anything
 #'   [icebergr_append()] accepts.
 #' @param mode `"auto"` (the default) creates the table when it does not exist
@@ -869,13 +934,14 @@ icebergr_write <- function(catalog, table, data,
   mode <- rlang::arg_match(mode)
   cast <- rlang::arg_match(cast)
   ident <- parse_identifier(table)
+  label <- name_label(ident)
   exists <- rs_table_exists(catalog$ptr, ident$namespace, ident$name)
   create_args <- list(...)
 
   if (exists && mode == "create") {
     abort(
       c(
-        paste0("Table ", table, " already exists."),
+        paste0("Table ", label, " already exists."),
         i = "Use mode = \"append\" or \"auto\" to add rows to it, or \"overwrite\" to replace those it has."
       ),
       class = c("icebergr_already_exists", "icebergr_error")
@@ -884,8 +950,9 @@ icebergr_write <- function(catalog, table, data,
   if (!exists && mode == "append") {
     abort(
       c(
-        paste0("Table ", table, " does not exist."),
-        i = "Use mode = \"create\" or \"auto\" to create it."
+        paste0("Table ", label, " does not exist."),
+        i = "Use mode = \"create\" or \"auto\" to create it.",
+        dots_hint(table)
       ),
       class = c("icebergr_not_found", "icebergr_error")
     )
@@ -894,14 +961,14 @@ icebergr_write <- function(catalog, table, data,
   if (exists) {
     if (length(create_args)) {
       warn(paste0(
-        "Table ", table, " already exists, so ",
+        "Table ", label, " already exists, so ",
         paste0("`", names(create_args), "`", collapse = ", "), " had no effect."
       ))
     }
     tbl <- icebergr_table(catalog, table)
   } else {
     if (!rs_namespace_exists(catalog$ptr, ident$namespace)) {
-      icebergr_create_namespace(catalog, ident$namespace)
+      icebergr_create_namespace(catalog, I(ident$namespace))
     }
     # All of a data frame, and not its first no rows: what a list holds is seen in it.
     prototype <- data
@@ -940,7 +1007,7 @@ icebergr_write <- function(catalog, table, data,
   }
   finished <- FALSE
   on.exit(if (!finished && rs_undo_create(tbl$ptr)) {
-    rlang::inform(paste0("Table ", table, " was created for these rows, and is there without them."))
+    rlang::inform(paste0("Table ", label, " was created for these rows, and is there without them."))
   })
   out <- withCallingHandlers(
     append(),

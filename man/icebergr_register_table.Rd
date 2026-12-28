@@ -9,7 +9,8 @@ icebergr_register_table(catalog, table, metadata_location, confine = TRUE)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}, to register it under.}
+\item{table}{The name to register it under, \code{"namespace.table"} or
+\code{c("namespace", "table")}.}
 
 \item{metadata_location}{The table's directory, its \code{metadata} directory, or
 one metadata file in it. Given a directory, the metadata file with the
@@ -19,9 +20,10 @@ the file. A local path has to exist, and may start with \verb{file:}, as Java wr
 
 \item{confine}{Whether to require \code{metadata_location} to sit inside the
 catalog's own \code{warehouse}. \code{TRUE} (the default) refuses anything outside
-it; \code{FALSE} allows any path. Ignored when the catalog has no local warehouse
-directory to confine against, such as a REST catalog identified by name or
-one whose warehouse is in object storage.}
+it; \code{FALSE} allows any path. Neither says anything about a warehouse that is not a
+local directory, such as one that a REST catalog knows by name or one in object
+storage. \code{"strict"} refuses the table if anything that it names is outside; see
+below.}
 }
 \value{
 An \code{icebergr_table} handle.
@@ -60,6 +62,17 @@ table into an outbound request to a host of its author's choosing.
 catalog's warehouse, which is the directory you nominated. It does not vet
 the paths \emph{within} the file, so treat \code{confine = FALSE} as equivalent to
 running the file's author's code against your filesystem.
+
+\code{confine = "strict"} vets those too, for a table from somebody that you have no reason
+to trust. Before it registers anything it goes through all of the table: its location,
+the places that its properties give for new files, its earlier metadata files, its
+files with statistics, and every snapshot's manifests, data files and delete files,
+those of earlier states included. If one of them is outside the warehouse, with every
+symbolic link followed, the table is refused, and no file outside is ever opened.
+It also works for a warehouse in object storage. It reads the table with what
+\code{\link[=icebergr_catalog]{icebergr_catalog()}} was given for the storage, since a catalog hands out keys of its
+own only for tables that it has. It takes longer the more manifests there are, and
+vouches for the table as it is then.
 }
 
 \examples{

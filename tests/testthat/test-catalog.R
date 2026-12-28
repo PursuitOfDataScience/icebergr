@@ -49,7 +49,7 @@ test_that("a name with an empty level is refused, and not read as another one", 
   for (name in c("a..b", ".hidden", "a.", ".")) {
     expect_error(icebergr_create_namespace(catalog, name), "has an empty level")
   }
-  expect_error(icebergr_create_namespace(catalog, c("a", ".b")), 'empty level: ".b"', fixed = TRUE)
+  expect_error(icebergr_create_namespace(catalog, c("a", "")), "without an `NA` or an empty name", fixed = TRUE)
   expect_equal(icebergr_list_namespaces(catalog), "db")
 
   expect_error(icebergr_table_exists(catalog, "db..events"), "as a table identifier")
@@ -74,7 +74,7 @@ test_that("opening a table that does not exist is an informative error", {
 test_that("a table identifier must include a namespace", {
   catalog <- local_namespace()
   expect_error(icebergr_table(catalog, "events"), "namespace.table")
-  expect_error(icebergr_table(catalog, ""), "non-empty")
+  expect_error(icebergr_table(catalog, ""), "without an `NA` or an empty name", fixed = TRUE)
 })
 
 test_that("printing a catalog never reveals its properties", {
@@ -147,6 +147,16 @@ test_that("a blank uri is treated as a missing one", {
   # up here empty-handed.
   expect_error(icebergr_catalog("rest", uri = ""), "`uri` is required")
   expect_error(icebergr_catalog("rest", uri = "  "), "`uri` is required")
+})
+
+test_that("a uri that is no address on the web is refused, with an example", {
+  for (uri in c("catalog.example.com/api", "s3://bucket/warehouse", "https:///api", "/data/warehouse")) {
+    expect_error(
+      icebergr_catalog("rest", uri = uri),
+      paste0("must be an address on the web, and \"", uri, "\" is not"),
+      fixed = TRUE
+    )
+  }
 })
 
 test_that("passing a credential as an argument warns about leaking it", {

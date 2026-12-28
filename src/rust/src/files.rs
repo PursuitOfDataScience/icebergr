@@ -93,7 +93,7 @@ fn version(path: &str) -> Option<i64> {
 
 /// The manifests that the lists of `snapshots` name, by their paths. A list that cannot be read
 /// is an error, or goes to `lost` if there is one.
-fn manifests_of(
+pub fn manifests_of(
     table: &Table,
     snapshots: &[Arc<Snapshot>],
     mut lost: Option<&mut Vec<String>>,
@@ -194,7 +194,7 @@ fn about_the_latest<T>(
 }
 
 /// The files with statistics that the table's metadata names, and how large they are.
-fn statistics(metadata: &TableMetadata) -> impl Iterator<Item = (&str, u64)> {
+pub fn statistics(metadata: &TableMetadata) -> impl Iterator<Item = (&str, u64)> {
     let of_tables = metadata.statistics_iter();
     let of_tables = of_tables.map(|s| (s.statistics_path.as_str(), s.file_size_in_bytes));
     let of_partitions = metadata.partition_statistics_iter();

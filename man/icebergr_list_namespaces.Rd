@@ -13,7 +13,8 @@ icebergr_list_namespaces(catalog, parent = NULL)
 \code{"a.b"} or \code{c("a", "b")}.}
 }
 \value{
-A character vector of namespaces, dot-separated when nested.
+A character vector of namespaces, dot-separated when nested. One whose own name
+has a dot in it looks the same; see \code{\link[=icebergr_create_namespace]{icebergr_create_namespace()}} for how to name it.
 }
 \description{
 List namespaces in a catalog

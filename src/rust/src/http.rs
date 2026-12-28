@@ -41,7 +41,6 @@ pub fn prepare() {
 /// credential to somebody else, over plain http if they asked for it. Only a
 /// redirect that keeps the scheme, host and port is followed.
 pub fn client() -> reqwest::Result<reqwest::Client> {
-    prepare();
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         let next = attempt.url().origin();
         let same = attempt
@@ -61,10 +60,25 @@ pub fn client() -> reqwest::Result<reqwest::Client> {
             attempt.follow()
         }
     });
-    reqwest::Client::builder()
-        .user_agent(concat!("icebergr/", env!("CARGO_PKG_VERSION")))
-        .redirect(policy)
-        .build()
+    builder().redirect(policy).build()
+}
+
+fn builder() -> reqwest::ClientBuilder {
+    prepare();
+    reqwest::Client::builder().user_agent(concat!("icebergr/", env!("CARGO_PKG_VERSION")))
+}
+
+/// The client for requests with a signature, which is for one address, so that none is
+/// followed to another.
+#[cfg(feature = "s3")]
+pub fn signed() -> reqwest::ClientBuilder {
+    builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
+        let to = attempt.url().origin().ascii_serialization();
+        attempt.error(format!(
+            "refused to follow a redirect to {to}, because the request is signed for the address \
+             it was sent to"
+        ))
+    }))
 }
 
 /// Make sure that an HTTP client can be made on this machine, which may have no root

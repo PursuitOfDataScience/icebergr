@@ -26,8 +26,10 @@ use iceberg::{Catalog, NamespaceIdent, TableCreation, TableIdent};
 use serde::Deserialize;
 
 use crate::arrow_bridge::import_schema;
+use crate::commit::some_of;
 use crate::errors::{Kind, RError, RResult, ctx};
 use crate::runtime::block_on;
+use crate::storage::FollowLocationFactory;
 
 use crate::catalog::RCatalog;
 
@@ -53,21 +55,78 @@ pub struct RTable {
     pub catalog: Arc<dyn Catalog>,
     /// See `RCatalog`.
     pub local: bool,
+    vends: Option<FollowLocationFactory>,
     pub table: Table,
 }
 
 impl RTable {
+    pub fn new(
+        catalog: Arc<dyn Catalog>,
+        local: bool,
+        vends: Option<FollowLocationFactory>,
+        table: Table,
+    ) -> Self {
+        let table = match &vends {
+            Some(storage) => storage.renewing(&catalog, table),
+            None => table,
+        };
+        Self {
+            catalog,
+            local,
+            vends,
+            table,
+        }
+    }
+
     pub fn metadata(&self) -> &TableMetadata {
         self.table.metadata()
     }
 
     /// A handle for `table`, a later state of this one, leaving this handle as it is.
     pub fn at(&self, table: Table) -> ExternalPtr<RTable> {
-        ExternalPtr::new(RTable {
-            catalog: self.catalog.clone(),
-            local: self.local,
-            table,
-        })
+        let catalog = self.catalog.clone();
+        ExternalPtr::new(RTable::new(catalog, self.local, self.vends.clone(), table))
+    }
+
+    /// Refuse to show what is in a table of which the catalog lets this account see only a part.
+    ///
+    /// Iceberg's REST specification wants a client to apply every such rule or to fail, and to
+    /// give away nothing that it worked out from the rows that are hidden. That is not the rows
+    /// alone: the manifests have each column's smallest and largest value, and numbers of rows.
+    /// The metadata is what the catalog itself has sent, and may be shown.
+    pub fn check_unrestricted(&self) -> RResult<()> {
+        let rules = self.table.read_restrictions();
+        let Some(rules) = rules.filter(|rules| !rules.is_empty()) else {
+            return Ok(());
+        };
+        let schema = self.metadata().current_schema();
+        let mut masked: Vec<String> = rules
+            .required_column_projections()
+            .iter()
+            .filter_map(|rule| schema.name_by_field_id(rule.field_id()))
+            .map(|name| format!("{name:?}"))
+            .collect();
+        masked.dedup();
+        let mut wanted = Vec::new();
+        if !masked.is_empty() {
+            wanted.push(format!("values of {} masked", some_of(&masked)));
+        } else if !rules.required_column_projections().is_empty() {
+            wanted.push("values of some columns masked".to_string());
+        }
+        if rules.required_row_filter().is_some() {
+            wanted.push("some of the rows left out".to_string());
+        }
+        Err(RError::new(format!(
+            "cannot read {}: the catalog lets this account see only a part of it.\n\
+             It wants {}, which icebergr cannot do yet, so it shows nothing of the table.\n\
+             Use an account that may read all of it, or an engine that applies such rules.",
+            ident_label(
+                self.table.identifier().namespace(),
+                self.table.identifier().name()
+            ),
+            wanted.join(" and ")
+        ))
+        .with_kind(Kind::Restricted))
     }
 
     /// Parse a snapshot id supplied by R and check it against this table's
@@ -232,6 +291,12 @@ fn rs_table_exists(
         Err(e) if e.kind() == Kind::NotFound => Ok(false),
         found => found,
     }
+}
+
+/// The same for R, which knows a table's number of rows without reading it.
+#[extendr]
+fn rs_check_unrestricted(tbl: ExternalPtr<RTable>) -> RResult<()> {
+    tbl.check_unrestricted()
 }
 
 /// Re-read the table from the catalog, picking up snapshots committed since it
@@ -1105,6 +1170,7 @@ extendr_module! {
     mod table;
     fn rs_table_open;
     fn rs_table_exists;
+    fn rs_check_unrestricted;
     fn rs_table_reload;
     fn rs_create_table;
     fn rs_register_table;

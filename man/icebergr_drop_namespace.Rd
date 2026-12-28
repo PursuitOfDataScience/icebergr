@@ -9,7 +9,7 @@ icebergr_drop_namespace(catalog, namespace)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{namespace}{The namespace to drop. Accepts \code{"db"} or \code{c("a", "b")}.}
+\item{namespace}{The namespace to drop. Accepts \code{"db"}, \code{"a.b"} or \code{c("a", "b")}.}
 }
 \value{
 \code{catalog}, invisibly.

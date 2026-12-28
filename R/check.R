@@ -7,7 +7,8 @@
 #'
 #' @param x An `icebergr_table` from [icebergr_table()]. For a table that does not open, the
 #'   `icebergr_catalog` it is in.
-#' @param table With a catalog, the table's identifier, `"namespace.table"`.
+#' @param table With a catalog, the table's name, `"namespace.table"` or
+#'   `c("namespace", "table")`.
 #'
 #' @return A tibble with one row per problem, and so with no rows for a table that is intact:
 #'   \describe{
@@ -78,7 +79,7 @@ icebergr_check <- function(x, table = NULL) {
     }
     if (identical(catalog$type, "directory")) {
       ident <- parse_identifier(table)
-      raw <- rs_check_named(catalog$ptr, ident$namespace, ident$name)
+      raw <- looking_for(table, rs_check_named(catalog$ptr, ident$namespace, ident$name))
     } else {
       raw <- rs_check_table(icebergr_table(catalog, table)$ptr)
     }

@@ -45,18 +45,25 @@ build_info <- function() {
   the$build_info
 }
 
-#' Split a dotted table identifier into namespace levels and a table name
+#' Split a table's identifier into the levels of its namespace and a name
 #'
-#' `"db.events"` becomes namespace `"db"` and name `"events"`; `"a.b.events"`
-#' becomes namespace `c("a", "b")`. A name with no namespace is an error, since
-#' Iceberg tables always live in one.
+#' A string is split at its dots, so `"a.b.events"` is the table `"events"` in the
+#' namespace `c("a", "b")`. In a vector each element is a level as it stands, the last
+#' one the table, which is the way to give a name that has a dot in it. A name with no
+#' namespace is an error, since Iceberg tables always live in one.
 #' @noRd
-parse_identifier <- function(x, call = rlang::caller_env()) {
-  if (!is.character(x) || length(x) != 1L || is.na(x) || !nzchar(x)) {
-    abort("`table` must be a single non-empty string.", call = call)
+parse_identifier <- function(x, arg = "table", call = rlang::caller_env()) {
+  if (!is.character(x) || !length(x) || anyNA(x) || !all(nzchar(x))) {
+    abort(
+      paste0(
+        "`", arg, "` must name a table, as \"db.events\" or c(\"db\", \"events\") does, ",
+        "without an `NA` or an empty name."
+      ),
+      call = call
+    )
   }
 
-  parts <- name_levels(x)
+  parts <- if (length(x) == 1L) name_levels(x) else as.character(x)
   if (length(parts) < 2L || !all(nzchar(parts))) {
     abort(
       c(
@@ -67,11 +74,64 @@ parse_identifier <- function(x, call = rlang::caller_env()) {
       call = call
     )
   }
+  check_levels(parts, arg, call)
 
   list(
     namespace = parts[-length(parts)],
     name = parts[[length(parts)]]
   )
+}
+
+#' A table's or namespace's name as one string, for a message
+#' @noRd
+name_label <- function(levels) {
+  paste(unlist(levels, use.names = FALSE), collapse = ".")
+}
+
+#' Refuse the names that mean a directory in every path and every address
+#' @noRd
+check_levels <- function(levels, arg, call) {
+  bad <- levels[levels %in% c(".", "..")]
+  if (length(bad)) {
+    abort(
+      paste0("`", arg, "` has the level \"", bad[[1L]], "\", which cannot be a name."),
+      call = call
+    )
+  }
+  invisible(NULL)
+}
+
+#' Run `code`, which looks for what `x` names
+#'
+#' If that is not there, and dots were taken to separate its levels, the error says how a
+#' name that has a dot in it is given.
+#' @param x The name as the user gave it.
+#' @param table Whether it is a table's name, or a namespace's.
+#' @noRd
+looking_for <- function(x, code, table = TRUE) {
+  hint <- dots_hint(x, table)
+  if (is.null(hint)) {
+    return(code)
+  }
+  tryCatch(code, icebergr_not_found = function(e) {
+    e$body <- c(e$body, hint)
+    rlang::cnd_signal(e)
+  })
+}
+
+#' @noRd
+dots_hint <- function(x, table = TRUE) {
+  if (length(x) != 1L || inherits(x, "AsIs") || length(name_levels(x)) < 2L + table) {
+    return(NULL)
+  }
+  c(i = if (table) {
+    paste(
+      "Each dot separates two levels. If one is part of a name, give the levels one by one,",
+      "as in c(\"db\", \"daily.v2\")."
+    )
+  } else {
+    "Each dot separates two levels. If it is part of the name, put it in I(), as in I(\"a.b\")."
+  })
 }
 
 #' The levels of a dotted name, those that are empty too

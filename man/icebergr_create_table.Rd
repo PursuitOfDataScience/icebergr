@@ -21,8 +21,8 @@ icebergr_create_table(
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{table}{A table identifier, \code{"namespace.table"}. The namespace must
-already exist; see \code{\link[=icebergr_create_namespace]{icebergr_create_namespace()}}.}
+\item{table}{The table's name, \code{"namespace.table"} or \code{c("namespace", "table")}. The
+namespace must already exist; see \code{\link[=icebergr_create_namespace]{icebergr_create_namespace()}}.}
 
 \item{data}{A data frame whose columns define the schema. No rows are written;
 only the column names and types are used (see \code{\link[=icebergr_write]{icebergr_write()}} to create

@@ -83,13 +83,12 @@ uses_object_storage <- function(type, storage, warehouse) {
 }
 
 # The ICEBERGR_* variables are an explicit instruction and are always honoured.
-# The ambient AWS_* ones are not: they are whatever the machine happens to have
-# configured, and forwarding them to a catalog that is not object storage hands
-# the user's keys to a party with no use for them. Worse, a third-party REST
-# catalog controls the table `location` and can answer with its own
-# `s3.endpoint`, so the client would then sign SigV4 requests to a
-# server-nominated host using those keys. Scoped to the connections that can
-# actually need them.
+# The ambient AWS_* ones are whatever the machine happens to have configured, so
+# they become properties only of a connection that is to object storage by itself.
+# Among the properties of any other they would keep icebergr from asking the
+# catalog for keys, and would sign requests to whatever `s3.endpoint` the catalog
+# answers with. Where a catalog gives no key, the client for the storage finds them
+# by itself; src/rust/src/credentials.rs says at which addresses it may.
 #' @noRd
 properties_from_env <- function(type = "rest", storage = "auto", warehouse = NULL) {
   out <- list()
@@ -164,11 +163,12 @@ address_props <- function(props) {
   props[!(startsWith(tolower(keys), "header.") | keys == "warehouse")]
 }
 
-# The credentials that must not travel unencrypted.
+# The credentials that must neither travel unencrypted nor go to an address that a
+# server chose, or NULL if the user has said that they may go anywhere.
 #' @noRd
 guarded_props <- function(props) {
   if (env_flag("ICEBERGR_ALLOW_INSECURE_CREDENTIALS")) {
-    return(character())
+    return(NULL)
   }
   as.character(names(props)[is_secret_prop(names(props))])
 }
@@ -295,6 +295,9 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #' example. For `type = "memory"` and `type = "directory"` the `warehouse` has to be
 #' an existing directory.
 #'
+#' [icebergr_first_connection] helps with a catalog that others run: what to ask them for, the
+#' addresses of the products, and what to do about certificates and proxies.
+#'
 #' @param type Catalog type:
 #'   \describe{
 #'     \item{`"rest"`}{An Iceberg REST catalog (Polaris, Lakekeeper, Unity,
@@ -313,7 +316,7 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #'       [icebergr_append()].}
 #'     \item{`"glue"`}{AWS Glue.}
 #'   }
-#' @param uri Catalog URI. Required for `type = "rest"`, ignored otherwise.
+#' @param uri The address of the catalog. Required for `type = "rest"`, ignored otherwise.
 #' @param warehouse Warehouse location. A local directory for `type = "memory"` and
 #'   `type = "directory"`; for REST catalogs, the warehouse name or location the
 #'   server expects.
@@ -354,13 +357,9 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #'     connection string stands for the first three.}
 #' }
 #'
-#' The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*` ones,
-#' but only for a connection that addresses object storage: `storage = "s3"`,
-#' `type = "glue"`, or an `s3://` `warehouse`. They are *not* forwarded to a
-#' catalog that has no object storage in sight, because a third-party REST
-#' catalog controls each table's `location` and may answer with its own
-#' `s3.endpoint`, at which point ambient keys would sign requests to a host it
-#' chose. Set `storage = "s3"` if a REST catalog identified by name needs them.
+#' The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*` ones if the
+#' connection is to object storage by itself: with `storage = "s3"`, `type = "glue"` or an
+#' `s3://` `warehouse`. The next section is about any other.
 #'
 #' A credential is never sent over an unencrypted connection. An `http://` address
 #' in any property, `uri` and `s3.endpoint` among them, is an error whenever a
@@ -376,11 +375,48 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #' with the catalog. A credential property passed through `...` anyway is accepted
 #' but warned about, since a script is the one place it should not be.
 #'
+#' @section Keys to the storage:
+#' Most REST catalogs hand out keys to the storage, each for one table and for an hour or so.
+#' icebergr asks for them, uses them for the files of that table, and asks for the next ones
+#' before they end. If you have given a key to the storage yourself, in one of the variables
+#' above, that one is used and the catalog is not asked. The property
+#' `` `header.X-Iceberg-Access-Delegation` `` has the last word: `"vended-credentials"` asks,
+#' and `""` does not, for a catalog that answers the question with an error.
+#'
+#' Without a key from the catalog or from you, icebergr looks where the tools of AWS, Google
+#' and Azure look: in the `AWS_*` variables, in profiles, for the role of a virtual machine, or
+#' for the account that `gcloud` or `az` is signed in with. What it finds goes to Amazon,
+#' Google and Microsoft only. A catalog can say that a table is at any address, such as an
+#' S3-compatible store of its own. For that one, name the address in `ICEBERGR_S3_ENDPOINT`, or
+#' give a key in `ICEBERGR_S3_ACCESS_KEY_ID` and `ICEBERGR_S3_SECRET_ACCESS_KEY`.
+#'
+#' @section AWS's REST catalogs:
+#' Glue and S3 Tables can be reached with `type = "rest"`, at
+#' `https://glue.REGION.amazonaws.com/iceberg` with the number of the account as the
+#' `warehouse`, and at `https://s3tables.REGION.amazonaws.com/iceberg` with the ARN of the
+#' table bucket. Each request is signed with your AWS key (SigV4), which is looked for where
+#' AWS's own tools look, so `AWS_PROFILE` and the role of a virtual machine work. This takes a
+#' build with the feature `s3`, which the r-universe binaries have. A token in
+#' `ICEBERGR_REST_TOKEN` is not sent there, unless `rest.auth.type` is `"oauth2"`.
+#'
+#' These properties are for signing elsewhere, or otherwise:
+#'
+#' * `rest.sigv4-enabled`: `TRUE` for a catalog behind AWS's API gateway.
+#' * `rest.signing-region` and `rest.signing-name`: what to sign for, if the address does not
+#'   tell. The name is `"execute-api"` unless it is given.
+#' * `rest.access-key-id`, `rest.secret-access-key` and `rest.session-token`: another key than
+#'   the one that would be found.
+#' * `client.assume-role.arn`: a role to take with that key.
+#'
 #' @section Slow connections and lost answers:
 #' A request to object storage has 30 seconds, and files are sent in pieces of 8 MiB.
 #' For a connection that sends less than 300 kB per second, pass
-#' `` `opendal.io-timeout-ms` `` with more milliseconds, and see [icebergr_errors] for
-#' what happens when the answer to a change is lost.
+#' `` `opendal.io-timeout-ms` `` with more milliseconds.
+#'
+#' A REST catalog that says that it is busy is asked again, five times at most and within half
+#' a minute; `` `rest.client.max-retries` `` is for another number. A change is repeated only
+#' if the server says that it did nothing. See [icebergr_errors] for what happens when the
+#' answer to a change is lost.
 #'
 #' @return An `icebergr_catalog` object. It remembers how it was made, minus any
 #'   credential, so a catalog or table handle restored with `readRDS()` or sent
@@ -398,6 +434,13 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #' # A REST catalog. The token comes from the environment, not from here.
 #' Sys.setenv(ICEBERGR_REST_TOKEN = "...")
 #' catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
+#'
+#' # AWS Glue, with the AWS key that this computer has.
+#' catalog <- icebergr_catalog(
+#'   "rest",
+#'   uri = "https://glue.us-east-1.amazonaws.com/iceberg",
+#'   warehouse = "123456789012"
+#' )
 #' }
 #' @export
 icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
@@ -436,6 +479,12 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
     abort(c(
       "`uri` is required for a REST catalog.",
       i = "For example: icebergr_catalog(\"rest\", uri = \"https://catalog.example.com\")"
+    ))
+  }
+  if (type == "rest" && !grepl("^\\s*https?://[^/]", uri, ignore.case = TRUE)) {
+    abort(c(
+      paste0("`uri` must be an address on the web, and ", encodeString(uri, quote = "\""), " is not."),
+      i = "It begins with \"https://\", as in \"https://catalog.example.com\"."
     ))
   }
 
@@ -588,22 +637,30 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
     abort(paste0("`", arg, "` is required."), call = call)
   }
   if (!is.character(x) || anyNA(x) || !all(nzchar(x))) {
-    abort(paste0("`", arg, "` must be a character vector of namespace levels."), call = call)
-  }
-  # "a.b" and c("a", "b") mean the same thing.
-  levels <- lapply(x, name_levels)
-  # An empty level is nothing that a catalog can address.
-  empty <- vapply(levels, function(l) !all(nzchar(l)), NA)
-  if (any(empty)) {
     abort(
-      c(
-        paste0("`", arg, "` has an empty level: ", encodeString(x[empty][[1L]], quote = "\""), "."),
-        i = "A dot separates the levels of a namespace, as in \"a.b\"."
-      ),
+      paste0("`", arg, "` must be a character vector of namespace levels, without an `NA` or an empty name."),
       call = call
     )
   }
-  unlist(levels, use.names = FALSE)
+  # "a.b" and c("a", "b") mean the same thing. In a vector, and in I("a.b"), a dot is
+  # part of the name.
+  if (length(x) > 1L || inherits(x, "AsIs")) {
+    levels <- as.character(x)
+  } else {
+    levels <- name_levels(x)
+    # An empty level is nothing that a catalog can address.
+    if (!all(nzchar(levels))) {
+      abort(
+        c(
+          paste0("`", arg, "` has an empty level: ", encodeString(x, quote = "\""), "."),
+          i = "A dot separates the levels of a namespace, as in \"a.b\"."
+        ),
+        call = call
+      )
+    }
+  }
+  check_levels(levels, arg, call)
+  levels
 }
 
 #' List namespaces in a catalog
@@ -612,7 +669,8 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
 #' @param parent Optional parent namespace, to list only its children. Accepts
 #'   `"a.b"` or `c("a", "b")`.
 #'
-#' @return A character vector of namespaces, dot-separated when nested.
+#' @return A character vector of namespaces, dot-separated when nested. One whose own name
+#'   has a dot in it looks the same; see [icebergr_create_namespace()] for how to name it.
 #'
 #' @examples
 #' warehouse <- tempfile("warehouse")
@@ -622,7 +680,8 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
 #' @export
 icebergr_list_namespaces <- function(catalog, parent = NULL) {
   catalog <- live_catalog(catalog)
-  rs_list_namespaces(catalog$ptr, as_namespace(parent, "parent", allow_null = TRUE))
+  levels <- as_namespace(parent, "parent", allow_null = TRUE)
+  looking_for(parent, rs_list_namespaces(catalog$ptr, levels), table = FALSE)
 }
 
 #' List tables in a namespace
@@ -642,7 +701,8 @@ icebergr_list_namespaces <- function(catalog, parent = NULL) {
 #' @export
 icebergr_list_tables <- function(catalog, namespace) {
   catalog <- live_catalog(catalog)
-  rs_list_tables(catalog$ptr, as_namespace(namespace))
+  levels <- as_namespace(namespace)
+  looking_for(namespace, rs_list_tables(catalog$ptr, levels), table = FALSE)
 }
 
 # `user:password@host` in a URI is a credential, and `uri` is a property like

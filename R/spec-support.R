@@ -36,7 +36,10 @@ feature_matrix <- function() {
     "Drop and purge tables", TRUE, "A directory catalog drops a table only with purge = TRUE, since the table is its directory",
     "Rename tables", TRUE, "Not in a directory catalog, whose tables record their files by absolute path",
     "Register existing table", TRUE, NA_character_,
-    "REST catalog", TRUE, NA_character_,
+    "REST catalog", TRUE, "?icebergr_first_connection has the addresses of several products",
+    "Signed REST requests (AWS SigV4)", NA, "For the REST catalogs of AWS Glue and S3 Tables; requires the optional 's3' Cargo feature, which the r-universe binaries include",
+    "Storage keys from the catalog", NA, "Asked for with each table and renewed before they end; requires the 's3', 'gcs' or 'azure' Cargo feature, all of which the r-universe binaries include",
+    "Row filters and masks of a catalog", FALSE, "Not applied by this version of icebergr, which refuses a table of which a catalog shows an account only a part",
     "In-process memory catalog", TRUE, NA_character_,
     "Directory catalog", TRUE, "icebergr's own: Spark's Hadoop layout, atomic commits on local and POSIX shared filesystems",
     "AWS Glue catalog", NA, "Requires the optional 'glue' Cargo feature",
@@ -119,6 +122,9 @@ icebergr_spec_support <- function() {
   compiled <- info$features
   features$supported[features$feature == "AWS Glue catalog"] <- "glue" %in% compiled
   features$supported[features$feature == "Object storage (S3)"] <- "s3" %in% compiled
+  features$supported[features$feature == "Signed REST requests (AWS SigV4)"] <- "s3" %in% compiled
+  features$supported[features$feature == "Storage keys from the catalog"] <-
+    any(c("s3", "gcs", "azure") %in% compiled)
   features$supported[features$feature == "Google Cloud Storage"] <- "gcs" %in% compiled
   features$supported[features$feature == "Azure Data Lake Storage"] <- "azure" %in% compiled
 

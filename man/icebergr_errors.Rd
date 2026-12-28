@@ -19,6 +19,10 @@ try again.
 \item \code{icebergr_commit_unknown}: nobody can say whether the change was made; see below.
 \item \code{icebergr_not_incremental}: more has happened to a table since a snapshot than that rows
 were appended, so \code{icebergr_scan(after = )} cannot read what is new.
+\item \code{icebergr_restricted}: the catalog lets this account see only a part of a table, and
+wants the reader to leave out the rest or to mask it. icebergr does not do that yet, so it
+shows none of the table's rows, files or bounds and changes no row that is there. Its
+metadata can be looked at, and rows can be appended.
 \item \code{icebergr_timeout}: the catalog or the storage took longer than
 \code{ICEBERGR_TIMEOUT_SECONDS}, which is 300 unless it is set.
 \item \code{icebergr_http_error}: a server refused a request. The condition has the \code{status}

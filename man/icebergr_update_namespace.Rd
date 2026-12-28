@@ -9,7 +9,7 @@ icebergr_update_namespace(catalog, namespace, set = NULL, unset = NULL)
 \arguments{
 \item{catalog}{An \code{icebergr_catalog} from \code{\link[=icebergr_catalog]{icebergr_catalog()}}.}
 
-\item{namespace}{The namespace. Accepts \code{"db"} or \code{c("a", "b")}.}
+\item{namespace}{The namespace. Accepts \code{"db"}, \code{"a.b"} or \code{c("a", "b")}.}
 
 \item{set}{A named character vector of properties to set.}
 

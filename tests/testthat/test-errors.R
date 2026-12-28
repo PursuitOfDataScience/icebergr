@@ -290,8 +290,18 @@ test_that("identifiers are parsed and rejected predictably", {
   expect_equal(parse_identifier("db.events"), list(namespace = "db", name = "events"))
   expect_equal(parse_identifier("a.b.events"), list(namespace = c("a", "b"), name = "events"))
   expect_error(parse_identifier("events"), "namespace.table")
-  expect_error(parse_identifier(c("a", "b")), "single non-empty string")
-  expect_error(parse_identifier(NA_character_), "single non-empty string")
+  expect_error(parse_identifier("db..events"), "namespace.table")
+  # In a vector a dot is part of a name.
+  expect_equal(parse_identifier(c("a", "b")), list(namespace = "a", name = "b"))
+  expect_equal(
+    parse_identifier(c("a", "b.c", "daily.v2")), list(namespace = c("a", "b.c"), name = "daily.v2")
+  )
+  for (bad in list(NA_character_, "", character(), 1L, NULL, c("db", NA), c("db", ""))) {
+    expect_error(parse_identifier(bad), "`table` must name a table")
+  }
+  # These would be another address on a server, and another directory on a disk.
+  expect_error(parse_identifier(c("db", "..")), "`table` has the level \"..\"", fixed = TRUE)
+  expect_error(parse_identifier(c(".", "t"), "from"), "`from` has the level \".\"", fixed = TRUE)
 })
 
 test_that("a batch size of zero is refused rather than read as the default", {

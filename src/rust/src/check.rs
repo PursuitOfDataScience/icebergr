@@ -583,6 +583,7 @@ fn report(problems: Vec<Problem>) -> List {
 /// What is wrong with an open table.
 #[extendr]
 fn rs_check_table(tbl: ExternalPtr<RTable>) -> RResult<List> {
+    tbl.check_unrestricted()?;
     let mut found = Vec::new();
     if tbl.local
         && let Some(location) = tbl.table.metadata_location()

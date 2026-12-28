@@ -44,6 +44,8 @@ fn configure(
     after: Nullable<String>,
     concurrency: Option<i32>,
 ) -> RResult<TableScan> {
+    tbl.check_unrestricted()?;
+
     // Always case-sensitive upstream, whatever the caller asked for. Every name
     // that reaches the builder has already been resolved to the table's own
     // spelling: `select` by icebergr_scan() in R, and each column of `filter` by

@@ -58,12 +58,126 @@ test_that("registering inside the warehouse works and outside is refused", {
   )
 })
 
+# A catalog that knows nothing yet about what is in `warehouse`.
+fresh_catalog <- function(warehouse) {
+  catalog <- icebergr_catalog("memory", warehouse = warehouse)
+  icebergr_create_namespace(catalog, "db")
+  catalog
+}
+
+expect_outside <- function(catalog, tbl, what) {
+  err <- expect_error(icebergr_register_table(catalog, "db.t", tbl$metadata_location, confine = "strict"))
+  expect_match(conditionMessage(err), "The table names files outside the catalog's warehouse", fixed = TRUE)
+  expect_match(conditionMessage(err), what, fixed = TRUE)
+  expect_false(icebergr_table_exists(catalog, "db.t"))
+}
+
+test_that("a strict check lets a table in that is all inside", {
+  warehouse <- normalizePath(withr::local_tempdir(), "/")
+  tbl <- icebergr_write(fresh_catalog(warehouse), "db.t", data.frame(id = 1:9, g = 1:3), partition_by = "g")
+  tbl <- suppressMessages(icebergr_delete(tbl, id < 3))
+  tbl <- suppressMessages(icebergr_compact(tbl, files = icebergr_files(tbl)$file_path, dry_run = FALSE))
+  again <- icebergr_register_table(fresh_catalog(warehouse), "db.t", tbl$metadata_location, confine = "strict")
+  expect_equal(sort(icebergr_collect(again)$id), 3:9)
+  # Before it has any rows, too, and by its directory.
+  empty <- icebergr_create_table(fresh_catalog(warehouse), "db.empty", data.frame(id = 1L))
+  again <- icebergr_register_table(
+    fresh_catalog(warehouse), "db.empty", file.path(warehouse, "db", "empty"),
+    confine = "strict"
+  )
+  expect_equal(icebergr_count(again), 0)
+})
+
+test_that("a strict check refuses a table that names anything outside", {
+  warehouse <- normalizePath(withr::local_tempdir(), "/")
+  elsewhere <- normalizePath(withr::local_tempdir(), "/")
+  first <- fresh_catalog(warehouse)
+  new_table <- function(name, ...) icebergr_write(first, paste0("db.", name), data.frame(id = 1:3), ...)
+
+  # A copy names the files of the table that it was made from.
+  tbl <- new_table("t1")
+  dir.create(file.path(elsewhere, "db"))
+  file.copy(file.path(warehouse, "db", "t1"), file.path(elsewhere, "db"), recursive = TRUE)
+  copy <- list(metadata_location = file.path(elsewhere, "db", "t1", "metadata", basename(tbl$metadata_location)))
+  expect_outside(fresh_catalog(elsewhere), copy, paste0("its location: \"", warehouse, "/db/t1\""))
+  expect_no_error(icebergr_register_table(fresh_catalog(elsewhere), "db.t", copy$metadata_location))
+
+  # A file with rows, also in an earlier state, and also one that the table has no more.
+  outside <- file.path(elsewhere, "rows.parquet")
+  file.copy(file.path(warehouse, "db", "t1", "data", basename(icebergr_files(tbl)$file_path)), outside)
+  tbl <- suppressMessages(icebergr_add_files(new_table("t2"), outside))
+  what <- paste0("a file with rows or deletes: \"", outside, "\"")
+  expect_outside(fresh_catalog(warehouse), tbl, what)
+  expect_no_error(icebergr_register_table(fresh_catalog(warehouse), "db.t", tbl$metadata_location))
+  tbl <- suppressMessages(icebergr_overwrite(tbl, data.frame(id = 4L), where = TRUE))
+  expect_outside(fresh_catalog(warehouse), tbl, what)
+  tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time() + 60, retain_last = 1)
+  expect_outside(fresh_catalog(warehouse), tbl, what)
+
+  # Where its next files are to go.
+  tbl <- new_table("t3", properties = c(write.data.path = paste0(elsewhere, "/data")))
+  expect_outside(fresh_catalog(warehouse), tbl, paste0("its property `write.data.path`: \"", elsewhere, "/data\""))
+  # No more than a few are named.
+  for (i in 1:3) tbl <- icebergr_append(tbl, data.frame(id = 1L))
+  tbl <- icebergr_update_properties(tbl, unset = "write.data.path")
+  expect_outside(fresh_catalog(warehouse), tbl, "and 1 more")
+
+  # The metadata file itself.
+  expect_outside(fresh_catalog(elsewhere), tbl, "its metadata file: ")
+
+  skip_on_os("windows")
+  # A link in the warehouse leads out of it.
+  tbl <- new_table("t4")
+  data <- file.path(warehouse, "db", "t4", "data")
+  file.rename(data, file.path(elsewhere, "t4"))
+  file.symlink(file.path(elsewhere, "t4"), data)
+  expect_outside(fresh_catalog(warehouse), tbl, paste0("which a link takes to \"", elsewhere, "/t4/"))
+  # A warehouse that is itself behind one is fine.
+  link <- paste0(withr::local_tempfile(), "-link")
+  withr::defer(unlink(link))
+  file.symlink(warehouse, link)
+  tbl <- new_table("t5")
+  expect_no_error(icebergr_register_table(fresh_catalog(link), "db.t", tbl$metadata_location, confine = "strict"))
+})
+
+test_that("a strict check reads no file that is outside", {
+  skip_on_os("windows")
+  warehouse <- normalizePath(withr::local_tempdir(), "/")
+  elsewhere <- normalizePath(withr::local_tempdir(), "/")
+  tbl <- icebergr_write(fresh_catalog(warehouse), "db.t", data.frame(id = 1L))
+  list <- icebergr_snapshots(tbl)$manifest_list
+  moved <- file.path(elsewhere, basename(list))
+  file.rename(list, moved)
+  file.symlink(moved, list)
+  # Whoever opens it finds nothing that could be read, and says so.
+  writeLines("no list", moved)
+  expect_outside(
+    fresh_catalog(warehouse), tbl,
+    paste0("a list of manifests: \"", list, "\", which a link takes to \"", moved, "\"")
+  )
+})
+
+test_that("a strict check needs a place to compare with", {
+  local_offline_rest()
+  metadata <- withr::local_tempfile(fileext = ".metadata.json")
+  writeLines("{}", metadata)
+  for (warehouse in list("analytics", NULL)) {
+    catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com", warehouse = warehouse)
+    expect_error(
+      icebergr_register_table(catalog, "db.t", metadata, confine = "strict"),
+      if (is.null(warehouse)) "has no `warehouse`" else "known by its name, \"analytics\"",
+      fixed = TRUE
+    )
+  }
+})
+
 test_that("confine rejects a non-logical value", {
   warehouse <- withr::local_tempdir("warehouse")
   catalog <- icebergr_catalog("memory", warehouse = warehouse)
   expect_error(
     icebergr_register_table(catalog, "db.t", warehouse, confine = "yes"),
-    "TRUE or FALSE"
+    "TRUE, FALSE or \"strict\"",
+    fixed = TRUE
   )
 })
 
