@@ -267,6 +267,7 @@ test_that("any name can be a column's", {
 })
 
 test_that("a stream's times come in whatever unit and zone they have", {
+  skip_if_not_installed("hms")
   catalog <- local_directory_catalog()
   at <- .POSIXct(c(1790000000.5, NA, -0.5), tz = "UTC")
   day <- hms::hms(c(1, NA, 86399.5))

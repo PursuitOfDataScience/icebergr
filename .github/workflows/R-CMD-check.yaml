@@ -446,6 +446,17 @@ jobs:
           fi
         shell: bash
 
+      # CRAN wants a tarball that the current release of R has built, which is what this
+      # runner has. So the one that passed here is kept, for a submission.
+      - name: Keep the tarball that passed
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: source-tarball
+          path: icebergr_*.tar.gz
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Show install and test logs on failure
         if: failure()
         shell: bash
@@ -548,6 +559,21 @@ jobs:
           tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3), partition_by = "id")
           stopifnot(icebergr_count(tbl) == 3)
         shell: Rscript {0}
+
+      # Only the packages that icebergr cannot do without are here so far, so this shows that
+      # each use of another one is conditional. CRAN has a check of that kind too.
+      - name: Test without the suggested packages
+        if: runner.os == 'Linux'
+        run: |
+          install.packages("testthat")
+          suggested <- c("bit64", "blob", "DBI", "dplyr", "duckdb", "hms", "targets", "tidyselect", "webfakes")
+          stopifnot(!suggested %in% rownames(installed.packages()))
+          library(testthat)
+          library(icebergr)
+          test_dir("tests/testthat", package = "icebergr", load_package = "installed")
+        shell: Rscript {0}
+        env:
+          NOT_CRAN: 'true'
 
       - uses: actions/setup-python@v7
         with:

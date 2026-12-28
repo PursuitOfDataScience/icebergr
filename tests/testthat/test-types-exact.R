@@ -92,6 +92,17 @@ test_that("a POSIXlt column in a tibble is a timestamp at its own instant", {
   expect_equal(icebergr_collect(tbl)$ts, as.POSIXct("2026-01-01 15:00:00", tz = "UTC"))
 })
 
+test_that("a column of times asks for the package that holds them", {
+  skip_if_not_installed("hms")
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data.frame(t = hms::hms(1)))
+  local_mocked_bindings(
+    infer_nanoarrow_ptype = function(...) stop(packageNotFoundError("hms", .libPaths())), .package = "nanoarrow"
+  )
+  local_mocked_bindings(check_installed = function(pkg, reason, ...) stop(pkg, " is needed ", reason), .package = "rlang")
+  expect_error(icebergr_collect(tbl), "hms is needed to read a column of type `time`")
+  expect_error(icebergr_scan_batches(tbl, nrow), "hms is needed to read a column of type `time`")
+})
+
 test_that("hms columns round trip as Iceberg time, and difftime is refused", {
   skip_if_not_installed("hms")
   catalog <- local_directory_catalog()

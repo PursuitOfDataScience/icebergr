@@ -188,6 +188,7 @@ test_that("files that were added number their rows as well", {
 # --- Defaults ---------------------------------------------------------------------
 
 test_that("a column of any plain type has its default in rows from before it", {
+  skip_if_not_installed("hms")
   tbl <- in_v3(list(data.frame(id = 1:2)))
   add <- as.data.frame(lapply(default_values, function(x) if (is.raw(x)) I(list(x)) else x), check.names = FALSE)
   add[] <- lapply(add, function(x) if (is.list(x)) unclass(x) else x)
@@ -460,6 +461,7 @@ test_that("what needs an order or a key says why a column of a new type is neith
 })
 
 test_that("an Arrow stream has variants as Iceberg and Parquet do", {
+  skip_if_not_installed("blob")
   tbl <- in_v3(list(data.frame(id = 1:2, v = c("{\"a\":1}", NA))), types = c(v = "variant"))
   schema <- nanoarrow::infer_nanoarrow_schema(nanoarrow::as_nanoarrow_array_stream(tbl))
   expect_equal(schema$children$v$metadata[["ARROW:extension:name"]], "arrow.parquet.variant")

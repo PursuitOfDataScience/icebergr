@@ -136,7 +136,7 @@ test_that("a table whose rows were changed reads the same elsewhere", {
     name <- paste0("db.played", seed)
     played <- play_with_a_table(catalog, name, seed, steps = 15)
     tbl <- played$tbl
-    # PyIceberg 0.11 reads no manifest that has two decimals of one type among its partition
+    # PyIceberg 0.12 reads no manifest that has two decimals of one type among its partition
     # fields, whoever wrote it: Avro says the type once, and its name after that.
     decimals <- names(played$types)[grepl("decimal", played$types)]
     by <- subset(icebergr_partitions(tbl, all = TRUE), source_id %in% decimals)

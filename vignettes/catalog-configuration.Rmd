@@ -372,9 +372,9 @@ instead.
 
   Making R's vectors stays the work of one thread, so what this gains depends on where the
   rows go. With 8 threads instead of 2, on 2 million rows in 10 columns, an Arrow stream
-  took less than half the time (2.2 times faster), and `icebergr_collect()` was 1.3 times
-  faster. On a machine that others use as well, take the number that you were given, for
-  example `Sys.getenv("SLURM_CPUS_PER_TASK")`.
+  took half the time, and `icebergr_collect()` was 1.3 times faster. On a machine that others
+  use as well, take the number that you were given, for example
+  `Sys.getenv("SLURM_CPUS_PER_TASK")`.
 - **Parallelise with a PSOCK cluster, not with `fork`.** `icebergr` drives an
   async runtime whose worker threads do not survive `fork()`, and R's
   `parallel::mclapply()` forks. Once you have made any `icebergr` call in the

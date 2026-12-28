@@ -5,8 +5,7 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
-  release:
-    types: [published]
+  # Not on a release: that would build the site of its tag, and put it over the current one.
   workflow_dispatch:
 
 name: pkgdown

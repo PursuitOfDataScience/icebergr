@@ -1,7 +1,7 @@
 Package: icebergr
 Type: Package
 Title: Read and Write 'Apache Iceberg' Tables
-Version: 0.3.0
+Version: 0.4.0
 Authors@R:
     c(person(given = "Youzhi",
              family = "Yu",

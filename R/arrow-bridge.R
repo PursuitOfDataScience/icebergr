@@ -32,7 +32,13 @@ ptr_addr <- function(x) {
 #' `NULL` leaves the choice to nanoarrow, for a schema it has no prototype for.
 #' @noRd
 collect_ptype <- function(schema, decimal = "double") {
-  ptype <- tryCatch(nanoarrow::infer_nanoarrow_ptype(schema), error = function(e) NULL)
+  ptype <- tryCatch(nanoarrow::infer_nanoarrow_ptype(schema), error = function(e) {
+    if (inherits(e, "packageNotFoundError")) {
+      # hms, which is only suggested.
+      rlang::check_installed(e$package, reason = "to read a column of type `time`.", call = user_call())
+    }
+    NULL
+  })
   if (!is.null(ptype)) retype(ptype, schema, decimal)
 }
 

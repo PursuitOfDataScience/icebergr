@@ -14,6 +14,7 @@ rows <- function(x, ...) {
 }
 
 test_that("the rows of a file are the table's, whatever types they have", {
+  skip_if_not_installed("hms")
   tbl <- local_table(foreign_types())
   file <- foreign_file("types")
   expect_message(after <- icebergr_add_files(tbl, file), "Added 1 file with 3 rows", class = "icebergr_rows_changed")

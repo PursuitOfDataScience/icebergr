@@ -371,6 +371,14 @@ R CMD build .
 R CMD check --as-cran icebergr_*.tar.gz
 ```
 
+CRAN asks for a tarball that the current release of R has built. CI's job `vendored
+offline build (ubuntu-latest)` makes one, checks it, and keeps it for 90 days:
+
+```sh
+gh run list --workflow R-CMD-check.yaml --branch main --limit 3
+gh run download <id> --name source-tarball
+```
+
 `tools/vendor.R` also prints the vendored size, which is the number the CRAN size
 exemption request rests on. See `FEASIBILITY.md` §8d for what it is made of and
 what does and does not reduce it.
