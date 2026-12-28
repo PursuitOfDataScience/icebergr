@@ -71,6 +71,7 @@ show(orders)
 #>   location: <tempdir>/icebergr-writing/shop/orders
 #>   format:   v2
 #>   snapshot: <none>
+#>   rows:     0
 #>   columns:  4
 #>     id <int> [required]
 #>     item <string>

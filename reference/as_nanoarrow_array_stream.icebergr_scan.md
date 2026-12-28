@@ -1,10 +1,12 @@
 # A scan as an Arrow array stream
 
 Hands a scan, or a whole table, to anything that reads an Arrow C
-stream: the arrow package, DuckDB, polars, or nanoarrow itself. Batches
-flow straight from Iceberg to the consumer without becoming an R data
-frame, so a table larger than memory can be processed by a consumer that
-streams.
+stream: the arrow package, polars, or nanoarrow itself. Batches flow
+straight from Iceberg to the consumer without becoming an R data frame,
+so a table larger than memory can be processed by a consumer that
+streams. For DuckDB,
+[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md)
+needs no other package.
 
 ## Usage
 
@@ -39,8 +41,8 @@ A `nanoarrow_array_stream`.
 ## Details
 
 The stream carries Iceberg's own Arrow types: a `uuid` column stays
-`fixed_size_binary(16)`, which Arrow and DuckDB read natively and
-nanoarrow's R conversion does not.
+`fixed_size_binary(16)`, which Arrow reads natively and nanoarrow's R
+conversion does not.
 [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
 converts it for R.
 
@@ -103,7 +105,7 @@ stream$get_schema()
 #>  $ dictionary: NULL
 
 if (FALSE) { # \dontrun{
-# Into arrow, or DuckDB, without a detour through a data frame
+# Into arrow, without a detour through a data frame
 arrow::as_arrow_table(stream)
 } # }
 ```

@@ -427,9 +427,9 @@ no recipe and says so instead.
   materialises the result into a tibble, which is necessarily all of it.
   To process a table larger than memory, use
   [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
-  which hands `fun` one batch at a time, or pass the scan to Arrow or
-  DuckDB with
-  [`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html).
+  which hands `fun` one batch at a time, or copy the scan into DuckDB
+  with
+  [`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md).
 
 ### Troubleshooting
 

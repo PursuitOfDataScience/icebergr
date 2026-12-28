@@ -34,9 +34,9 @@ of the last commit of any kind.
 tbl <- icebergr_example_table(rows = 10)
 summary(tbl)
 #> <icebergr_table_summary> db.events
-#>   location:       /tmp/RtmpciZTyQ/icebergr-warehouse2a30cb807f2/db/events
+#>   location:       /tmp/RtmpX4DOjR/icebergr-warehouse2a097695e461/db/events
 #>   format:         v2
-#>   snapshot:       1615936084788568689 (2 in history)
+#>   snapshot:       9194858899404497661 (2 in history)
 #>   records:        20
 #>   data files:     2
 #>   delete files:   0
@@ -44,5 +44,5 @@ summary(tbl)
 #>   partitioned by: <unpartitioned>
 #>   sorted by:      <unsorted>
 #>   properties:     0
-#>   last commit:    2026-12-28 01:52:47 UTC
+#>   last commit:    2026-12-28 04:05:51 UTC
 ```

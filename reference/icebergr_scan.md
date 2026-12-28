@@ -38,7 +38,9 @@ icebergr_scan(
 
 - select:
 
-  Character vector of columns to read. `NULL` reads all of them.
+  Character vector of columns to read. `NULL` reads all of them. An
+  element with a name gives its column that name in the result:
+  `c("id", when = "recorded_at")`.
 
 - limit:
 
@@ -114,13 +116,19 @@ An `icebergr_scan` object. Materialise it with
 [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md),
 process it batch by batch with
 [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
-or hand it to Arrow, DuckDB or anything else that reads an Arrow stream
-with
+hand it to DuckDB with
+[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md),
+or to anything else that reads an Arrow stream with
 [`nanoarrow::as_nanoarrow_array_stream()`](https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html).
-If dplyr is installed, its
-[`filter()`](https://rdrr.io/r/stats/filter.html), `select()`,
-`slice_head()`, `pull()`, `count()` and `collect()` work on a scan, and
-on a table, lazily.
+dplyr's verbs work on a scan, and on a table; see
+[icebergr_dplyr](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md).
+
+A scan looks like a data frame that has not been read:
+[`names()`](https://rdrr.io/r/base/names.html),
+[`ncol()`](https://rdrr.io/r/base/nrow.html) and
+[`str()`](https://rdrr.io/r/utils/str.html) say what columns it has,
+[`nrow()`](https://rdrr.io/r/base/nrow.html) is `NA` where only reading
+can tell, and `scan$amount` reads one column.
 
 ## Pushdown
 
@@ -138,16 +146,19 @@ Whatever reads the scan gets that many rows, another table's
 and an Arrow stream included.
 
 Filters may use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `|`, `!`,
-[`xor()`](https://rdrr.io/r/base/Logic.html), `%in%`, `between()`,
+[`xor()`](https://rdrr.io/r/base/Logic.html), `%in%`,
+[`between()`](https://dplyr.tidyverse.org/reference/between.html),
 [`is.na()`](https://rdrr.io/r/base/NA.html),
 [`is.nan()`](https://rdrr.io/r/base/is.finite.html),
 [`is.finite()`](https://rdrr.io/r/base/is.finite.html),
 [`is.infinite()`](https://rdrr.io/r/base/is.finite.html),
 [`startsWith()`](https://rdrr.io/r/base/startsWith.html),
-`grepl("^text", x)`, dplyr's `if_any()` and `if_all()`, and a boolean
-column on its own (`filter = active` or `!active`). A field of a struct
-is a column to a filter, written as in R: `place$lat > 45`. A set may
-have any number of values.
+`grepl("^text", x)`, dplyr's
+[`if_any()`](https://dplyr.tidyverse.org/reference/across.html) and
+[`if_all()`](https://dplyr.tidyverse.org/reference/across.html), and a
+boolean column on its own (`filter = active` or `!active`). A field of a
+struct is a column to a filter, written as in R: `place$lat > 45`. A set
+may have any number of values.
 
 A bare name is read as a column when the table has a column of that
 name, and otherwise evaluated in the calling environment, so
@@ -305,9 +316,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1     1 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…
-#> 2     2 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…
-#> 3     3 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…
+#> 2     2 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…
+#> 3     3 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…
 
 # What Iceberg cannot evaluate, left to R
 icebergr_collect(icebergr_scan(tbl,

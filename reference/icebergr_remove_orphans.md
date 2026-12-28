@@ -93,12 +93,12 @@ tbl <- icebergr_append(tbl, data.frame(id = 4:6))
 # The first snapshot goes, and its files stay.
 tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time())
 icebergr_remove_orphans(tbl, older_than = Sys.time())
-#> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 01:52 UTC.
+#> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 04:05 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 #> # A tibble: 1 × 4
 #>   file_path                       file_size_in_bytes last_modified       deleted
 #>   <chr>                                        <dbl> <dttm>              <lgl>  
-#> 1 /tmp/RtmpciZTyQ/warehouse2a307…               1612 2026-12-28 01:52:43 FALSE  
+#> 1 /tmp/RtmpX4DOjR/warehouse2a097…               1607 2026-12-28 04:05:46 FALSE  
 
 # Nobody else writes to this table.
 icebergr_remove_orphans(tbl, older_than = Sys.time(), dry_run = FALSE, force = TRUE)
@@ -106,5 +106,5 @@ icebergr_remove_orphans(tbl, older_than = Sys.time(), dry_run = FALSE, force = T
 #> # A tibble: 1 × 4
 #>   file_path                       file_size_in_bytes last_modified       deleted
 #>   <chr>                                        <dbl> <dttm>              <lgl>  
-#> 1 /tmp/RtmpciZTyQ/warehouse2a307…               1612 2026-12-28 01:52:43 TRUE   
+#> 1 /tmp/RtmpX4DOjR/warehouse2a097…               1607 2026-12-28 04:05:46 TRUE   
 ```

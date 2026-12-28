@@ -1,13 +1,10 @@
 # Errors that icebergr raises
 
-An error about a catalog, a table, a commit or a server has a class that
-says what happened, so a script can act on it without reading the
-message. An error about an argument, found before anything was done, is
-a plain one.
+Every error of this package has the class `icebergr_error`. One about a
+catalog, a table, a commit or a server has another as well, which says
+what happened, so a script can act on it without reading the message.
 
 ## Details
-
-Every class here comes with `icebergr_error`, which catches them all.
 
 - `icebergr_not_found`: the namespace or the table is not there.
 
@@ -19,6 +16,15 @@ Every class here comes with `icebergr_error`, which catches them all.
 
 - `icebergr_commit_unknown`: nobody can say whether the change was made;
   see below.
+
+- `icebergr_permission`: the catalog, the storage or the file system
+  does not allow it, or does not know who asks, because a token or a key
+  is missing, wrong or expired.
+
+- `icebergr_unsupported`: icebergr cannot do this with the table, the
+  catalog or the storage, and another engine may.
+  [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
+  lists what it can do.
 
 - `icebergr_not_incremental`: more has happened to a table since a
   snapshot than that rows were appended, so `icebergr_scan(after = )`
@@ -33,9 +39,8 @@ Every class here comes with `icebergr_error`, which catches them all.
 - `icebergr_timeout`: the catalog or the storage took longer than
   `ICEBERGR_TIMEOUT_SECONDS`, which is 300 unless it is set.
 
-- `icebergr_http_error`: a server refused a request. The condition has
-  the `status` as a number, and the server's `headers` and whole
-  `response` as text, without any credential that is recognised in them.
+- `icebergr_http_error`: a server answered a request with an error.
+  Others of these classes can come with it.
 
 - `icebergr_dead_handle`: a handle that came back from
   [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) or from another
@@ -46,7 +51,27 @@ Every class here comes with `icebergr_error`, which catches them all.
 
 - `icebergr_ambiguous_column`: a name that fits two columns.
 
+- `icebergr_not_as_cited`:
+  [`icebergr_verify()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.md)
+  found other rows than those that were cited.
+
 Pressing Ctrl-C raises an ordinary interrupt.
+
+## What an error knows beside its message
+
+These are fields of the condition, such as `e$table`, and `NULL` where
+there is nothing to say.
+
+- `table`: the name of the table, such as `"db.events"`.
+
+- `snapshot`: the id of the snapshot that was read, or that a change was
+  based on.
+
+- `status`, `headers` and `response`: what a server answered, as a
+  number and as text. Any credential that is recognised in it has been
+  taken out.
+
+- `files`: data files that were written and are still there; see below.
 
 ## When the answer to a commit is lost
 
@@ -74,7 +99,7 @@ catalog <- icebergr_catalog("directory", warehouse = warehouse)
 
 tryCatch(
   icebergr_table(catalog, "db.events"),
-  icebergr_not_found = function(e) "nobody has written it yet"
+  icebergr_not_found = function(e) paste("nobody has written", e$table, "yet")
 )
-#> [1] "nobody has written it yet"
+#> [1] "nobody has written db.events yet"
 ```

@@ -36,6 +36,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -104,9 +105,10 @@ travel through and more than one data file for a filter to prune.</p>
 <span><span class="fu">show</span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="co">#&gt; &lt;icebergr_table&gt;</span></span>
 <span><span class="co">#&gt;   table:    db.events</span></span>
-<span><span class="co">#&gt;   location: &lt;tempdir&gt;/icebergr-warehouse2ea735781739/db/events</span></span>
+<span><span class="co">#&gt;   location: &lt;tempdir&gt;/icebergr-warehouse2ec920b913f7/db/events</span></span>
 <span><span class="co">#&gt;   format:   v2</span></span>
-<span><span class="co">#&gt;   snapshot: 3848935400492678265</span></span>
+<span><span class="co">#&gt;   snapshot: 6167443627364390159 (append, 2026-12-28 04:05:54 UTC)</span></span>
+<span><span class="co">#&gt;   rows:     400 in 2 files</span></span>
 <span><span class="co">#&gt;   columns:  5</span></span>
 <span><span class="co">#&gt;     id &lt;int&gt;</span></span>
 <span><span class="co">#&gt;     event &lt;string&gt;</span></span>
@@ -158,6 +160,16 @@ R happens on read.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 400</span></span></code></pre></div>
+<p>A table is much like a data frame that has not been read. It knows
+its columns and its size, and reads a column when you ask for one:</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 400   5</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">$</span><span class="va">amount</span><span class="op">)</span></span>
+<span><span class="co">#&gt; [1] 1000</span></span></code></pre></div>
+<p>dplyr’s verbs work on it as well, and
+<code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code> hands it to DuckDB for what takes more
+than a filter; see <code><a href="../reference/icebergr_dplyr.html">?icebergr_dplyr</a></code>.</p>
 <div class="section level4">
 <h4 id="pushdown">Pushdown<a class="anchor" aria-label="anchor" href="#pushdown"></a>
 </h4>
@@ -165,7 +177,7 @@ R happens on read.</p>
 planning. This is the entire performance argument for Iceberg over
 reading raw Parquet: manifests carry per-file statistics, so whole files
 and row groups are eliminated before any bytes are read.</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span></span>
 <span>  <span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span></span>
 <span>    <span class="va">tbl</span>,</span>
@@ -195,7 +207,7 @@ and row groups are eliminated before any bytes are read.</p>
 column, since Iceberg defines a prefix comparison for no other type. A
 bare name is read as a column when the table has one of that name, and
 otherwise evaluated in the calling environment:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># The second append holds ids 1001 to 1200, so this keeps the last fifty.</span></span>
 <span><span class="va">threshold</span> <span class="op">&lt;-</span> <span class="fl">1150</span></span>
 <span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="va">threshold</span>, select <span class="op">=</span> <span class="st">"id"</span><span class="op">)</span><span class="op">)</span></span>
@@ -215,7 +227,7 @@ otherwise evaluated in the calling environment:</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 40 more rows</span></span></span></code></pre></div>
 <p>Anything more elaborate is refused rather than quietly ignored, so
 you always know whether a filter was pushed down:</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="va">amount</span><span class="op">)</span> <span class="op">&gt;</span> <span class="fl">10</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_scan()`:</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> Cannot push this filter down to Iceberg: `sqrt(amount) &gt; 10` works something out from `amount`, and Iceberg compares a column as it is with a value.</span></span>
@@ -228,14 +240,14 @@ you always know whether a filter was pushed down:</p>
 <p>Comparing results proves nothing: a filter applied in R afterwards
 gives the same rows. What distinguishes pushdown is how much was planned
 to be read.</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span>, <span class="st">"file_size_in_bytes"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>
 <span><span class="co">#&gt;   record_count file_size_in_bytes</span></span>
 <span><span class="co">#&gt;          <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>          200               <span style="text-decoration: underline;">4</span>985</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>          200               <span style="text-decoration: underline;">4</span>890</span></span></code></pre></div>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span><span class="op">)</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 1 × 1</span></span></span>
 <span><span class="co">#&gt;   record_count</span></span>
@@ -246,7 +258,7 @@ to be read.</p>
 many rows. With a <code>filter</code> nobody knows how many rows match
 before they are read, so files are read until there are enough of them,
 and <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> says so:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span>, limit <span class="op">=</span> <span class="fl">10</span><span class="op">)</span></span>
 <span><span class="co">#&gt; &lt;icebergr_scan&gt;</span></span>
 <span><span class="co">#&gt;   table:    db.events</span></span>
@@ -260,25 +272,25 @@ and <code><a href="https://rdrr.io/r/base/print.html" class="external-link">prin
 <h3 id="time-travel">Time travel<a class="anchor" aria-label="anchor" href="#time-travel"></a>
 </h3>
 <p>Every write creates a snapshot.</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">history</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="va">history</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"snapshot_id"</span>, <span class="st">"operation"</span>, <span class="st">"added_records"</span>, <span class="st">"total_records"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 4</span></span></span>
 <span><span class="co">#&gt;   snapshot_id         operation added_records total_records</span></span>
 <span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>         <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 4396115011174174644 append              200           200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 3848935400492678265 append              200           400</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 4652430286554583554 append              200           200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 6167443627364390159 append              200           400</span></span></code></pre></div>
 <p>Snapshot ids are <strong>character</strong>, not numeric. Iceberg
 assigns them as random 64-bit integers, and an R numeric carries only 53
 bits, so passing one through a double would silently select the wrong
 snapshot.</p>
 <p>Read an earlier state by id:</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 200</span></span></code></pre></div>
 <p>Or by time, which is resolved against the history to the snapshot
 that was current at that moment:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, as_of <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">timestamp</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 200</span></span></code></pre></div>
 <p>Iceberg records a schema per snapshot, so <code>filter</code> and
@@ -287,7 +299,7 @@ actually being read rather than the current one. A column another engine
 has since renamed or dropped is therefore still nameable as of the
 snapshot that had it, and <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> will show you
 what those columns were:</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span>, snapshot_id <span class="op">=</span> <span class="va">history</span><span class="op">$</span><span class="va">snapshot_id</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 6</span></span></span>
 <span><span class="co">#&gt;   field_id name        type        required identifier doc  </span></span>
@@ -303,7 +315,7 @@ what those columns were:</p>
 </h3>
 <p>Writes append. Nothing already in the table is rewritten or
 removed.</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">new_rows</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">9001L</span>, <span class="fl">9002L</span><span class="op">)</span>,</span>
 <span>  event <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"purchase"</span>, <span class="st">"refund"</span><span class="op">)</span>,</span>
@@ -322,7 +334,7 @@ surprising.</p>
 <p>Columns are matched by name, not position, so order does not matter.
 A column the table does not have is an error rather than a silent
 drop:</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">tbl</span>, <span class="fu"><a href="https://rdrr.io/r/base/transform.html" class="external-link">transform</a></span><span class="op">(</span><span class="va">new_rows</span>, unexpected <span class="op">=</span> <span class="fl">1</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00; font-weight: bold;">Error</span><span style="font-weight: bold;"> in `icebergr_append()`:</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">!</span> The data has 1 column(s) that the table does not: unexpected.</span></span>
@@ -334,7 +346,7 @@ drop:</p>
 <p>A data frame is enough to define a schema.
 <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> creates the table from it when it does not
 exist yet, partitioned if you say how, and appends the rows:</p>
-<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">warehouse</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"warehouse"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/files2.html" class="external-link">dir.create</a></span><span class="op">(</span><span class="va">warehouse</span><span class="op">)</span></span>
 <span></span>
@@ -366,7 +378,7 @@ updating rows, and the rest.</p>
 <p>Most R types survive unchanged. The exception worth knowing is
 <code>factor</code>: Iceberg has no dictionary type, so levels cannot be
 carried and values come back as <code>character</code>.</p>
-<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">types</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  i <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>  d <span class="op">=</span> <span class="fl">1.5</span>,</span>
@@ -391,11 +403,11 @@ carried and values come back as <code>character</code>.</p>
 </h3>
 <p><code>icebergr</code> is deliberately narrow. Rather than discovering
 a gap at runtime, ask:</p>
-<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="va">support</span><span class="op">$</span><span class="va">spec_versions</span></span>
 <span><span class="co">#&gt; [1] 1 2</span></span></code></pre></div>
-<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb23"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">features</span> <span class="op">&lt;-</span> <span class="va">support</span><span class="op">$</span><span class="va">features</span></span>
 <span><span class="va">unsupported</span> <span class="op">&lt;-</span> <span class="op">!</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na</a></span><span class="op">(</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span><span class="op">)</span> <span class="op">&amp;</span> <span class="op">!</span><span class="va">features</span><span class="op">$</span><span class="va">supported</span></span>
 <span><span class="va">features</span><span class="op">[</span><span class="va">unsupported</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"feature"</span>, <span class="st">"reason"</span><span class="op">)</span><span class="op">]</span></span>
@@ -418,7 +430,7 @@ just from this package; the <code>reason</code> column says which.</p>
 <div class="section level3">
 <h3 id="where-next">Where next<a class="anchor" aria-label="anchor" href="#where-next"></a>
 </h3>
-<p>Seven vignettes go deeper on one theme each:</p>
+<p>Eight vignettes go deeper on one theme each:</p>
 <ul>
 <li>
 <code><a href="../articles/table-format.html">vignette("table-format")</a></code>: what Iceberg is, and what it
@@ -429,6 +441,9 @@ groups</li>
 <li>
 <code><a href="../articles/time-travel.html">vignette("time-travel")</a></code>: snapshots, timestamps,
 branches and expiry</li>
+<li>
+<code><a href="../articles/reproducible.html">vignette("reproducible")</a></code>: saying which rows an analysis
+used, and checking it</li>
 <li>
 <code><a href="../articles/writing.html">vignette("writing")</a></code>: partitioned appends, deletes,
 overwrites and upserts, and changes to a table’s columns and

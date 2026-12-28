@@ -7,6 +7,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/getting-started.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/index.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/pushdown.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/articles/reproducible.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/table-format.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/time-travel.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/articles/types.html</loc></url>
@@ -22,6 +23,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_append.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_catalog.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_check.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_compact.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.html</loc></url>
@@ -29,6 +31,7 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_table.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_delete.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_namespace.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_ref.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_drop_table.html</loc></url>
@@ -61,6 +64,8 @@
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_table_exists.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_tar_format.html</loc></url>
+<url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_namespace.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_partitions.html</loc></url>
 <url><loc>https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_properties.html</loc></url>

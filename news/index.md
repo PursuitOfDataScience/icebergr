@@ -64,6 +64,17 @@ see “Bug fixes”.
   [`str()`](https://rdrr.io/r/utils/str.html). Use
   `ICEBERGR_REST_CREDENTIAL`, or `header.Authorization` for HTTP basic
   authentication.
+- **`names(tbl)`, `length(tbl)` and `tbl$name` are about a table’s
+  columns**, and those of a scan. They used to be about the parts that
+  icebergr keeps in a handle. `tbl$amount` reads the column, and a name
+  that is not one is an error, where it was `NULL`.
+- **A handle that comes back from
+  [`readRDS()`](https://rdrr.io/r/base/readRDS.html), or arrives in
+  another process, reads the same rows as before**, for as long as the
+  table has that snapshot. It used to read whatever the table had by
+  then.
+  [`icebergr_reload()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_reload.md)
+  does that.
 - **Rows come back in the order in which they were appended**, and in
   the same order each time. They used to come in the order in which the
   files happened to arrive. Iceberg promises no order, though, and an
@@ -126,15 +137,61 @@ see “Bug fixes”.
   or `options(icebergr.unsupported = "local")`, a filter such as
   `day == today & a > b` skips the files of other days, and R looks at
   the rows that are left. A message says which part that is. dplyr’s
-  [`filter()`](https://rdrr.io/r/stats/filter.html) follows it.
+  [`filter()`](https://dplyr.tidyverse.org/reference/filter.html)
+  follows it.
 - **A filter can name a field of a struct**, `place$lat > 45`, and files
   are skipped for it.
-- A filter can use `between()`,
+- A filter can use
+  [`between()`](https://dplyr.tidyverse.org/reference/between.html),
   [`xor()`](https://rdrr.io/r/base/Logic.html),
   [`is.finite()`](https://rdrr.io/r/base/is.finite.html),
   [`is.infinite()`](https://rdrr.io/r/base/is.finite.html),
-  `grepl("^text", x)`, `%notin%` (R 4.6), dplyr’s `if_any()` and
-  `if_all()`, and `NA` in a set. dplyr’s `filter_out()` works too.
+  `grepl("^text", x)`, `%notin%` (R 4.6), dplyr’s
+  [`if_any()`](https://dplyr.tidyverse.org/reference/across.html) and
+  [`if_all()`](https://dplyr.tidyverse.org/reference/across.html), and
+  `NA` in a set. dplyr’s
+  [`filter_out()`](https://dplyr.tidyverse.org/reference/filter.html)
+  works too.
+- **A table is a data frame that has not been read.**
+  [`names()`](https://rdrr.io/r/base/names.html),
+  [`dim()`](https://rdrr.io/r/base/dim.html) and
+  [`str()`](https://rdrr.io/r/utils/str.html) say what it has,
+  `tbl$amount` reads one column, and an editor completes the columns’
+  names after the `$`. The same goes for a scan.
+- **More of dplyr**:
+  [`rename()`](https://dplyr.tidyverse.org/reference/rename.html),
+  [`rename_with()`](https://dplyr.tidyverse.org/reference/rename.html),
+  [`relocate()`](https://dplyr.tidyverse.org/reference/relocate.html)
+  and `select(new = old)` read nothing,
+  [`distinct()`](https://dplyr.tidyverse.org/reference/distinct.html)
+  and [`count()`](https://dplyr.tidyverse.org/reference/count.html) take
+  expressions and read only the columns that they name, and
+  [`glimpse()`](https://pillar.r-lib.org/reference/glimpse.html) works.
+  A verb that needs all of the rows, such as
+  [`mutate()`](https://dplyr.tidyverse.org/reference/mutate.html) or a
+  join, says how to go on. See
+  [`?icebergr_dplyr`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md).
+- **[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md)
+  hands a table to DuckDB**, or what a scan returns of it, for SQL and
+  for all of dplyr’s verbs. The rows do not pass through R’s memory, and
+  every column keeps its exact type.
+- **[`icebergr_cite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.md)
+  writes a citation of the rows that were read**: the table, the
+  snapshot, a checksum, and the code that reads them again.
+  [`icebergr_verify()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.md)
+  tells anybody who has the citation whether they have the same rows.
+  The new
+  [`vignette("reproducible")`](https://pursuitofdatascience.github.io/icebergr/articles/reproducible.md)
+  shows both.
+- **Tables work in a targets pipeline**: with
+  `format = icebergr_tar_format()`, what depends on a table runs again
+  when the table has changed, and only then.
+- **A long call says how far it has got**, on one line and in
+  interactive sessions only, once it has taken two seconds.
+  `options(icebergr.progress = FALSE)` turns that off. Ctrl-C ends a
+  long
+  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
+  at once.
 - **Tags and branches**:
   [`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
   names the snapshot that an analysis used and keeps it readable,
@@ -241,9 +298,13 @@ see “Bug fixes”.
   [`tryCatch()`](https://rdrr.io/r/base/conditions.html) can act on one
   without reading its message: `icebergr_not_found`,
   `icebergr_already_exists`, `icebergr_concurrent_commit`,
-  `icebergr_commit_unknown`, `icebergr_timeout`, `icebergr_http_error`
-  and more, and `icebergr_error` for all of them. See
+  `icebergr_commit_unknown`, `icebergr_permission`,
+  `icebergr_unsupported`, `icebergr_timeout`, `icebergr_http_error` and
+  more, and `icebergr_error` for every error of this package. See
   [`?icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
+- An error knows which table and which snapshot it is about, as
+  `e$table` and `e$snapshot`, and names the function that you called,
+  not one that icebergr calls inside it.
 - An error from a server says what the server said, and no longer prints
   its headers and its whole answer. They are in the condition, as
   `status`, `headers` and `response`.
@@ -404,6 +465,9 @@ see “Bug fixes”.
   Those two are now reached over HTTPS, as in Java.
 - `ICEBERGR_ADLS_CONNECTION_STRING` works. It was read, and then
   refused.
+- A blank before an address, as a copied one can have, does not hide it
+  from the checks for a password in it and for a credential over plain
+  HTTP.
 
 #### Data frames that failed
 
@@ -413,8 +477,9 @@ see “Bug fixes”.
   a `map` column.
 - What Iceberg has no type for is refused by the column’s name, with
   what to do about it, before a table is made or a file written: complex
-  numbers, matrices, value labels from SPSS or Stata, durations,
-  infinite dates and times of day outside a day.
+  numbers, matrices (in a list as well, where they lost their shape),
+  value labels from SPSS or Stata, durations, infinite dates and times
+  of day outside a day.
 - More than 2 GB of text in one column can be appended.
 - A column may have any name, `...` and `_file` too.
 - [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
@@ -434,9 +499,9 @@ see “Bug fixes”.
 - Text that is not UTF-8 is refused by its column and row, and in a
   column’s name as well. A name used to end in a Rust panic.
 - Row names were dropped without a word, and are now with one.
-- `select()` on a table knows the columns’ types, so `where(is.numeric)`
-  works in it. `filter(.by =)` and `slice_head(by =)` are refused
-  instead of ignored.
+- [`select()`](https://dplyr.tidyverse.org/reference/select.html) on a
+  table knows the columns’ types, so `where(is.numeric)` works in it.
+  `filter(.by =)` and `slice_head(by =)` are refused instead of ignored.
 - `icebergr_create_table(format_version = 1)` makes a version 1 table on
   a REST catalog too, where the server allows it.
 
@@ -456,10 +521,12 @@ see “Bug fixes”.
   `write.parquet.*`, such as the size of a row group, and
   `write.metadata.metrics.*`. A setting for other engines, such as
   `write.distribution-mode`, is stored, with a message.
-- `{{ }}` works in [`filter()`](https://rdrr.io/r/stats/filter.html),
-  `pull()` and `count()`, so they can be called from a function.
-  `pull(name = )` could pair a value with another row’s name, and
-  `count(wt = )` takes an expression.
+- `{{ }}` works in
+  [`filter()`](https://dplyr.tidyverse.org/reference/filter.html),
+  [`pull()`](https://dplyr.tidyverse.org/reference/pull.html) and
+  [`count()`](https://dplyr.tidyverse.org/reference/count.html), so they
+  can be called from a function. `pull(name = )` could pair a value with
+  another row’s name, and `count(wt = )` takes an expression.
 - A filter works where `options(OutDec = ",")` is set.
 - Dropping a table from a `directory` catalog removes what expired
   snapshots and failed writes had left, so that a table of that name can
@@ -653,9 +720,14 @@ Azure. Built on `iceberg-rust` 0.11.
   and
   [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
   processes a table larger than memory one batch at a time.
-- **dplyr verbs**: [`filter()`](https://rdrr.io/r/stats/filter.html),
-  `select()`, `slice_head()`, `pull()`, `count()` and `collect()` build
-  a lazy scan when dplyr is installed, pushed down as
+- **dplyr verbs**:
+  [`filter()`](https://dplyr.tidyverse.org/reference/filter.html),
+  [`select()`](https://dplyr.tidyverse.org/reference/select.html),
+  [`slice_head()`](https://dplyr.tidyverse.org/reference/slice.html),
+  [`pull()`](https://dplyr.tidyverse.org/reference/pull.html),
+  [`count()`](https://dplyr.tidyverse.org/reference/count.html) and
+  [`collect()`](https://dplyr.tidyverse.org/reference/compute.html)
+  build a lazy scan when dplyr is installed, pushed down as
   [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
   would push it. [`head()`](https://rdrr.io/r/utils/head.html) works
   without dplyr.

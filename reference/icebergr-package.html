@@ -28,6 +28,7 @@ each of them, its scan plan, and changes that commit new snapshots."><meta prope
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -85,6 +86,18 @@ compaction, snapshot expiry and the removal of files that nothing needs.
 function arguments, so they cannot end up in a saved script or an <code>.Rhistory</code>
 file. See <code><a href="../articles/catalog-configuration.html">vignette("catalog-configuration", package = "icebergr")</a></code>.</p>
     </div>
+    <div class="section level2">
+    <h2 id="options">Options<a class="anchor" aria-label="anchor" href="#options"></a></h2>
+
+
+<ul><li><p><code>icebergr.progress</code>: a call that takes longer than two seconds in an interactive session
+says on one line how many files and rows it has read, and how many rows it has written.
+<code>FALSE</code> turns that off, and <code>TRUE</code> shows it in a script as well.</p></li>
+<li><p><code>icebergr.decimal</code>: <code>"character"</code> reads decimals as text, which is exact; see
+<code><a href="icebergr_collect.html">icebergr_collect()</a></code>.</p></li>
+<li><p><code>icebergr.unsupported</code>: <code>"local"</code> has R evaluate the conditions that Iceberg cannot; see
+<code><a href="icebergr_scan.html">icebergr_scan()</a></code>.</p></li>
+</ul></div>
     <div class="section level2">
     <h2 id="trademarks">Trademarks<a class="anchor" aria-label="anchor" href="#trademarks"></a></h2>
 

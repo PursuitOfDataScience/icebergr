@@ -33,6 +33,26 @@ opened. Appending with
 returns an updated handle rather than mutating this one, so a handle
 always reads a consistent view.
 
+## A table as a data frame that has not been read
+
+`names(tbl)`, `dim(tbl)` and `str(tbl)` say what a table has, without
+reading it. `nrow(tbl)` is `NA` for a table with delete files, whose
+rows have to be read to be counted, as
+[`icebergr_count()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.md)
+does.
+
+`tbl$amount` and `tbl[["amount"]]` read one column, and `head(tbl)` is a
+scan of the first rows. Whatever else R does with a data frame needs the
+rows: read those that you need with
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
+and
+[`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md).
+Functions that take anything
+[`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) can
+convert, such as `lm(amount ~ day, data = tbl)`, read the whole table.
+For dplyr's verbs see
+[icebergr_dplyr](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md).
+
 ## Examples
 
 ``` r
@@ -44,9 +64,10 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmpciZTyQ/warehouse2a306b47bad0/db/events
+#>   location: /tmp/RtmpX4DOjR/warehouse2a0916dd1467/db/events
 #>   format:   v2
 #>   snapshot: <none>
+#>   rows:     0
 #>   columns:  1
 #>     id <int>
 

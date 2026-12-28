@@ -22,6 +22,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -71,6 +72,10 @@
 <li>
 <strong>A <code>uri</code> with a user name or password in it is refused</strong>, and so is any other address among the properties. It was saved with the catalog by <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and shown by <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code>. Use <code>ICEBERGR_REST_CREDENTIAL</code>, or <code>header.Authorization</code> for HTTP basic authentication.</li>
 <li>
+<strong><code>names(tbl)</code>, <code>length(tbl)</code> and <code>tbl$name</code> are about a table’s columns</strong>, and those of a scan. They used to be about the parts that icebergr keeps in a handle. <code>tbl$amount</code> reads the column, and a name that is not one is an error, where it was <code>NULL</code>.</li>
+<li>
+<strong>A handle that comes back from <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">readRDS()</a></code>, or arrives in another process, reads the same rows as before</strong>, for as long as the table has that snapshot. It used to read whatever the table had by then. <code><a href="../reference/icebergr_reload.html">icebergr_reload()</a></code> does that.</li>
+<li>
 <strong>Rows come back in the order in which they were appended</strong>, and in the same order each time. They used to come in the order in which the files happened to arrive. Iceberg promises no order, though, and an update or a compaction moves rows, so sort the result where it matters.</li>
 </ul></div>
 <div class="section level3">
@@ -98,10 +103,22 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <strong>A program can read only what is new</strong>: <code>icebergr_scan(tbl, after = seen)</code> reads the rows that were appended after a snapshot, from the files that were added since. If rows were deleted or replaced in the meantime, that is an error of class <code>icebergr_not_incremental</code>, so that nothing is missed.</li>
 <li>
-<strong>R can evaluate what Iceberg cannot</strong>: with <code>unsupported = "local"</code> in <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code>, or <code>options(icebergr.unsupported = "local")</code>, a filter such as <code>day == today &amp; a &gt; b</code> skips the files of other days, and R looks at the rows that are left. A message says which part that is. dplyr’s <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code> follows it.</li>
+<strong>R can evaluate what Iceberg cannot</strong>: with <code>unsupported = "local"</code> in <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code>, or <code>options(icebergr.unsupported = "local")</code>, a filter such as <code>day == today &amp; a &gt; b</code> skips the files of other days, and R looks at the rows that are left. A message says which part that is. dplyr’s <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter()</a></code> follows it.</li>
 <li>
 <strong>A filter can name a field of a struct</strong>, <code>place$lat &gt; 45</code>, and files are skipped for it.</li>
-<li>A filter can use <code>between()</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>, <code>grepl("^text", x)</code>, <code>%notin%</code> (R 4.6), dplyr’s <code>if_any()</code> and <code>if_all()</code>, and <code>NA</code> in a set. dplyr’s <code>filter_out()</code> works too.</li>
+<li>A filter can use <code><a href="https://dplyr.tidyverse.org/reference/between.html" class="external-link">between()</a></code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>, <code>grepl("^text", x)</code>, <code>%notin%</code> (R 4.6), dplyr’s <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_any()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_all()</a></code>, and <code>NA</code> in a set. dplyr’s <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter_out()</a></code> works too.</li>
+<li>
+<strong>A table is a data frame that has not been read.</strong> <code><a href="https://rdrr.io/r/base/names.html" class="external-link">names()</a></code>, <code><a href="https://rdrr.io/r/base/dim.html" class="external-link">dim()</a></code> and <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code> say what it has, <code>tbl$amount</code> reads one column, and an editor completes the columns’ names after the <code>$</code>. The same goes for a scan.</li>
+<li>
+<strong>More of dplyr</strong>: <code><a href="https://dplyr.tidyverse.org/reference/rename.html" class="external-link">rename()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/rename.html" class="external-link">rename_with()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/relocate.html" class="external-link">relocate()</a></code> and <code>select(new = old)</code> read nothing, <code><a href="https://dplyr.tidyverse.org/reference/distinct.html" class="external-link">distinct()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/count.html" class="external-link">count()</a></code> take expressions and read only the columns that they name, and <code><a href="https://pillar.r-lib.org/reference/glimpse.html" class="external-link">glimpse()</a></code> works. A verb that needs all of the rows, such as <code><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate()</a></code> or a join, says how to go on. See <code><a href="../reference/icebergr_dplyr.html">?icebergr_dplyr</a></code>.</li>
+<li>
+<strong><code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code> hands a table to DuckDB</strong>, or what a scan returns of it, for SQL and for all of dplyr’s verbs. The rows do not pass through R’s memory, and every column keeps its exact type.</li>
+<li>
+<strong><code><a href="../reference/icebergr_cite.html">icebergr_cite()</a></code> writes a citation of the rows that were read</strong>: the table, the snapshot, a checksum, and the code that reads them again. <code><a href="../reference/icebergr_cite.html">icebergr_verify()</a></code> tells anybody who has the citation whether they have the same rows. The new <code><a href="../articles/reproducible.html">vignette("reproducible")</a></code> shows both.</li>
+<li>
+<strong>Tables work in a targets pipeline</strong>: with <code>format = icebergr_tar_format()</code>, what depends on a table runs again when the table has changed, and only then.</li>
+<li>
+<strong>A long call says how far it has got</strong>, on one line and in interactive sessions only, once it has taken two seconds. <code>options(icebergr.progress = FALSE)</code> turns that off. Ctrl-C ends a long <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> at once.</li>
 <li>
 <strong>Tags and branches</strong>: <code><a href="../reference/icebergr_create_tag.html">icebergr_create_tag()</a></code> names the snapshot that an analysis used and keeps it readable, <code><a href="../reference/icebergr_create_tag.html">icebergr_create_branch()</a></code> makes a branch, and <code><a href="../reference/icebergr_drop_ref.html">icebergr_drop_ref()</a></code> drops either.</li>
 <li>
@@ -145,7 +162,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <div class="section level3">
 <h3 id="errors-that-a-program-can-handle-development-version">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-development-version"></a></h3>
 <ul><li>
-<strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code>, <code>icebergr_http_error</code> and more, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
+<strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_permission</code>, <code>icebergr_unsupported</code>, <code>icebergr_timeout</code>, <code>icebergr_http_error</code> and more, and <code>icebergr_error</code> for every error of this package. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
+<li>An error knows which table and which snapshot it is about, as <code>e$table</code> and <code>e$snapshot</code>, and names the function that you called, not one that icebergr calls inside it.</li>
 <li>An error from a server says what the server said, and no longer prints its headers and its whole answer. They are in the condition, as <code>status</code>, <code>headers</code> and <code>response</code>.</li>
 <li>
 <strong>A table that icebergr cannot read says why</strong>, that its data is intact, and what does read it: one with ORC or Avro files, of a format version or with a type that is newer than this release, or encrypted. It used to look like a damaged file.</li>
@@ -228,12 +246,13 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>A credential does not travel over plain HTTP by any of the ways it still could</strong>: to <code>gcs.service.host</code>, <code>adls.authority-host</code> or any other address among the properties, to an address that the server names in its configuration, or to an <code>abfs://</code> or <code>wasb://</code> location. Those two are now reached over HTTPS, as in Java.</li>
 <li>
 <code>ICEBERGR_ADLS_CONNECTION_STRING</code> works. It was read, and then refused.</li>
+<li>A blank before an address, as a copied one can have, does not hide it from the checks for a password in it and for a credential over plain HTTP.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="data-frames-that-failed-development-version">Data frames that failed<a class="anchor" aria-label="anchor" href="#data-frames-that-failed-development-version"></a></h4>
 <ul><li>
 <strong>Ordered factors, plain lists and lists of factors, dates, times, data frames and lists are written</strong>, at any depth, with or without vctrs. A list of data frames with the columns <code>key</code> and <code>value</code> fills a <code>map</code> column.</li>
-<li>What Iceberg has no type for is refused by the column’s name, with what to do about it, before a table is made or a file written: complex numbers, matrices, value labels from SPSS or Stata, durations, infinite dates and times of day outside a day.</li>
+<li>What Iceberg has no type for is refused by the column’s name, with what to do about it, before a table is made or a file written: complex numbers, matrices (in a list as well, where they lost their shape), value labels from SPSS or Stata, durations, infinite dates and times of day outside a day.</li>
 <li>More than 2 GB of text in one column can be appended.</li>
 <li>A column may have any name, <code>...</code> and <code>_file</code> too.</li>
 <li>
@@ -247,7 +266,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>Text that is not UTF-8 is refused by its column and row, and in a column’s name as well. A name used to end in a Rust panic.</li>
 <li>Row names were dropped without a word, and are now with one.</li>
 <li>
-<code>select()</code> on a table knows the columns’ types, so <code>where(is.numeric)</code> works in it. <code>filter(.by =)</code> and <code>slice_head(by =)</code> are refused instead of ignored.</li>
+<code><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select()</a></code> on a table knows the columns’ types, so <code>where(is.numeric)</code> works in it. <code>filter(.by =)</code> and <code>slice_head(by =)</code> are refused instead of ignored.</li>
 <li>
 <code>icebergr_create_table(format_version = 1)</code> makes a version 1 table on a REST catalog too, where the server allows it.</li>
 </ul></div>
@@ -262,7 +281,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>A data frame is sorted by the table’s sort order exactly</strong>, whatever the type of the column and also through a transform, and its files say so. Numbers above 2^53 were compared as doubles.</li>
 <li>The table’s own settings for Parquet files are followed: <code>write.parquet.*</code>, such as the size of a row group, and <code>write.metadata.metrics.*</code>. A setting for other engines, such as <code>write.distribution-mode</code>, is stored, with a message.</li>
 <li>
-<code>{{ }}</code> works in <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code>, <code>pull()</code> and <code>count()</code>, so they can be called from a function. <code>pull(name = )</code> could pair a value with another row’s name, and <code>count(wt = )</code> takes an expression.</li>
+<code>{{ }}</code> works in <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/pull.html" class="external-link">pull()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/count.html" class="external-link">count()</a></code>, so they can be called from a function. <code>pull(name = )</code> could pair a value with another row’s name, and <code>count(wt = )</code> takes an expression.</li>
 <li>A filter works where <code>options(OutDec = ",")</code> is set.</li>
 <li>Dropping a table from a <code>directory</code> catalog removes what expired snapshots and failed writes had left, so that a table of that name can be created again. A file that is not Iceberg’s stays and is named.</li>
 <li>A local path can be written as <code>file:/dir</code>, as Java does it, or <code>file:///dir</code>.</li>
@@ -353,7 +372,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <ul><li>
 <strong>Arrow out</strong>: <code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">nanoarrow::as_nanoarrow_array_stream()</a></code> on a scan or a table hands it to arrow, DuckDB or any Arrow consumer, and <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> processes a table larger than memory one batch at a time.</li>
 <li>
-<strong>dplyr verbs</strong>: <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code>, <code>select()</code>, <code>slice_head()</code>, <code>pull()</code>, <code>count()</code> and <code>collect()</code> build a lazy scan when dplyr is installed, pushed down as <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> would push it. <code><a href="https://rdrr.io/r/utils/head.html" class="external-link">head()</a></code> works without dplyr.</li>
+<strong>dplyr verbs</strong>: <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/slice.html" class="external-link">slice_head()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/pull.html" class="external-link">pull()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/count.html" class="external-link">count()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/compute.html" class="external-link">collect()</a></code> build a lazy scan when dplyr is installed, pushed down as <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> would push it. <code><a href="https://rdrr.io/r/utils/head.html" class="external-link">head()</a></code> works without dplyr.</li>
 <li>
 <strong>Filters</strong> take rlang’s <code>.data</code> and <code>.env</code> pronouns and <code>!!</code> injection, a boolean column on its own, and raw vectors or blobs against <code>binary</code> and <code>fixed</code> columns.</li>
 <li>

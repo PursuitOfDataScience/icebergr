@@ -133,7 +133,7 @@ no snapshot.
 ``` r
 
 left <- icebergr_remove_orphans(readings, older_than = Sys.time())
-#> No snapshot needs 1 file (17.4 kB) from before 2026-12-28 01:53 UTC.
+#> No snapshot needs 1 file (17.4 kB) from before 2026-12-28 04:06 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 basename(left$file_path)
 #> [1] "00000-0-5d6e2c1f-0b7a-4e57-9f0e-2f1c8a3b9d10-00001.parquet"
@@ -195,8 +195,8 @@ readings <- look_after(readings)
 #> Nothing to compact in 2 files.
 #> ℹ Files from 402.7 MB to 966.4 MB have the right size, and a few smaller ones are not worth the work.
 #> No snapshot was to expire, so no file was deleted.
-#> No file from before 2026-12-25 01:53 UTC is left over: a snapshot needs each of them.
-#> ℹ 33 files (466.0 kB) that came later stay: a write that is under way may need them.
+#> No file from before 2026-12-25 04:06 UTC is left over: a snapshot needs each of them.
+#> ℹ 33 files (466.1 kB) that came later stay: a write that is under way may need them.
 ```
 
 | Commits to the table       | Run it             | Look back |

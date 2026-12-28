@@ -105,7 +105,8 @@ R.
 `filter` is an R expression, translated into an Iceberg predicate. These
 have a translation:
 
-- comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=` and `between()`
+- comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=` and
+  [`between()`](https://dplyr.tidyverse.org/reference/between.html)
 - sets of any length: `%in%`, and `%notin%` in R 4.6
 - missing and special values:
   [`is.na()`](https://rdrr.io/r/base/NA.html),
@@ -116,8 +117,9 @@ have a translation:
   [`startsWith()`](https://rdrr.io/r/base/startsWith.html) and
   `grepl("^text", x)`
 - conditions together: `&`, `|`, `!`,
-  [`xor()`](https://rdrr.io/r/base/Logic.html), and dplyr’s `if_any()`
-  and `if_all()`
+  [`xor()`](https://rdrr.io/r/base/Logic.html), and dplyr’s
+  [`if_any()`](https://dplyr.tidyverse.org/reference/across.html) and
+  [`if_all()`](https://dplyr.tidyverse.org/reference/across.html)
 
 ``` r
 
@@ -255,12 +257,36 @@ icebergr_collect(icebergr_scan(tbl, filter = id > 1000 & !!cond, select = c("id"
 A boolean column stands on its own, `filter = flag` or `!flag`, keeping
 the rows where it is `TRUE` or `FALSE`, as R’s own subsetting does.
 
-If dplyr is installed,
-[`filter()`](https://rdrr.io/r/stats/filter.html), `select()`,
-`slice_head()`, `pull()` and `count()` build the same scan lazily, so a
-pipeline pushes down exactly what the equivalent
+### With dplyr
+
+If dplyr is installed, its verbs build the same scan, so a pipeline
+pushes down exactly what the equivalent call of
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
-call would.
+would. Nothing is read before
+[`collect()`](https://dplyr.tidyverse.org/reference/compute.html):
+
+``` r
+
+library(dplyr, warn.conflicts = FALSE)
+tbl |>
+  filter(id > 1000, amount > 900) |>
+  select(id, value = amount)
+#> <icebergr_scan>
+#>   table:    db.events
+#>   select:   id, value = amount
+#>   filter:   id > 1000 & amount > 900 (pushed down)
+#>   Use icebergr_collect() to read it.
+```
+
+A verb that needs all of the rows, such as
+[`mutate()`](https://dplyr.tidyverse.org/reference/mutate.html) or a
+join, is an error that names two ways to go on:
+[`collect()`](https://dplyr.tidyverse.org/reference/compute.html) once
+little enough is left, or
+[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md),
+which hands the rows to an engine that has all of dplyr’s verbs.
+[`?icebergr_dplyr`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md)
+lists which is which.
 
 ### Where each row came from
 

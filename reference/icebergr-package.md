@@ -40,6 +40,21 @@ as function arguments, so they cannot end up in a saved script or an
 `.Rhistory` file. See
 [`vignette("catalog-configuration", package = "icebergr")`](https://pursuitofdatascience.github.io/icebergr/articles/catalog-configuration.md).
 
+## Options
+
+- `icebergr.progress`: a call that takes longer than two seconds in an
+  interactive session says on one line how many files and rows it has
+  read, and how many rows it has written. `FALSE` turns that off, and
+  `TRUE` shows it in a script as well.
+
+- `icebergr.decimal`: `"character"` reads decimals as text, which is
+  exact; see
+  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md).
+
+- `icebergr.unsupported`: `"local"` has R evaluate the conditions that
+  Iceberg cannot; see
+  [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md).
+
 ## Trademarks
 
 Apache, Apache Iceberg and Iceberg are trademarks of The Apache Software

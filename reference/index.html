@@ -22,6 +22,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -151,7 +152,7 @@
       </dl></div><div class="section level2">
       <h2 id="reading">Reading<a class="anchor" aria-label="anchor" href="#reading"></a></h2>
 
-      <div class="section-desc"><p><code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> pushes the filter and the column list down into <code>iceberg-rust</code>; <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> shows what survived before any data file is opened. A scan leaves as a tibble, batch by batch, or as an Arrow stream for arrow, DuckDB and other engines.</p></div>
+      <div class="section-desc"><p><code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> pushes the filter and the column list down into <code>iceberg-rust</code>; <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> shows what survived before any data file is opened. A scan leaves as a tibble, batch by batch, as a table in DuckDB, or as an Arrow stream for everything else.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -188,10 +189,24 @@
 
         <dt>
 
+          <code><a href="icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>
+
+        </dt>
+        <dd>Hand a table to DuckDB</dd>
+
+        <dt>
+
           <code><a href="as_nanoarrow_array_stream.icebergr_scan.html">as_nanoarrow_array_stream(<i>&lt;icebergr_scan&gt;</i>)</a></code> <code><a href="as_nanoarrow_array_stream.icebergr_scan.html">as_nanoarrow_array_stream(<i>&lt;icebergr_table&gt;</i>)</a></code>
 
         </dt>
         <dd>A scan as an Arrow array stream</dd>
+
+        <dt>
+
+          <code><a href="icebergr_dplyr.html">icebergr_dplyr</a></code>
+
+        </dt>
+        <dd>dplyr verbs on a table</dd>
 
         <dt>
 
@@ -353,7 +368,7 @@
       </dl></div><div class="section level2">
       <h2 id="versions">Versions<a class="anchor" aria-label="anchor" href="#versions"></a></h2>
 
-      <div class="section-desc"><p>Name a snapshot, so that an analysis can say which data it used, go back to an earlier state, and look at new rows on a branch before publishing them. <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> reads any of them.</p></div>
+      <div class="section-desc"><p>Name a snapshot and cite what was read of it, so that an analysis can say which data it used and others can check that they have the same. Go back to an earlier state, and look at new rows on a branch before publishing them. <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> reads any of them.</p></div>
 
       <dl></dl></div><div class="section level2">
 
@@ -361,6 +376,20 @@
 
 
       <dl><dt>
+
+          <code><a href="icebergr_cite.html">icebergr_cite()</a></code> <code><a href="icebergr_cite.html">icebergr_verify()</a></code>
+
+        </dt>
+        <dd>Cite the rows that were read</dd>
+
+        <dt>
+
+          <code><a href="icebergr_tar_format.html">icebergr_tar_format()</a></code>
+
+        </dt>
+        <dd>Tables and scans in a targets pipeline</dd>
+
+        <dt>
 
           <code><a href="icebergr_create_tag.html">icebergr_create_tag()</a></code> <code><a href="icebergr_create_tag.html">icebergr_create_branch()</a></code>
 

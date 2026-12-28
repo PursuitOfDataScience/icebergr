@@ -46,8 +46,8 @@ is how you opt in to newer commits.
 pushes the filter and the column list down into `iceberg-rust`;
 [`icebergr_scan_plan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_plan.md)
 shows what survived before any data file is opened. A scan leaves as a
-tibble, batch by batch, or as an Arrow stream for arrow, DuckDB and
-other engines.
+tibble, batch by batch, as a table in DuckDB, or as an Arrow stream for
+everything else.
 
 - [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
   : Scan an Iceberg table
@@ -59,9 +59,13 @@ other engines.
   : Materialise a scan or a table
 - [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
   : Process a scan one batch at a time
+- [`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md)
+  : Hand a table to DuckDB
 - [`as_nanoarrow_array_stream(`*`<icebergr_scan>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/as_nanoarrow_array_stream.icebergr_scan.md)
   [`as_nanoarrow_array_stream(`*`<icebergr_table>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/as_nanoarrow_array_stream.icebergr_scan.md)
   : A scan as an Arrow array stream
+- [`icebergr_dplyr`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md)
+  : dplyr verbs on a table
 - [`icebergr_count()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_count.md)
   : Count the rows of a table or scan
 - [`head(`*`<icebergr_scan>`*`)`](https://pursuitofdatascience.github.io/icebergr/reference/head.icebergr_scan.md)
@@ -119,12 +123,18 @@ at all, and the state before it can still be read.
 
 ## Versions
 
-Name a snapshot, so that an analysis can say which data it used, go back
-to an earlier state, and look at new rows on a branch before publishing
-them.
+Name a snapshot and cite what was read of it, so that an analysis can
+say which data it used and others can check that they have the same. Go
+back to an earlier state, and look at new rows on a branch before
+publishing them.
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
 reads any of them.
 
+- [`icebergr_cite()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.md)
+  [`icebergr_verify()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_cite.md)
+  : Cite the rows that were read
+- [`icebergr_tar_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_tar_format.md)
+  : Tables and scans in a targets pipeline
 - [`icebergr_create_tag()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
   [`icebergr_create_branch()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_tag.md)
   : Name a snapshot with a tag or a branch

@@ -22,6 +22,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -85,9 +86,10 @@ every one of those references.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.draft"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.draft</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpciZTyQ/warehouse2a3063dbf9b7/db/draft</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpX4DOjR/warehouse2a097925ef66/db/draft</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   rows:     0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     id &lt;int&gt;</span>
 <span class="r-in"><span><span class="fu">icebergr_rename_table</span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.draft"</span>, <span class="st">"db.final"</span><span class="op">)</span></span></span>

@@ -36,6 +36,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -490,9 +491,8 @@ rather than collected up front, so memory stays bounded by batch size,
 not table size, until <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> materialises the
 result into a tibble, which is necessarily all of it. To process a table
 larger than memory, use <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, which
-hands <code>fun</code> one batch at a time, or pass the scan to Arrow or
-DuckDB with
-<code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">nanoarrow::as_nanoarrow_array_stream()</a></code>.</p></li>
+hands <code>fun</code> one batch at a time, or copy the scan into DuckDB
+with <code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>.</p></li>
 </ul>
 </div>
 <div class="section level3">

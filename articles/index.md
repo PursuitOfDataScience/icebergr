@@ -13,6 +13,8 @@ deeper on a single theme.
   Pushdown](https://pursuitofdatascience.github.io/icebergr/articles/pushdown.md):
 - [Time Travel: Snapshots, Timestamps and
   Rollbacks](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
+- [Reproducible
+  Analyses](https://pursuitofdatascience.github.io/icebergr/articles/reproducible.md):
 - [Writing and Changing
   Tables](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
 - [Looking After a

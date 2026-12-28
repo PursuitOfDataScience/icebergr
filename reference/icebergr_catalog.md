@@ -98,7 +98,8 @@ An `icebergr_catalog` object. It remembers how it was made, minus any
 credential, so a catalog or table handle restored with
 [`readRDS()`](https://rdrr.io/r/base/readRDS.html) or sent to a parallel
 worker reconnects on first use, reading credentials from that session's
-environment.
+environment. A table then reads the same snapshot as before, for as long
+as the table has it.
 
 ## Details
 
@@ -238,7 +239,7 @@ catalog
 #> <icebergr_catalog>
 #>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/RtmpciZTyQ/warehouse2a303bbe9b10
+#>   warehouse: /tmp/RtmpX4DOjR/warehouse2a095f519ceb
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.

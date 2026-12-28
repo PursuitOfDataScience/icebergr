@@ -24,6 +24,7 @@ icebergr_collect() or as.data.frame() to materialise it."><meta property="og:ima
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -80,7 +81,8 @@ icebergr_collect() or as.data.frame() to materialise it."><meta property="og:ima
 
 
 <dt id="arg-select">select<a class="anchor" aria-label="anchor" href="#arg-select"></a></dt>
-<dd><p>Character vector of columns to read. <code>NULL</code> reads all of them.</p></dd>
+<dd><p>Character vector of columns to read. <code>NULL</code> reads all of them. An element with
+a name gives its column that name in the result: <code>c("id", when = "recorded_at")</code>.</p></dd>
 
 
 <dt id="arg-limit">limit<a class="anchor" aria-label="anchor" href="#arg-limit"></a></dt>
@@ -147,11 +149,13 @@ changes the default for a session.</p></dd>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>An <code>icebergr_scan</code> object. Materialise it with <code><a href="icebergr_collect.html">icebergr_collect()</a></code>,
-process it batch by batch with <code><a href="icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, or hand it to
-Arrow, DuckDB or anything else that reads an Arrow stream with
-<code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">nanoarrow::as_nanoarrow_array_stream()</a></code>. If dplyr is installed, its
-<code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code>, <code>select()</code>, <code>slice_head()</code>, <code>pull()</code>, <code>count()</code> and
-<code>collect()</code> work on a scan, and on a table, lazily.</p>
+process it batch by batch with <code><a href="icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, hand it to DuckDB with
+<code><a href="icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>, or to anything else that reads an Arrow stream with
+<code><a href="https://arrow.apache.org/nanoarrow/latest/r/reference/as_nanoarrow_array_stream.html" class="external-link">nanoarrow::as_nanoarrow_array_stream()</a></code>. dplyr's verbs work on a scan, and on a table;
+see <a href="icebergr_dplyr.html">icebergr_dplyr</a>.</p>
+<p>A scan looks like a data frame that has not been read: <code><a href="https://rdrr.io/r/base/names.html" class="external-link">names()</a></code>, <code><a href="https://rdrr.io/r/base/nrow.html" class="external-link">ncol()</a></code> and <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code> say
+what columns it has, <code><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow()</a></code> is <code>NA</code> where only reading can tell, and <code>scan$amount</code> reads
+one column.</p>
     </div>
     <div class="section level2">
     <h2 id="pushdown">Pushdown<a class="anchor" aria-label="anchor" href="#pushdown"></a></h2>
@@ -166,8 +170,8 @@ rows, and of each only the pages with its first rows are read. With a <code>filt
 read until enough rows have matched. Whatever reads the scan gets that many rows, another
 table's <code><a href="icebergr_append.html">icebergr_append()</a></code> and an Arrow stream included.</p>
 <p>Filters may use <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>, <code>&amp;</code>, <code>|</code>, <code>!</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, <code>%in%</code>,
-<code>between()</code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>, <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>,
-<code>grepl("^text", x)</code>, dplyr's <code>if_any()</code> and <code>if_all()</code>, and a boolean column on its own
+<code><a href="https://dplyr.tidyverse.org/reference/between.html" class="external-link">between()</a></code>, <code><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.nan()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.finite()</a></code>, <code><a href="https://rdrr.io/r/base/is.finite.html" class="external-link">is.infinite()</a></code>, <code><a href="https://rdrr.io/r/base/startsWith.html" class="external-link">startsWith()</a></code>,
+<code>grepl("^text", x)</code>, dplyr's <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_any()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_all()</a></code>, and a boolean column on its own
 (<code>filter = active</code> or <code>!active</code>). A field of a struct is a column to a filter, written as in
 R: <code>place$lat &gt; 45</code>. A set may have any number of values.</p>
 <p>A bare name is read as a column when the table has a column of that name, and otherwise
@@ -312,9 +316,9 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpciZTyQ/icebergr-warehouse2a302f277407/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpX4DOjR/icebergr-warehouse2a0967e906b6/db/events/data/icebergr-…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># What Iceberg cannot evaluate, left to R</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>,</span></span>

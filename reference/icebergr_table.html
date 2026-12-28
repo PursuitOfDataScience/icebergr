@@ -22,6 +22,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -74,6 +75,19 @@ each level by itself: <code>c("db", "daily.v2")</code>.</p></dd>
 Appending with <code><a href="icebergr_append.html">icebergr_append()</a></code> returns an updated handle rather than
 mutating this one, so a handle always reads a consistent view.</p>
     </div>
+    <div class="section level2">
+    <h2 id="a-table-as-a-data-frame-that-has-not-been-read">A table as a data frame that has not been read<a class="anchor" aria-label="anchor" href="#a-table-as-a-data-frame-that-has-not-been-read"></a></h2>
+
+
+<p><code>names(tbl)</code>, <code>dim(tbl)</code> and <code>str(tbl)</code> say what a table has, without reading it. <code>nrow(tbl)</code>
+is <code>NA</code> for a table with delete files, whose rows have to be read to be counted, as
+<code><a href="icebergr_count.html">icebergr_count()</a></code> does.</p>
+<p><code>tbl$amount</code> and <code>tbl[["amount"]]</code> read one column, and <code>head(tbl)</code> is a scan of the first
+rows. Whatever else R does with a data frame needs the rows: read those that you need with
+<code><a href="icebergr_scan.html">icebergr_scan()</a></code> and <code><a href="icebergr_collect.html">icebergr_collect()</a></code>. Functions that take anything <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code>
+can convert, such as <code>lm(amount ~ day, data = tbl)</code>, read the whole table. For dplyr's verbs
+see <a href="icebergr_dplyr.html">icebergr_dplyr</a>.</p>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
@@ -85,9 +99,10 @@ mutating this one, so a handle always reads a consistent view.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/integer.html" class="external-link">integer</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpciZTyQ/warehouse2a306b47bad0/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpX4DOjR/warehouse2a0916dd1467/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   rows:     0</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>     id &lt;int&gt;</span>
 <span class="r-in"><span></span></span>

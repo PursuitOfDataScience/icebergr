@@ -36,6 +36,7 @@
     <li><a class="dropdown-item" href="../articles/table-format.html">What Iceberg is, and what it fixes</a></li>
     <li><a class="dropdown-item" href="../articles/pushdown.html">Predicate and projection pushdown</a></li>
     <li><a class="dropdown-item" href="../articles/time-travel.html">Time travel: snapshots, timestamps and branches</a></li>
+    <li><a class="dropdown-item" href="../articles/reproducible.html">Reproducible analyses</a></li>
     <li><a class="dropdown-item" href="../articles/writing.html">Writing and changing tables</a></li>
     <li><a class="dropdown-item" href="../articles/upkeep.html">Looking after a table</a></li>
     <li><a class="dropdown-item" href="../articles/types.html">Types: the R, Arrow and Iceberg correspondence</a></li>
@@ -183,7 +184,7 @@ predicate. These have a translation:</p>
 <ul>
 <li>comparisons: <code>==</code>, <code>!=</code>, <code>&lt;</code>,
 <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> and
-<code>between()</code>
+<code><a href="https://dplyr.tidyverse.org/reference/between.html" class="external-link">between()</a></code>
 </li>
 <li>sets of any length: <code>%in%</code>, and <code>%notin%</code> in R
 4.6</li>
@@ -195,8 +196,8 @@ predicate. These have a translation:</p>
 <code>grepl("^text", x)</code>
 </li>
 <li>conditions together: <code>&amp;</code>, <code>|</code>,
-<code>!</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, and dplyr’s <code>if_any()</code>
-and <code>if_all()</code>
+<code>!</code>, <code><a href="https://rdrr.io/r/base/Logic.html" class="external-link">xor()</a></code>, and dplyr’s <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_any()</a></code>
+and <code><a href="https://dplyr.tidyverse.org/reference/across.html" class="external-link">if_all()</a></code>
 </li>
 </ul>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
@@ -316,10 +317,29 @@ value, or a whole condition built elsewhere:</p>
 <p>A boolean column stands on its own, <code>filter = flag</code> or
 <code>!flag</code>, keeping the rows where it is <code>TRUE</code> or
 <code>FALSE</code>, as R’s own subsetting does.</p>
-<p>If dplyr is installed, <code><a href="https://rdrr.io/r/stats/filter.html" class="external-link">filter()</a></code>, <code>select()</code>,
-<code>slice_head()</code>, <code>pull()</code> and <code>count()</code>
-build the same scan lazily, so a pipeline pushes down exactly what the
-equivalent <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> call would.</p>
+</div>
+<div class="section level3">
+<h3 id="with-dplyr">With dplyr<a class="anchor" aria-label="anchor" href="#with-dplyr"></a>
+</h3>
+<p>If dplyr is installed, its verbs build the same scan, so a pipeline
+pushes down exactly what the equivalent call of
+<code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code> would. Nothing is read before
+<code><a href="https://dplyr.tidyverse.org/reference/compute.html" class="external-link">collect()</a></code>:</p>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span>, warn.conflicts <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">tbl</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1000</span>, <span class="va">amount</span> <span class="op">&gt;</span> <span class="fl">900</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select</a></span><span class="op">(</span><span class="va">id</span>, value <span class="op">=</span> <span class="va">amount</span><span class="op">)</span></span>
+<span><span class="co">#&gt; &lt;icebergr_scan&gt;</span></span>
+<span><span class="co">#&gt;   table:    db.events</span></span>
+<span><span class="co">#&gt;   select:   id, value = amount</span></span>
+<span><span class="co">#&gt;   filter:   id &gt; 1000 &amp; amount &gt; 900 (pushed down)</span></span>
+<span><span class="co">#&gt;   Use icebergr_collect() to read it.</span></span></code></pre></div>
+<p>A verb that needs all of the rows, such as <code><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate()</a></code> or a
+join, is an error that names two ways to go on: <code><a href="https://dplyr.tidyverse.org/reference/compute.html" class="external-link">collect()</a></code>
+once little enough is left, or <code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>, which
+hands the rows to an engine that has all of dplyr’s verbs.
+<code><a href="../reference/icebergr_dplyr.html">?icebergr_dplyr</a></code> lists which is which.</p>
 </div>
 <div class="section level3">
 <h3 id="where-each-row-came-from">Where each row came from<a class="anchor" aria-label="anchor" href="#where-each-row-came-from"></a>
@@ -329,7 +349,7 @@ equivalent <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></
 <code>_pos</code>, its position there, <code>_spec_id</code> and
 <code>_partition</code>. They make a plan’s pruning visible row by
 row:</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">rows</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>, filter <span class="op">=</span> <span class="va">id</span> <span class="op">&gt;</span> <span class="fl">1195</span>, select <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"id"</span>, <span class="st">"_pos"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="va">rows</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 5 × 2</span></span></span>
@@ -349,7 +369,7 @@ row:</p>
 taking the first hit. A table holding both <code>id</code> and
 <code>ID</code> resolves each to itself; a name that matches two columns
 and neither exactly is an error rather than a silent choice.</p>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_scan.html">icebergr_scan</a></span><span class="op">(</span><span class="va">tbl</span>,</span>
 <span>  select <span class="op">=</span> <span class="st">"ID"</span>, case_sensitive <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  limit <span class="op">=</span> <span class="fl">2</span></span>
@@ -365,7 +385,7 @@ and neither exactly is an error rather than a silent choice.</p>
 </h3>
 <p><code>file_size_in_bytes</code> is what the manifest recorded, so a
 plan gives an I/O estimate before any read:</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">all_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 9875</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">hot_files</span><span class="op">$</span><span class="va">file_size_in_bytes</span><span class="op">)</span></span>
@@ -377,7 +397,7 @@ purpose <span class="citation">(Behm et al. 2022)</span>.</p>
 <p>The statistics behind that pruning are in
 <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code>, one row per data file with each column’s
 bounds and null counts, read from the manifests:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">files</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_files.html">icebergr_files</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span>
 <span><span class="va">files</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"record_count"</span>, <span class="st">"file_size_in_bytes"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 2</span></span></span>

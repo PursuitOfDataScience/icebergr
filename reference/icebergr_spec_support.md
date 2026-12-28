@@ -66,9 +66,10 @@ support
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (57):
+#>   Supported (60):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
+#>     + Copy into DuckDB
 #>     + Predicate pushdown
 #>     + Projection pushdown
 #>     + Row group pruning
@@ -79,6 +80,7 @@ support
 #>     + Manage branches and tags
 #>     + Rollback
 #>     + Snapshot history
+#>     + Citations of what was read
 #>     + Metadata tables
 #>     + Append writes
 #>     + Add existing Parquet files
@@ -121,6 +123,7 @@ support
 #>     + Sort order replacement
 #>     + dplyr verbs
 #>     + Handles survive serialisation
+#>     + targets pipelines
 #>     + Row limit pushdown
 #>     + Spec v1 tables
 #>     + Spec v2 tables

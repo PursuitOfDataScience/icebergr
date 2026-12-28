@@ -41,9 +41,10 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2ea735781739/db/events
+#>   location: <tempdir>/icebergr-warehouse2ec920b913f7/db/events
 #>   format:   v2
-#>   snapshot: 3848935400492678265
+#>   snapshot: 6167443627364390159 (append, 2026-12-28 04:05:54 UTC)
+#>   rows:     400 in 2 files
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -111,6 +112,22 @@ Scanning the whole table is common enough to have a shorthand:
 nrow(icebergr_collect(tbl))
 #> [1] 400
 ```
+
+A table is much like a data frame that has not been read. It knows its
+columns and its size, and reads a column when you ask for one:
+
+``` r
+
+dim(tbl)
+#> [1] 400   5
+max(tbl$amount)
+#> [1] 1000
+```
+
+dplyr’s verbs work on it as well, and
+[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md)
+hands it to DuckDB for what takes more than a filter; see
+[`?icebergr_dplyr`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_dplyr.md).
 
 #### Pushdown
 
@@ -239,8 +256,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 4396115011174174644 append              200           200
-#> 2 3848935400492678265 append              200           400
+#> 1 4652430286554583554 append              200           200
+#> 2 6167443627364390159 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -420,7 +437,7 @@ package; the `reason` column says which.
 
 ### Where next
 
-Seven vignettes go deeper on one theme each:
+Eight vignettes go deeper on one theme each:
 
 - [`vignette("table-format")`](https://pursuitofdatascience.github.io/icebergr/articles/table-format.md):
   what Iceberg is, and what it fixes
@@ -428,6 +445,8 @@ Seven vignettes go deeper on one theme each:
   how a filter prunes files and row groups
 - [`vignette("time-travel")`](https://pursuitofdatascience.github.io/icebergr/articles/time-travel.md):
   snapshots, timestamps, branches and expiry
+- [`vignette("reproducible")`](https://pursuitofdatascience.github.io/icebergr/articles/reproducible.md):
+  saying which rows an analysis used, and checking it
 - [`vignette("writing")`](https://pursuitofdatascience.github.io/icebergr/articles/writing.md):
   partitioned appends, deletes, overwrites and upserts, and changes to a
   table’s columns and partitions
