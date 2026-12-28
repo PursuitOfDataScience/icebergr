@@ -17,7 +17,7 @@ icebergr_drop_namespace(catalog, namespace)
 
 - namespace:
 
-  The namespace to drop. Accepts `"db"` or `c("a", "b")`.
+  The namespace to drop. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 
 ## Value
 

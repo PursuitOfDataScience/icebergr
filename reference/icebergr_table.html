@@ -59,8 +59,9 @@
 
 
 <dt id="arg-table">table<a class="anchor" aria-label="anchor" href="#arg-table"></a></dt>
-<dd><p>A table identifier, <code>"namespace.table"</code>. Nested namespaces are
-written <code>"a.b.table"</code>.</p></dd>
+<dd><p>The table's name with its namespace, <code>"namespace.table"</code>, or
+<code>"a.b.table"</code> in a nested namespace. A name that has a dot in it is given with
+each level by itself: <code>c("db", "daily.v2")</code>.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -84,7 +85,7 @@ mutating this one, so a handle always reads a consistent view.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/integer.html" class="external-link">integer</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmprHNTM6/warehouse2c1d52395511/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpciZTyQ/warehouse2a306b47bad0/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>

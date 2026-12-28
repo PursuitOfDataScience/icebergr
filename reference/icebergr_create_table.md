@@ -31,8 +31,8 @@ icebergr_create_table(
 
 - table:
 
-  A table identifier, `"namespace.table"`. The namespace must already
-  exist; see
+  The table's name, `"namespace.table"` or `c("namespace", "table")`.
+  The namespace must already exist; see
   [`icebergr_create_namespace()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_namespace.md).
 
 - data:

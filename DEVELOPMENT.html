@@ -334,6 +334,12 @@
 </td>
 <td>A scan can read only the files that given snapshots added, which is how icebergr reads what is new</td>
 <td>selects as #2997 does</td>
+</tr><tr><td><code>40b3adb8</code></td>
+<td>Tells a client of the read restrictions that a catalog put on a table</td>
+<td></td>
+</tr><tr><td><code>9d1e6e28</code></td>
+<td>The REST client repeats harmless requests while the server is busy, as Java’s does</td>
+<td></td>
 </tr></tbody></table><p><code>src/rust/vendor-config.toml</code> names the same repository and revision, because cargo replaces a git source only by an entry that matches it exactly. <code>tools/vendor.R</code> checks that it does.</p>
 <p><strong>Moving to another revision.</strong> Push it to the fork, put it in <code>Cargo.toml</code> (four times) and <code>vendor-config.toml</code>, run <code>cargo update</code> for the four crates, and set <code>AFTER_RELEASE</code> in <code>build.rs</code> if a release has come out since. <strong>A revision that a CRAN release was built from is tagged <code>icebergr-&lt;version&gt;</code> in the fork and is never removed</strong>, or that release could no longer be built with its optional features.</p>
 <p><strong>When upstream releases what is above</strong>, go back to the release on crates.io: four version numbers in <code>Cargo.toml</code>, and no git entry in <code>vendor-config.toml</code>. <code>tools/config.R</code> then needs only crates.io to answer.</p>

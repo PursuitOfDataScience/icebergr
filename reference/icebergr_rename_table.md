@@ -17,8 +17,9 @@ icebergr_rename_table(catalog, from, to)
 
 - from, to:
 
-  Table identifiers, `"namespace.table"`. `to` may name a different
-  namespace if the catalog allows moving tables between them.
+  The table's name now and then, each `"namespace.table"` or
+  `c("namespace", "table")`. `to` may name a different namespace if the
+  catalog allows moving tables between them.
 
 ## Value
 
@@ -41,7 +42,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.draft", data.frame(id = 1:3))
 #> <icebergr_table>
 #>   table:    db.draft
-#>   location: /tmp/RtmprHNTM6/warehouse2c1d3b563363/db/draft
+#>   location: /tmp/RtmpciZTyQ/warehouse2a3063dbf9b7/db/draft
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

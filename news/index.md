@@ -51,6 +51,13 @@ see “Bug fixes”.
   used to take the credential along, over plain HTTP if the redirect
   asked for that. A redirect that stays on the same scheme, host and
   port still works.
+- **A table of which a catalog shows an account only a part is
+  refused**, with an error of class `icebergr_restricted`. A REST
+  catalog can say that some rows are to be left out or some columns
+  masked, and leaves that to the reader. icebergr showed everything that
+  it could read. Rows can still be appended to such a table.
+- In a vector each element is one level of a name: `c("a.b", "c")` is
+  the table `c` in the namespace `a.b`, and was `c` in `b` in `a`.
 - **A `uri` with a user name or password in it is refused**, and so is
   any other address among the properties. It was saved with the catalog
   by [`saveRDS()`](https://rdrr.io/r/base/readRDS.html) and shown by
@@ -160,6 +167,30 @@ see “Bug fixes”.
 - The new
   [`vignette("upkeep")`](https://pursuitofdatascience.github.io/icebergr/articles/upkeep.md)
   says when to use these, with a function that does all of it.
+- **The keys to the storage that a REST catalog hands out are used**,
+  and renewed before they end, so that a large table can take longer to
+  read or to write than a key lasts. Most catalogs give each account a
+  key for one table and an hour. With them, a table in S3, Google Cloud
+  Storage or Azure needs nothing but the token for the catalog.
+- **AWS’s own REST catalogs work**, that of Glue and that of S3 Tables.
+  They want each request signed, and icebergr signs with the AWS key
+  that the computer has. This takes a build with the feature `s3`, such
+  as the r-universe binaries.
+- **[`?icebergr_first_connection`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+  is for a catalog that others run**: what to ask them for, the
+  addresses of nine products, and what to do about certificates and
+  proxies. The usual mistakes, such as a wrong address, no token, an
+  authority that is not known or no key to the storage, are now errors
+  that say what to do.
+- A REST catalog that says that it is busy is asked again, for up to
+  half a minute. The property `rest.client.max-retries` is for more or
+  less patience.
+- A name with a dot in it can be used: `c("db", "a.b")` is the table
+  `a.b`. If a table is not found and a dot may be the reason, the error
+  says so.
+- `icebergr_register_table(confine = "strict")` registers a table only
+  if every file that it names is in the warehouse, for one from somebody
+  that you have no reason to trust.
 - `evolve = TRUE` adds the columns and the rows in one commit, so that
   nobody sees the columns without the rows, and a failed append leaves
   the columns as they were.
@@ -210,8 +241,8 @@ see “Bug fixes”.
   [`tryCatch()`](https://rdrr.io/r/base/conditions.html) can act on one
   without reading its message: `icebergr_not_found`,
   `icebergr_already_exists`, `icebergr_concurrent_commit`,
-  `icebergr_commit_unknown`, `icebergr_timeout` and
-  `icebergr_http_error`, and `icebergr_error` for all of them. See
+  `icebergr_commit_unknown`, `icebergr_timeout`, `icebergr_http_error`
+  and more, and `icebergr_error` for all of them. See
   [`?icebergr_errors`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md).
 - An error from a server says what the server said, and no longer prints
   its headers and its whole answer. They are in the condition, as
@@ -349,6 +380,15 @@ see “Bug fixes”.
 
 #### Credentials and connections
 
+- **This computer’s own sign-in to AWS, Google or Azure could go to any
+  address that a REST catalog named.** 0.3.0 kept the `AWS_*` variables
+  from such an address, and then, where there was no key, the client for
+  the storage looked for one by itself. A token for Google or Azure
+  travels with the request, so a catalog could have collected it. What
+  is found on the computer now goes to Amazon, Google and Microsoft
+  only, and to an address that you have named yourself.
+- A `uri` with a slash at its end works. It was asked for with two,
+  which most servers answer with 404.
 - **A session on a REST catalog outlives its first token.** With
   `ICEBERGR_REST_CREDENTIAL`, icebergr asks for the next token before
   the last one ends. Every call used to be refused once the first had

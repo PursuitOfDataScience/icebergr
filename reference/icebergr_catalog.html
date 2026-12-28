@@ -105,7 +105,7 @@ processes appending to one table can each commit the same version; see
 
 
 <dt id="arg-uri">uri<a class="anchor" aria-label="anchor" href="#arg-uri"></a></dt>
-<dd><p>Catalog URI. Required for <code>type = "rest"</code>, ignored otherwise.</p></dd>
+<dd><p>The address of the catalog. Required for <code>type = "rest"</code>, ignored otherwise.</p></dd>
 
 
 <dt id="arg-warehouse">warehouse<a class="anchor" aria-label="anchor" href="#arg-warehouse"></a></dt>
@@ -144,6 +144,11 @@ to a parallel worker reconnects on first use, reading credentials from that
 session's environment.</p>
     </div>
     <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p><a href="icebergr_first_connection.html">icebergr_first_connection</a> helps with a catalog that others run: what to ask them for, the
+addresses of the products, and what to do about certificates and proxies.</p>
+    </div>
+    <div class="section level2">
     <h2 id="credentials">Credentials<a class="anchor" aria-label="anchor" href="#credentials"></a></h2>
 
 
@@ -180,13 +185,9 @@ the catalog's own.</p></dd>
 connection string stands for the first three.</p></dd>
 
 
-</dl><p>The standard <code>AWS_*</code> variables are a fallback for the <code>ICEBERGR_S3_*</code> ones,
-but only for a connection that addresses object storage: <code>storage = "s3"</code>,
-<code>type = "glue"</code>, or an <code>s3://</code> <code>warehouse</code>. They are <em>not</em> forwarded to a
-catalog that has no object storage in sight, because a third-party REST
-catalog controls each table's <code>location</code> and may answer with its own
-<code>s3.endpoint</code>, at which point ambient keys would sign requests to a host it
-chose. Set <code>storage = "s3"</code> if a REST catalog identified by name needs them.</p>
+</dl><p>The standard <code>AWS_*</code> variables are a fallback for the <code>ICEBERGR_S3_*</code> ones if the
+connection is to object storage by itself: with <code>storage = "s3"</code>, <code>type = "glue"</code> or an
+<code>s3://</code> <code>warehouse</code>. The next section is about any other.</p>
 <p>A credential is never sent over an unencrypted connection. An <code>http://</code> address
 in any property, <code>uri</code> and <code>s3.endpoint</code> among them, is an error whenever a
 credential property is populated, and so is one that the server's configuration
@@ -201,13 +202,51 @@ with the catalog. A credential property passed through <code>...</code> anyway i
 but warned about, since a script is the one place it should not be.</p>
     </div>
     <div class="section level2">
+    <h2 id="keys-to-the-storage">Keys to the storage<a class="anchor" aria-label="anchor" href="#keys-to-the-storage"></a></h2>
+
+
+<p>Most REST catalogs hand out keys to the storage, each for one table and for an hour or so.
+icebergr asks for them, uses them for the files of that table, and asks for the next ones
+before they end. If you have given a key to the storage yourself, in one of the variables
+above, that one is used and the catalog is not asked. The property
+<code>`header.X-Iceberg-Access-Delegation`</code> has the last word: <code>"vended-credentials"</code> asks,
+and <code>""</code> does not, for a catalog that answers the question with an error.</p>
+<p>Without a key from the catalog or from you, icebergr looks where the tools of AWS, Google
+and Azure look: in the <code>AWS_*</code> variables, in profiles, for the role of a virtual machine, or
+for the account that <code>gcloud</code> or <code>az</code> is signed in with. What it finds goes to Amazon,
+Google and Microsoft only. A catalog can say that a table is at any address, such as an
+S3-compatible store of its own. For that one, name the address in <code>ICEBERGR_S3_ENDPOINT</code>, or
+give a key in <code>ICEBERGR_S3_ACCESS_KEY_ID</code> and <code>ICEBERGR_S3_SECRET_ACCESS_KEY</code>.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="aws-s-rest-catalogs">AWS's REST catalogs<a class="anchor" aria-label="anchor" href="#aws-s-rest-catalogs"></a></h2>
+
+
+<p>Glue and S3 Tables can be reached with <code>type = "rest"</code>, at
+<code>https://glue.REGION.amazonaws.com/iceberg</code> with the number of the account as the
+<code>warehouse</code>, and at <code>https://s3tables.REGION.amazonaws.com/iceberg</code> with the ARN of the
+table bucket. Each request is signed with your AWS key (SigV4), which is looked for where
+AWS's own tools look, so <code>AWS_PROFILE</code> and the role of a virtual machine work. This takes a
+build with the feature <code>s3</code>, which the r-universe binaries have. A token in
+<code>ICEBERGR_REST_TOKEN</code> is not sent there, unless <code>rest.auth.type</code> is <code>"oauth2"</code>.</p>
+<p>These properties are for signing elsewhere, or otherwise:</p><ul><li><p><code>rest.sigv4-enabled</code>: <code>TRUE</code> for a catalog behind AWS's API gateway.</p></li>
+<li><p><code>rest.signing-region</code> and <code>rest.signing-name</code>: what to sign for, if the address does not
+tell. The name is <code>"execute-api"</code> unless it is given.</p></li>
+<li><p><code>rest.access-key-id</code>, <code>rest.secret-access-key</code> and <code>rest.session-token</code>: another key than
+the one that would be found.</p></li>
+<li><p><code>client.assume-role.arn</code>: a role to take with that key.</p></li>
+</ul></div>
+    <div class="section level2">
     <h2 id="slow-connections-and-lost-answers">Slow connections and lost answers<a class="anchor" aria-label="anchor" href="#slow-connections-and-lost-answers"></a></h2>
 
 
 <p>A request to object storage has 30 seconds, and files are sent in pieces of 8 MiB.
 For a connection that sends less than 300 kB per second, pass
-<code>`opendal.io-timeout-ms`</code> with more milliseconds, and see <a href="icebergr_errors.html">icebergr_errors</a> for
-what happens when the answer to a change is lost.</p>
+<code>`opendal.io-timeout-ms`</code> with more milliseconds.</p>
+<p>A REST catalog that says that it is busy is asked again, five times at most and within half
+a minute; <code>`rest.client.max-retries`</code> is for another number. A change is repeated only
+if the server says that it did nothing. See <a href="icebergr_errors.html">icebergr_errors</a> for what happens when the
+answer to a change is lost.</p>
     </div>
 
     <div class="section level2">
@@ -220,12 +259,19 @@ what happens when the answer to a change is lost.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_catalog&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   type:      directory</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   name:      icebergr</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   warehouse: /tmp/RtmprHNTM6/warehouse2c1d77281908</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   warehouse: /tmp/RtmpciZTyQ/warehouse2a303bbe9b10</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="kw">if</span> <span class="op">(</span><span class="cn">FALSE</span><span class="op">)</span> <span class="op">{</span> <span class="co"># \dontrun{</span></span></span>
 <span class="r-in"><span><span class="co"># A REST catalog. The token comes from the environment, not from here.</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span>ICEBERGR_REST_TOKEN <span class="op">=</span> <span class="st">"..."</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu">icebergr_catalog</span><span class="op">(</span><span class="st">"rest"</span>, uri <span class="op">=</span> <span class="st">"https://catalog.example.com"</span><span class="op">)</span></span></span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># AWS Glue, with the AWS key that this computer has.</span></span></span>
+<span class="r-in"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu">icebergr_catalog</span><span class="op">(</span></span></span>
+<span class="r-in"><span>  <span class="st">"rest"</span>,</span></span>
+<span class="r-in"><span>  uri <span class="op">=</span> <span class="st">"https://glue.us-east-1.amazonaws.com/iceberg"</span>,</span></span>
+<span class="r-in"><span>  warehouse <span class="op">=</span> <span class="st">"123456789012"</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">}</span> <span class="co"># }</span></span></span>
 </code></pre></div>
     </div>

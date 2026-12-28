@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse30853f4c9010/db/events
+#>   location: <tempdir>/icebergr-warehouse2ea735781739/db/events
 #>   format:   v2
-#>   snapshot: 8144393536900553778
+#>   snapshot: 3848935400492678265
 #>   columns:  5
 #>     id <int>
 #>     event <string>
@@ -239,8 +239,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 1538695774236881562 append              200           200
-#> 2 8144393536900553778 append              200           400
+#> 1 4396115011174174644 append              200           200
+#> 2 3848935400492678265 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -400,16 +400,19 @@ support$spec_versions
 features <- support$features
 unsupported <- !is.na(features$supported) & !features$supported
 features[unsupported, c("feature", "reason")]
-#> # A tibble: 7 × 2
-#>   feature                            reason                                     
-#>   <chr>                              <chr>                                      
-#> 1 AWS Glue catalog                   Requires the optional 'glue' Cargo feature 
-#> 2 Object storage (S3)                Requires the optional 's3' Cargo feature, …
-#> 3 Google Cloud Storage               Requires the optional 'gcs' Cargo feature,…
-#> 4 Azure Data Lake Storage            Requires the optional 'azure' Cargo featur…
-#> 5 Reading a single field of a struct iceberg-rust reads a struct column as a wh…
-#> 6 Hadoop/filesystem catalog          Not implemented in iceberg-rust; the direc…
-#> 7 Table encryption                   Not exposed by this version of icebergr
+#> # A tibble: 10 × 2
+#>    feature                            reason                                    
+#>    <chr>                              <chr>                                     
+#>  1 Signed REST requests (AWS SigV4)   For the REST catalogs of AWS Glue and S3 …
+#>  2 Storage keys from the catalog      Asked for with each table and renewed bef…
+#>  3 Row filters and masks of a catalog Not applied by this version of icebergr, …
+#>  4 AWS Glue catalog                   Requires the optional 'glue' Cargo feature
+#>  5 Object storage (S3)                Requires the optional 's3' Cargo feature,…
+#>  6 Google Cloud Storage               Requires the optional 'gcs' Cargo feature…
+#>  7 Azure Data Lake Storage            Requires the optional 'azure' Cargo featu…
+#>  8 Reading a single field of a struct iceberg-rust reads a struct column as a w…
+#>  9 Hadoop/filesystem catalog          Not implemented in iceberg-rust; the dire…
+#> 10 Table encryption                   Not exposed by this version of icebergr
 ```
 
 Some of those are absent from `iceberg-rust` itself, not just from this

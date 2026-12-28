@@ -66,6 +66,9 @@
 <li>
 <strong>A REST catalog does not follow a redirect to another address.</strong> It used to take the credential along, over plain HTTP if the redirect asked for that. A redirect that stays on the same scheme, host and port still works.</li>
 <li>
+<strong>A table of which a catalog shows an account only a part is refused</strong>, with an error of class <code>icebergr_restricted</code>. A REST catalog can say that some rows are to be left out or some columns masked, and leaves that to the reader. icebergr showed everything that it could read. Rows can still be appended to such a table.</li>
+<li>In a vector each element is one level of a name: <code>c("a.b", "c")</code> is the table <code>c</code> in the namespace <code>a.b</code>, and was <code>c</code> in <code>b</code> in <code>a</code>.</li>
+<li>
 <strong>A <code>uri</code> with a user name or password in it is refused</strong>, and so is any other address among the properties. It was saved with the catalog by <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and shown by <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code>. Use <code>ICEBERGR_REST_CREDENTIAL</code>, or <code>header.Authorization</code> for HTTP basic authentication.</li>
 <li>
 <strong>Rows come back in the order in which they were appended</strong>, and in the same order each time. They used to come in the order in which the files happened to arrive. Iceberg promises no order, though, and an update or a compaction moves rows, so sort the result where it matters.</li>
@@ -110,6 +113,16 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>The table property <code>write.metadata.delete-after-commit.enabled</code> is followed in a <code>directory</code> catalog too, and deletes old metadata files. After many commits they are most of what a table takes on the disk.</li>
 <li>The new <code><a href="../articles/upkeep.html">vignette("upkeep")</a></code> says when to use these, with a function that does all of it.</li>
 <li>
+<strong>The keys to the storage that a REST catalog hands out are used</strong>, and renewed before they end, so that a large table can take longer to read or to write than a key lasts. Most catalogs give each account a key for one table and an hour. With them, a table in S3, Google Cloud Storage or Azure needs nothing but the token for the catalog.</li>
+<li>
+<strong>AWS’s own REST catalogs work</strong>, that of Glue and that of S3 Tables. They want each request signed, and icebergr signs with the AWS key that the computer has. This takes a build with the feature <code>s3</code>, such as the r-universe binaries.</li>
+<li>
+<strong><code><a href="../reference/icebergr_first_connection.html">?icebergr_first_connection</a></code> is for a catalog that others run</strong>: what to ask them for, the addresses of nine products, and what to do about certificates and proxies. The usual mistakes, such as a wrong address, no token, an authority that is not known or no key to the storage, are now errors that say what to do.</li>
+<li>A REST catalog that says that it is busy is asked again, for up to half a minute. The property <code>rest.client.max-retries</code> is for more or less patience.</li>
+<li>A name with a dot in it can be used: <code>c("db", "a.b")</code> is the table <code>a.b</code>. If a table is not found and a dot may be the reason, the error says so.</li>
+<li>
+<code>icebergr_register_table(confine = "strict")</code> registers a table only if every file that it names is in the warehouse, for one from somebody that you have no reason to trust.</li>
+<li>
 <code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
 <li>
 <code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>.</li>
@@ -132,7 +145,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <div class="section level3">
 <h3 id="errors-that-a-program-can-handle-development-version">Errors that a program can handle<a class="anchor" aria-label="anchor" href="#errors-that-a-program-can-handle-development-version"></a></h3>
 <ul><li>
-<strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code> and <code>icebergr_http_error</code>, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
+<strong>Errors have classes</strong>, so <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code> can act on one without reading its message: <code>icebergr_not_found</code>, <code>icebergr_already_exists</code>, <code>icebergr_concurrent_commit</code>, <code>icebergr_commit_unknown</code>, <code>icebergr_timeout</code>, <code>icebergr_http_error</code> and more, and <code>icebergr_error</code> for all of them. See <code><a href="../reference/icebergr_errors.html">?icebergr_errors</a></code>.</li>
 <li>An error from a server says what the server said, and no longer prints its headers and its whole answer. They are in the condition, as <code>status</code>, <code>headers</code> and <code>response</code>.</li>
 <li>
 <strong>A table that icebergr cannot read says why</strong>, that its data is intact, and what does read it: one with ORC or Avro files, of a format version or with a type that is newer than this release, or encrypted. It used to look like a damaged file.</li>
@@ -205,6 +218,9 @@ The snapshots before still have the old rows. If another writer has changed the 
 <div class="section level4">
 <h4 id="credentials-and-connections-development-version">Credentials and connections<a class="anchor" aria-label="anchor" href="#credentials-and-connections-development-version"></a></h4>
 <ul><li>
+<strong>This computer’s own sign-in to AWS, Google or Azure could go to any address that a REST catalog named.</strong> 0.3.0 kept the <code>AWS_*</code> variables from such an address, and then, where there was no key, the client for the storage looked for one by itself. A token for Google or Azure travels with the request, so a catalog could have collected it. What is found on the computer now goes to Amazon, Google and Microsoft only, and to an address that you have named yourself.</li>
+<li>A <code>uri</code> with a slash at its end works. It was asked for with two, which most servers answer with 404.</li>
+<li>
 <strong>A session on a REST catalog outlives its first token.</strong> With <code>ICEBERGR_REST_CREDENTIAL</code>, icebergr asks for the next token before the last one ends. Every call used to be refused once the first had expired, often after an hour, in tables that were already open too.</li>
 <li>
 <strong>An append to S3, Google Cloud Storage or Azure gets through a slow connection.</strong> A file goes up in pieces of 8 MiB, and each has 30 seconds. 32 MB in one piece used to fail on a connection that sends 2 MB per second.</li>

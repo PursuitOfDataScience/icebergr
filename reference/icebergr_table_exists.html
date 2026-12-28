@@ -62,7 +62,7 @@ error to be caught.</p>
 
 
 <dt id="arg-table">table<a class="anchor" aria-label="anchor" href="#arg-table"></a></dt>
-<dd><p>A table identifier, <code>"namespace.table"</code>.</p></dd>
+<dd><p>The table's name, <code>"namespace.table"</code> or <code>c("namespace", "table")</code>.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -89,7 +89,7 @@ those as "no such table" would be a confident wrong answer.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/integer.html" class="external-link">integer</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.events</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmprHNTM6/warehouse2c1d7a5a7a3a/db/events</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpciZTyQ/warehouse2a303cf9a41b/db/events</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>

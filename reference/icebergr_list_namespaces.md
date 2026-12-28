@@ -22,7 +22,10 @@ icebergr_list_namespaces(catalog, parent = NULL)
 
 ## Value
 
-A character vector of namespaces, dot-separated when nested.
+A character vector of namespaces, dot-separated when nested. One whose
+own name has a dot in it looks the same; see
+[`icebergr_create_namespace()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_create_namespace.md)
+for how to name it.
 
 ## Examples
 

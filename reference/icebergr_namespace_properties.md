@@ -17,7 +17,7 @@ icebergr_namespace_properties(catalog, namespace)
 
 - namespace:
 
-  The namespace. Accepts `"db"` or `c("a", "b")`.
+  The namespace. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 
 ## Value
 

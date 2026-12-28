@@ -30,16 +30,14 @@ raised nearby.
 | `ICEBERGR_S3_REGION` | `s3.region` | Object storage region |
 | `ICEBERGR_S3_ENDPOINT` | `s3.endpoint` | Custom or S3-compatible endpoint |
 
-The standard `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-`AWS_SESSION_TOKEN` and `AWS_REGION` variables are consulted as a
-fallback, so an environment already configured for AWS works without
-further setup, but **only for a connection that addresses object
-storage**: `storage = "s3"`, `type = "glue"`, or an `s3://` warehouse.
-They are not forwarded to a catalog with no object storage in sight,
-because a REST catalog controls each table’s `location` and may answer
-with its own `s3.endpoint`, at which point ambient keys would sign
-requests to a host it chose. If a REST catalog identified by name needs
-them, say `storage = "s3"`.
+An environment that is already set up for AWS, Google Cloud or Azure
+works without further setup: where neither the catalog nor you give a
+key to the storage, `icebergr` looks where the tools of these companies
+look, such as in `AWS_ACCESS_KEY_ID`, `AWS_PROFILE` or the account that
+`gcloud` is signed in with. What it finds there goes **only to Amazon,
+Google and Microsoft**. A catalog decides where its tables are, and can
+name a server of its own. To use your key there too, name that address
+yourself, in `ICEBERGR_S3_ENDPOINT`.
 
 Nothing goes out unencrypted, either. Whenever any credential property
 is populated, an `http://` `uri` or OAuth2 endpoint is an error rather
@@ -67,8 +65,11 @@ You can still pass a credential through `...` if you must, but
 
 ### Iceberg REST catalog
 
-The common case: Polaris, Lakekeeper, Nessie, Unity Catalog’s Iceberg
-endpoint, Tabular-style services, or a self-hosted REST catalog.
+The common case: Polaris, Lakekeeper, Nessie, Unity Catalog, AWS Glue,
+or a REST catalog of your own.
+[`?icebergr_first_connection`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+has the address of each product, what to ask whoever runs it, and what
+to do about a company’s certificates and proxies.
 
 ``` r
 
@@ -105,6 +106,54 @@ one before the last one ends, so a session can go on for as long as it
 likes. A token of your own in `ICEBERGR_REST_TOKEN` cannot be renewed
 that way.
 
+#### AWS Glue and S3 Tables
+
+Both have a REST catalog at an address of AWS’s. Requests to it are
+signed with your AWS key, which is found as the AWS command line finds
+it, so there is nothing else to set:
+
+``` r
+
+# Glue, with the number of the AWS account
+catalog <- icebergr_catalog(
+  "rest",
+  uri = "https://glue.us-east-1.amazonaws.com/iceberg",
+  warehouse = "123456789012"
+)
+
+# S3 Tables, with the ARN of the table bucket
+catalog <- icebergr_catalog(
+  "rest",
+  uri = "https://s3tables.us-east-1.amazonaws.com/iceberg",
+  warehouse = "arn:aws:s3tables:us-east-1:123456789012:bucket/analytics"
+)
+```
+
+Signing takes the `s3` feature, which the r-universe binaries have. For
+somebody else’s catalog behind AWS’s API gateway, ask for it:
+
+``` r
+
+catalog <- icebergr_catalog(
+  "rest",
+  uri = "https://abc123.execute-api.us-east-1.amazonaws.com/iceberg",
+  `rest.sigv4-enabled` = TRUE
+)
+```
+
+#### Keys to the storage
+
+Most catalogs hand out keys to the storage, each for one table and for
+an hour or so. `icebergr` asks for them by itself and renews them while
+it reads or writes, so a REST catalog usually needs nothing more than
+its `uri`, its `warehouse` and your token. If you set a key of your own,
+such as `ICEBERGR_S3_ACCESS_KEY_ID`, it uses that one and does not ask.
+
+A catalog can also give an account only a part of a table: some of the
+rows, or columns that are masked. `icebergr` cannot apply such a rule
+yet, so it refuses to read the table instead of showing what the account
+may not see. The error has the class `icebergr_restricted`.
+
 #### Extra, non-secret properties
 
 Anything `iceberg-rust` accepts can be passed through `...`. Its REST
@@ -117,20 +166,16 @@ catalog <- icebergr_catalog(
   "rest",
   uri = "https://catalog.example.com",
   prefix = "analytics",
-  `header.X-Iceberg-Access-Delegation` = "vended-credentials"
+  `header.x-goog-user-project` = "my-project"
 )
 ```
 
 A property it does not know is ignored without a word, so check the
-spelling. Requests are not signed with AWS’s SigV4, so a REST endpoint
-that requires it, such as AWS Glue’s, is out of reach with
-`type = "rest"`; use `type = "glue"`, which goes through the AWS SDK,
-instead.
+spelling.
 
 Storage follows each table’s location (`storage = "auto"`, the default):
 a table whose files are on a local or mounted path is read from disk,
-and one in object storage from that store, so a REST catalog that
-identifies its warehouse by name needs nothing more than its `uri`.
+and one in object storage from that store.
 
 ### Object storage
 
@@ -166,6 +211,9 @@ icebergr_spec_support()$storage
 A table in a store your build lacks fails at the first file it needs,
 with a message naming the location and the build that has it.
 
+The keys below are for a catalog that hands out none, and for a computer
+on which the tools of AWS, Google or Azure are not signed in.
+
 #### S3
 
 ``` r
@@ -176,17 +224,8 @@ Sys.setenv(
   ICEBERGR_S3_REGION = "us-east-1"
 )
 
-catalog <- icebergr_catalog(
-  "rest",
-  uri = "https://catalog.example.com",
-  storage = "s3"
-)
+catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
 ```
-
-`storage = "s3"` also forwards the standard `AWS_*` variables, which are
-otherwise kept from a catalog with no object storage in sight. Leave it
-at `"auto"` when the server vends credentials with each table, which is
-the safer arrangement.
 
 #### Google Cloud Storage and Azure
 
@@ -213,16 +252,17 @@ Sys.setenv(
 catalog <- icebergr_catalog(
   "rest",
   uri = "https://catalog.internal/api/catalog",
-  storage = "s3",
-  `s3.path-style-access` = "true"
+  `s3.path-style-access` = TRUE
 )
 ```
 
 Most S3-compatible services need path-style access.
 
-### AWS Glue
+### AWS Glue through its own API
 
-Needs the `glue` Cargo feature, which implies `s3`:
+`type = "rest"` reaches Glue as well, with less to install; see above.
+`type = "glue"` uses the API that older Glue clients use. It needs the
+`glue` Cargo feature, which implies `s3`:
 
 ``` sh
 ICEBERGR_CARGO_FEATURES=glue R CMD INSTALL --preclean .
@@ -304,9 +344,10 @@ default, and it matters because a metadata file names absolute paths for
 its `location`, its manifests and every data file, so registering one
 from a shared drive or an issue attachment reads whatever its author
 nominated, and with object storage compiled in can make an outbound
-request from a catalog you opened offline. `confine = FALSE` lifts the
-restriction for a file you trust; it does not vet the paths *inside* the
-file, which nothing can.
+request from a catalog you opened offline. `confine = "strict"` looks at
+those paths too: it registers a table only if its location, its
+manifests and every file they name are in the warehouse. For a file you
+trust, `confine = FALSE` lifts the restriction.
 
 ### Handles in saved objects and parallel workers
 
@@ -425,9 +466,21 @@ Each step of an append, which can be a row group of 128 MB, has 300
 seconds as well: set `ICEBERGR_TIMEOUT_SECONDS` to more, or to `0` for
 no limit.
 
-**TLS failures behind a corporate proxy.** `icebergr` uses rustls with
-the platform trust store, so a CA installed in the system store is
-honoured. A CA present only in R’s own bundle is not.
+**`404 Not Found`, or an answer that cannot be read, right at the
+start.** The `uri` is the address of something else, such as the
+product’s web page.
+[`?icebergr_first_connection`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+has the paths that the products use.
+
+**`invalid peer certificate`.** `icebergr` trusts the certificate
+authorities that the operating system trusts, and not those that only R
+has.
+[`?icebergr_first_connection`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+shows how to add your company’s on Linux, and how to name a proxy.
+
+**`failed to load signing credential`.** The catalog works and gave no
+key to the storage, and there is none on this computer. Set one of the
+variables above, or sign in with the tools of AWS, Google or Azure.
 
 **`is not available in this build of icebergr`.** An optional Cargo
 feature is missing. The message names the feature and gives the install

@@ -124,6 +124,8 @@ from the environment, never from arguments.
 
 - [`icebergr_catalog()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_catalog.md)
   : Connect to an Iceberg catalog
+- [`icebergr_first_connection`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+  : Connecting to a company's catalog for the first time
 - [`icebergr_list_namespaces()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_list_namespaces.md)
   : List namespaces in a catalog
 - [`icebergr_list_tables()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_list_tables.md)

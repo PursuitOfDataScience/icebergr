@@ -71,7 +71,8 @@ under its warehouse by path.</p>
 
 
 <dt id="arg-table">table<a class="anchor" aria-label="anchor" href="#arg-table"></a></dt>
-<dd><p>A table identifier, <code>"namespace.table"</code>, to register it under.</p></dd>
+<dd><p>The name to register it under, <code>"namespace.table"</code> or
+<code>c("namespace", "table")</code>.</p></dd>
 
 
 <dt id="arg-metadata-location">metadata_location<a class="anchor" aria-label="anchor" href="#arg-metadata-location"></a></dt>
@@ -85,9 +86,10 @@ the file. A local path has to exist, and may start with <code>file:</code>, as J
 <dt id="arg-confine">confine<a class="anchor" aria-label="anchor" href="#arg-confine"></a></dt>
 <dd><p>Whether to require <code>metadata_location</code> to sit inside the
 catalog's own <code>warehouse</code>. <code>TRUE</code> (the default) refuses anything outside
-it; <code>FALSE</code> allows any path. Ignored when the catalog has no local warehouse
-directory to confine against, such as a REST catalog identified by name or
-one whose warehouse is in object storage.</p></dd>
+it; <code>FALSE</code> allows any path. Neither says anything about a warehouse that is not a
+local directory, such as one that a REST catalog knows by name or one in object
+storage. <code>"strict"</code> refuses the table if anything that it names is outside; see
+below.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -123,6 +125,16 @@ table into an outbound request to a host of its author's choosing.</p>
 catalog's warehouse, which is the directory you nominated. It does not vet
 the paths <em>within</em> the file, so treat <code>confine = FALSE</code> as equivalent to
 running the file's author's code against your filesystem.</p>
+<p><code>confine = "strict"</code> vets those too, for a table from somebody that you have no reason
+to trust. Before it registers anything it goes through all of the table: its location,
+the places that its properties give for new files, its earlier metadata files, its
+files with statistics, and every snapshot's manifests, data files and delete files,
+those of earlier states included. If one of them is outside the warehouse, with every
+symbolic link followed, the table is refused, and no file outside is ever opened.
+It also works for a warehouse in object storage. It reads the table with what
+<code><a href="icebergr_catalog.html">icebergr_catalog()</a></code> was given for the storage, since a catalog hands out keys of its
+own only for tables that it has. It takes longer the more manifests there are, and
+vouches for the table as it is then.</p>
     </div>
 
     <div class="section level2">

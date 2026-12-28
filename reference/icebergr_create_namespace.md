@@ -17,7 +17,9 @@ icebergr_create_namespace(catalog, namespace, properties = NULL)
 
 - namespace:
 
-  The namespace to create. Accepts `"db"` or `c("a", "b")`.
+  The namespace to create: `"db"`, or `"a.b"` or `c("a", "b")` for `b`
+  in `a`. A name that has a dot in it is one of a vector of several, or
+  stands in [`I()`](https://rdrr.io/r/base/AsIs.html): `I("a.b")`.
 
 - properties:
 

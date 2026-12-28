@@ -35,8 +35,8 @@ tbl <- icebergr_create_tag(tbl, "draft")
 tbl <- icebergr_drop_ref(tbl, "draft")
 icebergr_refs(tbl)
 #> # A tibble: 1 × 6
-#>   name  type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr> <chr>  <chr>                              <dbl>               <dbl>
-#> 1 main  branch 159512918640808406                    NA                  NA
+#>   name  type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr> <chr>  <chr>                               <dbl>               <dbl>
+#> 1 main  branch 5624671424654020305                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```

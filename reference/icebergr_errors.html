@@ -62,6 +62,10 @@ try again.</p></li>
 <li><p><code>icebergr_commit_unknown</code>: nobody can say whether the change was made; see below.</p></li>
 <li><p><code>icebergr_not_incremental</code>: more has happened to a table since a snapshot than that rows
 were appended, so <code>icebergr_scan(after = )</code> cannot read what is new.</p></li>
+<li><p><code>icebergr_restricted</code>: the catalog lets this account see only a part of a table, and
+wants the reader to leave out the rest or to mask it. icebergr does not do that yet, so it
+shows none of the table's rows, files or bounds and changes no row that is there. Its
+metadata can be looked at, and rows can be appended.</p></li>
 <li><p><code>icebergr_timeout</code>: the catalog or the storage took longer than
 <code>ICEBERGR_TIMEOUT_SECONDS</code>, which is 300 unless it is set.</p></li>
 <li><p><code>icebergr_http_error</code>: a server refused a request. The condition has the <code>status</code>

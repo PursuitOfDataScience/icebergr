@@ -17,7 +17,7 @@ icebergr_drop_table(catalog, table, purge = FALSE)
 
 - table:
 
-  A table identifier, `"namespace.table"`.
+  The table's name, `"namespace.table"` or `c("namespace", "table")`.
 
 - purge:
 
@@ -52,7 +52,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.scratch", data.frame(id = 1:3))
 #> <icebergr_table>
 #>   table:    db.scratch
-#>   location: /tmp/RtmprHNTM6/warehouse2c1d3bedcc5f/db/scratch
+#>   location: /tmp/RtmpciZTyQ/warehouse2a30885c428/db/scratch
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

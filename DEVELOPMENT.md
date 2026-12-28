@@ -287,6 +287,8 @@ comes from, and is written so that it can go as soon as upstream has it.
 | `2fd08b03` | Applies equality deletes on fields inside structs |  |
 | `61df98fb` | Looks a row and a bound up in a long `IN` instead of comparing them with each value, and skips files by it whatever its length | \#3739 |
 | `6181e1c2`, `8b009f77` | A scan can read only the files that given snapshots added, which is how icebergr reads what is new | selects as \#2997 does |
+| `40b3adb8` | Tells a client of the read restrictions that a catalog put on a table |  |
+| `9d1e6e28` | The REST client repeats harmless requests while the server is busy, as Java’s does |  |
 
 `src/rust/vendor-config.toml` names the same repository and revision,
 because cargo replaces a git source only by an entry that matches it

@@ -19,7 +19,8 @@ icebergr_check(x, table = NULL)
 
 - table:
 
-  With a catalog, the table's identifier, `"namespace.table"`.
+  With a catalog, the table's name, `"namespace.table"` or
+  `c("namespace", "table")`.
 
 ## Value
 
@@ -140,5 +141,5 @@ problems <- icebergr_check(tbl)
 problems$detail
 #> [1] "It has 10 rows of the table."
 setdiff(icebergr_snapshots(tbl)$snapshot_id, unlist(problems$snapshots))
-#> [1] "8021936693161157423"
+#> [1] "8420225329350550394"
 ```

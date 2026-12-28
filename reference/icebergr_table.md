@@ -17,8 +17,9 @@ icebergr_table(catalog, table)
 
 - table:
 
-  A table identifier, `"namespace.table"`. Nested namespaces are written
-  `"a.b.table"`.
+  The table's name with its namespace, `"namespace.table"`, or
+  `"a.b.table"` in a nested namespace. A name that has a dot in it is
+  given with each level by itself: `c("db", "daily.v2")`.
 
 ## Value
 
@@ -43,7 +44,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmprHNTM6/warehouse2c1d52395511/db/events
+#>   location: /tmp/RtmpciZTyQ/warehouse2a306b47bad0/db/events
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

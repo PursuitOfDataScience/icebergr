@@ -59,7 +59,7 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+8b009f7
+#>   iceberg-rust:   0.11.0+9d1e6e2
 #>   arrow (Rust):   60.3.0
 #>   spec versions:  v1, v2
 #>   catalogs:       rest, memory, directory
@@ -129,7 +129,16 @@ support
 #>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
 #>         0.11; writing to one is not supported
 #> 
-#>   Not supported (7):
+#>   Not supported (10):
+#>     - Signed REST requests (AWS SigV4) - For the REST catalogs of AWS Glue and
+#>         S3 Tables; requires the optional 's3' Cargo feature, which the
+#>         r-universe binaries include
+#>     - Storage keys from the catalog - Asked for with each table and renewed
+#>         before they end; requires the 's3', 'gcs' or 'azure' Cargo feature, all
+#>         of which the r-universe binaries include
+#>     - Row filters and masks of a catalog - Not applied by this version of
+#>         icebergr, which refuses a table of which a catalog shows an account
+#>         only a part
 #>     - AWS Glue catalog - Requires the optional 'glue' Cargo feature
 #>     - Object storage (S3) - Requires the optional 's3' Cargo feature, which the
 #>         r-universe binaries include

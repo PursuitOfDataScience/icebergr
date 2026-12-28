@@ -17,7 +17,7 @@ icebergr_update_namespace(catalog, namespace, set = NULL, unset = NULL)
 
 - namespace:
 
-  The namespace. Accepts `"db"` or `c("a", "b")`.
+  The namespace. Accepts `"db"`, `"a.b"` or `c("a", "b")`.
 
 - set:
 

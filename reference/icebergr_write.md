@@ -30,8 +30,8 @@ icebergr_write(
 
 - table:
 
-  A table identifier, `"namespace.table"`. A missing namespace is
-  created.
+  The table's name, `"namespace.table"` or `c("namespace", "table")`. A
+  missing namespace is created.
 
 - data:
 

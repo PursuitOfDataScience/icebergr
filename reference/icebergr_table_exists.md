@@ -18,7 +18,7 @@ icebergr_table_exists(catalog, table)
 
 - table:
 
-  A table identifier, `"namespace.table"`.
+  The table's name, `"namespace.table"` or `c("namespace", "table")`.
 
 ## Value
 
@@ -45,7 +45,7 @@ icebergr_table_exists(catalog, "db.events")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmprHNTM6/warehouse2c1d7a5a7a3a/db/events
+#>   location: /tmp/RtmpciZTyQ/warehouse2a303cf9a41b/db/events
 #>   format:   v2
 #>   snapshot: <none>
 #>   columns:  1

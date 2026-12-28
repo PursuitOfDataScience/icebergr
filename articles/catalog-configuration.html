@@ -142,18 +142,15 @@ in the <code><a href="https://rdrr.io/r/base/traceback.html" class="external-lin
 </tr>
 </tbody>
 </table>
-<p>The standard <code>AWS_ACCESS_KEY_ID</code>,
-<code>AWS_SECRET_ACCESS_KEY</code>, <code>AWS_SESSION_TOKEN</code> and
-<code>AWS_REGION</code> variables are consulted as a fallback, so an
-environment already configured for AWS works without further setup, but
-<strong>only for a connection that addresses object storage</strong>:
-<code>storage = "s3"</code>, <code>type = "glue"</code>, or an
-<code>s3://</code> warehouse. They are not forwarded to a catalog with
-no object storage in sight, because a REST catalog controls each table’s
-<code>location</code> and may answer with its own
-<code>s3.endpoint</code>, at which point ambient keys would sign
-requests to a host it chose. If a REST catalog identified by name needs
-them, say <code>storage = "s3"</code>.</p>
+<p>An environment that is already set up for AWS, Google Cloud or Azure
+works without further setup: where neither the catalog nor you give a
+key to the storage, <code>icebergr</code> looks where the tools of these
+companies look, such as in <code>AWS_ACCESS_KEY_ID</code>,
+<code>AWS_PROFILE</code> or the account that <code>gcloud</code> is
+signed in with. What it finds there goes <strong>only to Amazon, Google
+and Microsoft</strong>. A catalog decides where its tables are, and can
+name a server of its own. To use your key there too, name that address
+yourself, in <code>ICEBERGR_S3_ENDPOINT</code>.</p>
 <p>Nothing goes out unencrypted, either. Whenever any credential
 property is populated, an <code>http://</code> <code>uri</code> or
 OAuth2 endpoint is an error rather than a request carrying
@@ -181,8 +178,11 @@ a mistake.</p>
 <div class="section level3">
 <h3 id="iceberg-rest-catalog">Iceberg REST catalog<a class="anchor" aria-label="anchor" href="#iceberg-rest-catalog"></a>
 </h3>
-<p>The common case: Polaris, Lakekeeper, Nessie, Unity Catalog’s Iceberg
-endpoint, Tabular-style services, or a self-hosted REST catalog.</p>
+<p>The common case: Polaris, Lakekeeper, Nessie, Unity Catalog, AWS
+Glue, or a REST catalog of your own.
+<code><a href="../reference/icebergr_first_connection.html">?icebergr_first_connection</a></code> has the address of each product,
+what to ask whoever runs it, and what to do about a company’s
+certificates and proxies.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span>ICEBERGR_REST_TOKEN <span class="op">=</span> <span class="st">"..."</span><span class="op">)</span> <span class="co"># better: set this in ~/.Renviron</span></span>
 <span></span>
@@ -213,29 +213,70 @@ long as it likes. A token of your own in
 <code>ICEBERGR_REST_TOKEN</code> cannot be renewed that way.</p>
 </div>
 <div class="section level4">
+<h4 id="aws-glue-and-s3-tables">AWS Glue and S3 Tables<a class="anchor" aria-label="anchor" href="#aws-glue-and-s3-tables"></a>
+</h4>
+<p>Both have a REST catalog at an address of AWS’s. Requests to it are
+signed with your AWS key, which is found as the AWS command line finds
+it, so there is nothing else to set:</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Glue, with the number of the AWS account</span></span>
+<span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
+<span>  <span class="st">"rest"</span>,</span>
+<span>  uri <span class="op">=</span> <span class="st">"https://glue.us-east-1.amazonaws.com/iceberg"</span>,</span>
+<span>  warehouse <span class="op">=</span> <span class="st">"123456789012"</span></span>
+<span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 Tables, with the ARN of the table bucket</span></span>
+<span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
+<span>  <span class="st">"rest"</span>,</span>
+<span>  uri <span class="op">=</span> <span class="st">"https://s3tables.us-east-1.amazonaws.com/iceberg"</span>,</span>
+<span>  warehouse <span class="op">=</span> <span class="st">"arn:aws:s3tables:us-east-1:123456789012:bucket/analytics"</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+<p>Signing takes the <code>s3</code> feature, which the r-universe
+binaries have. For somebody else’s catalog behind AWS’s API gateway, ask
+for it:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
+<span>  <span class="st">"rest"</span>,</span>
+<span>  uri <span class="op">=</span> <span class="st">"https://abc123.execute-api.us-east-1.amazonaws.com/iceberg"</span>,</span>
+<span>  `rest.sigv4-enabled` <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level4">
+<h4 id="keys-to-the-storage">Keys to the storage<a class="anchor" aria-label="anchor" href="#keys-to-the-storage"></a>
+</h4>
+<p>Most catalogs hand out keys to the storage, each for one table and
+for an hour or so. <code>icebergr</code> asks for them by itself and
+renews them while it reads or writes, so a REST catalog usually needs
+nothing more than its <code>uri</code>, its <code>warehouse</code> and
+your token. If you set a key of your own, such as
+<code>ICEBERGR_S3_ACCESS_KEY_ID</code>, it uses that one and does not
+ask.</p>
+<p>A catalog can also give an account only a part of a table: some of
+the rows, or columns that are masked. <code>icebergr</code> cannot apply
+such a rule yet, so it refuses to read the table instead of showing what
+the account may not see. The error has the class
+<code>icebergr_restricted</code>.</p>
+</div>
+<div class="section level4">
 <h4 id="extra-non-secret-properties">Extra, non-secret properties<a class="anchor" aria-label="anchor" href="#extra-non-secret-properties"></a>
 </h4>
 <p>Anything <code>iceberg-rust</code> accepts can be passed through
 <code>...</code>. Its REST client reads a URL <code>prefix</code>,
 OAuth2’s <code>audience</code> and <code>resource</code>, and sends each
 <code>header.&lt;name&gt;</code> property as an HTTP header:</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
 <span>  <span class="st">"rest"</span>,</span>
 <span>  uri <span class="op">=</span> <span class="st">"https://catalog.example.com"</span>,</span>
 <span>  prefix <span class="op">=</span> <span class="st">"analytics"</span>,</span>
-<span>  `header.X-Iceberg-Access-Delegation` <span class="op">=</span> <span class="st">"vended-credentials"</span></span>
+<span>  `header.x-goog-user-project` <span class="op">=</span> <span class="st">"my-project"</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p>A property it does not know is ignored without a word, so check the
-spelling. Requests are not signed with AWS’s SigV4, so a REST endpoint
-that requires it, such as AWS Glue’s, is out of reach with
-<code>type = "rest"</code>; use <code>type = "glue"</code>, which goes
-through the AWS SDK, instead.</p>
+spelling.</p>
 <p>Storage follows each table’s location (<code>storage = "auto"</code>,
 the default): a table whose files are on a local or mounted path is read
-from disk, and one in object storage from that store, so a REST catalog
-that identifies its warehouse by name needs nothing more than its
-<code>uri</code>.</p>
+from disk, and one in object storage from that store.</p>
 </div>
 </div>
 <div class="section level3">
@@ -245,7 +286,7 @@ that identifies its warehouse by name needs nothing more than its
 an object storage backend compiled into the package. The
 <strong>r-universe binaries have all three</strong>, for Windows, macOS
 and Linux, with no Rust toolchain needed:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/install.packages.html" class="external-link">install.packages</a></span><span class="op">(</span><span class="st">"icebergr"</span>, repos <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span></span>
 <span>  <span class="st">"https://pursuitofdatascience.r-universe.dev"</span>,</span>
 <span>  <span class="st">"https://cloud.r-project.org"</span></span>
@@ -256,37 +297,31 @@ sources. From source, choose them with
 <code>ICEBERGR_CARGO_FEATURES</code> (<code>s3</code>, <code>gcs</code>,
 <code>azure</code>, <code>glue</code>); that build needs network
 access:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="va">ICEBERGR_CARGO_FEATURES</span><span class="op">=</span>s3,gcs,azure <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
+<div class="sourceCode" id="cb9"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a><span class="va">ICEBERGR_CARGO_FEATURES</span><span class="op">=</span>s3,gcs,azure <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
 <p>Check what your build has:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span><span class="op">$</span><span class="va">storage</span></span></code></pre></div>
 <p>A table in a store your build lacks fails at the first file it needs,
 with a message naming the location and the build that has it.</p>
+<p>The keys below are for a catalog that hands out none, and for a
+computer on which the tools of AWS, Google or Azure are not signed
+in.</p>
 <div class="section level4">
 <h4 id="s3">S3<a class="anchor" aria-label="anchor" href="#s3"></a>
 </h4>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span></span>
 <span>  ICEBERGR_S3_ACCESS_KEY_ID <span class="op">=</span> <span class="st">"..."</span>,</span>
 <span>  ICEBERGR_S3_SECRET_ACCESS_KEY <span class="op">=</span> <span class="st">"..."</span>,</span>
 <span>  ICEBERGR_S3_REGION <span class="op">=</span> <span class="st">"us-east-1"</span></span>
 <span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
-<span>  <span class="st">"rest"</span>,</span>
-<span>  uri <span class="op">=</span> <span class="st">"https://catalog.example.com"</span>,</span>
-<span>  storage <span class="op">=</span> <span class="st">"s3"</span></span>
-<span><span class="op">)</span></span></code></pre></div>
-<p><code>storage = "s3"</code> also forwards the standard
-<code>AWS_*</code> variables, which are otherwise kept from a catalog
-with no object storage in sight. Leave it at <code>"auto"</code> when
-the server vends credentials with each table, which is the safer
-arrangement.</p>
+<span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"rest"</span>, uri <span class="op">=</span> <span class="st">"https://catalog.example.com"</span><span class="op">)</span></span></code></pre></div>
 </div>
 <div class="section level4">
 <h4 id="google-cloud-storage-and-azure">Google Cloud Storage and Azure<a class="anchor" aria-label="anchor" href="#google-cloud-storage-and-azure"></a>
 </h4>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span>ICEBERGR_GCS_CREDENTIALS_JSON <span class="op">=</span> <span class="st">"..."</span><span class="op">)</span> <span class="co"># or ICEBERGR_GCS_TOKEN</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span></span>
 <span>  ICEBERGR_ADLS_ACCOUNT_NAME <span class="op">=</span> <span class="st">"myaccount"</span>,</span>
@@ -297,7 +332,7 @@ arrangement.</p>
 <div class="section level4">
 <h4 id="s3-compatible-storage-minio-r2-ceph">S3-compatible storage (MinIO, R2, Ceph)<a class="anchor" aria-label="anchor" href="#s3-compatible-storage-minio-r2-ceph"></a>
 </h4>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span></span>
 <span>  ICEBERGR_S3_ENDPOINT <span class="op">=</span> <span class="st">"https://minio.internal:9000"</span>,</span>
 <span>  ICEBERGR_S3_ACCESS_KEY_ID <span class="op">=</span> <span class="st">"..."</span>,</span>
@@ -307,19 +342,20 @@ arrangement.</p>
 <span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
 <span>  <span class="st">"rest"</span>,</span>
 <span>  uri <span class="op">=</span> <span class="st">"https://catalog.internal/api/catalog"</span>,</span>
-<span>  storage <span class="op">=</span> <span class="st">"s3"</span>,</span>
-<span>  `s3.path-style-access` <span class="op">=</span> <span class="st">"true"</span></span>
+<span>  `s3.path-style-access` <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
 <p>Most S3-compatible services need path-style access.</p>
 </div>
 </div>
 <div class="section level3">
-<h3 id="aws-glue">AWS Glue<a class="anchor" aria-label="anchor" href="#aws-glue"></a>
+<h3 id="aws-glue-through-its-own-api">AWS Glue through its own API<a class="anchor" aria-label="anchor" href="#aws-glue-through-its-own-api"></a>
 </h3>
-<p>Needs the <code>glue</code> Cargo feature, which implies
-<code>s3</code>:</p>
-<div class="sourceCode" id="cb12"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a><span class="va">ICEBERGR_CARGO_FEATURES</span><span class="op">=</span>glue <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
-<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
+<p><code>type = "rest"</code> reaches Glue as well, with less to
+install; see above. <code>type = "glue"</code> uses the API that older
+Glue clients use. It needs the <code>glue</code> Cargo feature, which
+implies <code>s3</code>:</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a><span class="va">ICEBERGR_CARGO_FEATURES</span><span class="op">=</span>glue <span class="ex">R</span> CMD INSTALL <span class="at">--preclean</span> .</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span></span>
 <span>  <span class="st">"glue"</span>,</span>
 <span>  warehouse <span class="op">=</span> <span class="st">"s3://my-bucket/warehouse"</span>,</span>
@@ -342,13 +378,13 @@ it, rather than failing at link time.</p>
 HPC cluster’s project space, use a <code>directory</code> catalog. It
 needs no server and no credentials, and keeps no registry: the warehouse
 directory <em>is</em> the catalog.</p>
-<div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"directory"</span>, warehouse <span class="op">=</span> <span class="st">"/data/warehouse"</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="../reference/icebergr_create_namespace.html">icebergr_create_namespace</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db"</span><span class="op">)</span></span>
 <span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>Next session, the same call finds the same tables:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"directory"</span>, warehouse <span class="op">=</span> <span class="st">"/data/warehouse"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_list_tables.html">icebergr_list_tables</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db"</span><span class="op">)</span></span>
 <span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_table.html">icebergr_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span><span class="op">)</span></span></code></pre></div>
@@ -370,7 +406,7 @@ path.</p>
 <code>iceberg-rust</code>’s, and keeps its registry in memory. Tables on
 disk are re-attached each session with
 <code><a href="../reference/icebergr_register_table.html">icebergr_register_table()</a></code>, given the table’s directory:</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">catalog</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_catalog.html">icebergr_catalog</a></span><span class="op">(</span><span class="st">"memory"</span>, warehouse <span class="op">=</span> <span class="st">"/data/warehouse"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/icebergr_create_namespace.html">icebergr_create_namespace</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db"</span><span class="op">)</span></span>
 <span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_register_table.html">icebergr_register_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.events"</span>, <span class="st">"/data/warehouse/db/events"</span><span class="op">)</span></span></code></pre></div>
@@ -381,9 +417,10 @@ metadata file names absolute paths for its <code>location</code>, its
 manifests and every data file, so registering one from a shared drive or
 an issue attachment reads whatever its author nominated, and with object
 storage compiled in can make an outbound request from a catalog you
-opened offline. <code>confine = FALSE</code> lifts the restriction for a
-file you trust; it does not vet the paths <em>inside</em> the file,
-which nothing can.</p>
+opened offline. <code>confine = "strict"</code> looks at those paths
+too: it registers a table only if its location, its manifests and every
+file they name are in the warehouse. For a file you trust,
+<code>confine = FALSE</code> lifts the restriction.</p>
 </div>
 <div class="section level3">
 <h3 id="handles-in-saved-objects-and-parallel-workers">Handles in saved objects and parallel workers<a class="anchor" aria-label="anchor" href="#handles-in-saved-objects-and-parallel-workers"></a>
@@ -417,7 +454,7 @@ what your function handles best.</p></li>
 <p><strong>Give it the cores that you have.</strong> Files are read
 and decoded by 2 threads, because a package may not take more by itself.
 Set another number before the first call, up to 64:</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Sys.setenv.html" class="external-link">Sys.setenv</a></span><span class="op">(</span>ICEBERGR_WORKER_THREADS <span class="op">=</span> <span class="st">"8"</span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://pursuitofdatascience.github.io/icebergr/">icebergr</a></span><span class="op">)</span></span></code></pre></div>
 <p>Making R’s vectors stays the work of one thread, so what this gains
@@ -437,7 +474,7 @@ runtime whose worker threads do not survive <code>fork()</code>, and R’s
 <code>icebergr</code> fail with an error that says so. Use
 <code><a href="https://rdrr.io/r/parallel/makeCluster.html" class="external-link">parallel::makeCluster()</a></code>, which starts fresh R processes,
 and open the catalog inside each worker:</p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">cl</span> <span class="op">&lt;-</span> <span class="fu">parallel</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/parallel/makeCluster.html" class="external-link">makeCluster</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span></span>
 <span><span class="fu">parallel</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/parallel/clusterApply.html" class="external-link">clusterEvalQ</a></span><span class="op">(</span><span class="va">cl</span>, <span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://pursuitofdatascience.github.io/icebergr/">icebergr</a></span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu">parallel</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/parallel/clusterApply.html" class="external-link">parLapply</a></span><span class="op">(</span><span class="va">cl</span>, <span class="va">shards</span>, <span class="kw">function</span><span class="op">(</span><span class="va">shard</span><span class="op">)</span> <span class="op">{</span></span>
@@ -491,10 +528,20 @@ slower connection, pass <code>`opendal.io-timeout-ms` = 120000</code> to
 row group of 128 MB, has 300 seconds as well: set
 <code>ICEBERGR_TIMEOUT_SECONDS</code> to more, or to <code>0</code> for
 no limit.</p>
-<p><strong>TLS failures behind a corporate proxy.</strong>
-<code>icebergr</code> uses rustls with the platform trust store, so a CA
-installed in the system store is honoured. A CA present only in R’s own
-bundle is not.</p>
+<p><strong><code>404 Not Found</code>, or an answer that cannot be read,
+right at the start.</strong> The <code>uri</code> is the address of
+something else, such as the product’s web page.
+<code><a href="../reference/icebergr_first_connection.html">?icebergr_first_connection</a></code> has the paths that the products
+use.</p>
+<p><strong><code>invalid peer certificate</code>.</strong>
+<code>icebergr</code> trusts the certificate authorities that the
+operating system trusts, and not those that only R has.
+<code><a href="../reference/icebergr_first_connection.html">?icebergr_first_connection</a></code> shows how to add your company’s
+on Linux, and how to name a proxy.</p>
+<p><strong><code>failed to load signing credential</code>.</strong> The
+catalog works and gave no key to the storage, and there is none on this
+computer. Set one of the variables above, or sign in with the tools of
+AWS, Google or Azure.</p>
 <p><strong><code>is not available in this build of icebergr</code>.</strong>
 An optional Cargo feature is missing. The message names the feature and
 gives the install command.</p>

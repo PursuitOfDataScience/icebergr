@@ -24,6 +24,12 @@ Every class here comes with `icebergr_error`, which catches them all.
   snapshot than that rows were appended, so `icebergr_scan(after = )`
   cannot read what is new.
 
+- `icebergr_restricted`: the catalog lets this account see only a part
+  of a table, and wants the reader to leave out the rest or to mask it.
+  icebergr does not do that yet, so it shows none of the table's rows,
+  files or bounds and changes no row that is there. Its metadata can be
+  looked at, and rows can be appended.
+
 - `icebergr_timeout`: the catalog or the storage took longer than
   `ICEBERGR_TIMEOUT_SECONDS`, which is 300 unless it is set.
 

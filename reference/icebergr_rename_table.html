@@ -59,8 +59,9 @@
 
 
 <dt id="arg-from-to">from, to<a class="anchor" aria-label="anchor" href="#arg-from-to"></a></dt>
-<dd><p>Table identifiers, <code>"namespace.table"</code>. <code>to</code> may name a
-different namespace if the catalog allows moving tables between them.</p></dd>
+<dd><p>The table's name now and then, each <code>"namespace.table"</code> or
+<code>c("namespace", "table")</code>. <code>to</code> may name a different namespace if the catalog
+allows moving tables between them.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -84,7 +85,7 @@ every one of those references.</p>
 <span class="r-in"><span><span class="fu"><a href="icebergr_create_table.html">icebergr_create_table</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"db.draft"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> &lt;icebergr_table&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   table:    db.draft</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmprHNTM6/warehouse2c1d3b563363/db/draft</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   location: /tmp/RtmpciZTyQ/warehouse2a3063dbf9b7/db/draft</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   format:   v2</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   snapshot: &lt;none&gt;</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   columns:  1</span>

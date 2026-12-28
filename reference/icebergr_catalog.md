@@ -59,7 +59,8 @@ icebergr_catalog(
 
 - uri:
 
-  Catalog URI. Required for `type = "rest"`, ignored otherwise.
+  The address of the catalog. Required for `type = "rest"`, ignored
+  otherwise.
 
 - warehouse:
 
@@ -98,6 +99,13 @@ credential, so a catalog or table handle restored with
 [`readRDS()`](https://rdrr.io/r/base/readRDS.html) or sent to a parallel
 worker reconnects on first use, reading credentials from that session's
 environment.
+
+## Details
+
+[icebergr_first_connection](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_first_connection.md)
+helps with a catalog that others run: what to ask them for, the
+addresses of the products, and what to do about certificates and
+proxies.
 
 ## Credentials
 
@@ -141,13 +149,9 @@ Credentials are read from environment variables, never from arguments:
   the first three.
 
 The standard `AWS_*` variables are a fallback for the `ICEBERGR_S3_*`
-ones, but only for a connection that addresses object storage:
-`storage = "s3"`, `type = "glue"`, or an `s3://` `warehouse`. They are
-*not* forwarded to a catalog that has no object storage in sight,
-because a third-party REST catalog controls each table's `location` and
-may answer with its own `s3.endpoint`, at which point ambient keys would
-sign requests to a host it chose. Set `storage = "s3"` if a REST catalog
-identified by name needs them.
+ones if the connection is to object storage by itself: with
+`storage = "s3"`, `type = "glue"` or an `s3://` `warehouse`. The next
+section is about any other.
 
 A credential is never sent over an unencrypted connection. An `http://`
 address in any property, `uri` and `s3.endpoint` among them, is an error
@@ -165,11 +169,61 @@ the address is saved with the catalog. A credential property passed
 through `...` anyway is accepted but warned about, since a script is the
 one place it should not be.
 
+## Keys to the storage
+
+Most REST catalogs hand out keys to the storage, each for one table and
+for an hour or so. icebergr asks for them, uses them for the files of
+that table, and asks for the next ones before they end. If you have
+given a key to the storage yourself, in one of the variables above, that
+one is used and the catalog is not asked. The property
+`` `header.X-Iceberg-Access-Delegation` `` has the last word:
+`"vended-credentials"` asks, and `""` does not, for a catalog that
+answers the question with an error.
+
+Without a key from the catalog or from you, icebergr looks where the
+tools of AWS, Google and Azure look: in the `AWS_*` variables, in
+profiles, for the role of a virtual machine, or for the account that
+`gcloud` or `az` is signed in with. What it finds goes to Amazon, Google
+and Microsoft only. A catalog can say that a table is at any address,
+such as an S3-compatible store of its own. For that one, name the
+address in `ICEBERGR_S3_ENDPOINT`, or give a key in
+`ICEBERGR_S3_ACCESS_KEY_ID` and `ICEBERGR_S3_SECRET_ACCESS_KEY`.
+
+## AWS's REST catalogs
+
+Glue and S3 Tables can be reached with `type = "rest"`, at
+`https://glue.REGION.amazonaws.com/iceberg` with the number of the
+account as the `warehouse`, and at
+`https://s3tables.REGION.amazonaws.com/iceberg` with the ARN of the
+table bucket. Each request is signed with your AWS key (SigV4), which is
+looked for where AWS's own tools look, so `AWS_PROFILE` and the role of
+a virtual machine work. This takes a build with the feature `s3`, which
+the r-universe binaries have. A token in `ICEBERGR_REST_TOKEN` is not
+sent there, unless `rest.auth.type` is `"oauth2"`.
+
+These properties are for signing elsewhere, or otherwise:
+
+- `rest.sigv4-enabled`: `TRUE` for a catalog behind AWS's API gateway.
+
+- `rest.signing-region` and `rest.signing-name`: what to sign for, if
+  the address does not tell. The name is `"execute-api"` unless it is
+  given.
+
+- `rest.access-key-id`, `rest.secret-access-key` and
+  `rest.session-token`: another key than the one that would be found.
+
+- `client.assume-role.arn`: a role to take with that key.
+
 ## Slow connections and lost answers
 
 A request to object storage has 30 seconds, and files are sent in pieces
 of 8 MiB. For a connection that sends less than 300 kB per second, pass
-`` `opendal.io-timeout-ms` `` with more milliseconds, and see
+`` `opendal.io-timeout-ms` `` with more milliseconds.
+
+A REST catalog that says that it is busy is asked again, five times at
+most and within half a minute; `` `rest.client.max-retries` `` is for
+another number. A change is repeated only if the server says that it did
+nothing. See
 [icebergr_errors](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_errors.md)
 for what happens when the answer to a change is lost.
 
@@ -184,11 +238,18 @@ catalog
 #> <icebergr_catalog>
 #>   type:      directory
 #>   name:      icebergr
-#>   warehouse: /tmp/RtmprHNTM6/warehouse2c1d77281908
+#>   warehouse: /tmp/RtmpciZTyQ/warehouse2a303bbe9b10
 
 if (FALSE) { # \dontrun{
 # A REST catalog. The token comes from the environment, not from here.
 Sys.setenv(ICEBERGR_REST_TOKEN = "...")
 catalog <- icebergr_catalog("rest", uri = "https://catalog.example.com")
+
+# AWS Glue, with the AWS key that this computer has.
+catalog <- icebergr_catalog(
+  "rest",
+  uri = "https://glue.us-east-1.amazonaws.com/iceberg",
+  warehouse = "123456789012"
+)
 } # }
 ```
