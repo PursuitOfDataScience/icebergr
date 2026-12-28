@@ -36,7 +36,7 @@ for what icebergr can do with a table.
 ``` r
 icebergr_sitrep()
 #> <icebergr_sitrep>
-#>   versions:       icebergr 0.3.0, iceberg-rust 0.11.0+7e035cc, arrow 60.3.0
+#>   versions:       icebergr 0.3.0, iceberg-rust 0.11.0+3a698d6, arrow 60.3.0
 #>   R:              4.6.2 on Ubuntu 26.04.1 LTS (x86_64-pc-linux-gnu)
 #>   packages:       nanoarrow 0.10.0, tibble 3.3.1, vctrs 0.7.4, rlang 1.3.0,
 #>                   bit64 4.8.6, blob 1.3.0, hms 1.1.4, dplyr 1.2.1, duckdb

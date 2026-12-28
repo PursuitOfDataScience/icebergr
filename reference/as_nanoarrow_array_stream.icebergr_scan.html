@@ -95,6 +95,8 @@ larger than memory can be processed by a consumer that streams. For DuckDB,
 R conversion does not. <code><a href="icebergr_collect.html">icebergr_collect()</a></code> converts it for R.</p>
 <p>If R evaluates a part of the scan's filter (see <code>unsupported</code> in <code><a href="icebergr_scan.html">icebergr_scan()</a></code>), all of
 the rows are read before this returns, and are held in memory.</p>
+<p>To look at one batch after the other in R itself, use <code><a href="icebergr_scan_batches.html">icebergr_scan_batches()</a></code> with <code>as = "arrow"</code>. R does not know how large a batch is, and a loop over <code>stream$get_next()</code> would
+keep many that it has no more use for.</p>
     </div>
 
     <div class="section level2">

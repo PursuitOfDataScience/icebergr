@@ -420,16 +420,16 @@ no recipe and says so instead.
   A handle sent to a worker reconnects there on first use, but opening
   the catalog in the worker says what happens most plainly.
 
-- **Reads stream.** Batches are pulled one at a time rather than
-  collected up front, so memory stays bounded by batch size, not table
-  size, until
-  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
-  materialises the result into a tibble, which is necessarily all of it.
-  To process a table larger than memory, use
+- **Reads stream.** To process a table larger than memory, use
   [`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md),
-  which hands `fun` one batch at a time, or copy the scan into DuckDB
+  which hands `fun` one batch at a time. The next ones are read
+  meanwhile, up to 128 MB of them, so a scan takes a few hundred
+  megabytes however large the table is. Or copy the scan into DuckDB
   with
   [`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md).
+  Only
+  [`icebergr_collect()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_collect.md)
+  has all of the result in memory, as a tibble.
 
 ### Troubleshooting
 

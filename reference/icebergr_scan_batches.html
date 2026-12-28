@@ -100,6 +100,8 @@ every element is <code>NULL</code>.</p>
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Batch boundaries follow the data files and <code>batch_size</code>, so do not rely on
 them for anything but memory: aggregate per batch and combine at the end.</p>
+<p>The next batches are read while <code>fun</code> is busy, up to 128 MB of them. In all a scan takes a
+few hundred megabytes, however large the table is.</p>
     </div>
 
     <div class="section level2">

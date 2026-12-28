@@ -44,7 +44,28 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="icebergr-development-version">icebergr (development version)<a class="anchor" aria-label="anchor" href="#icebergr-development-version"></a></h2>
-<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with the small patches that are listed in <code>DEVELOPMENT.md</code>. 0.11.0 returned wrong rows for tables that another engine had changed; see “Bug fixes”.</p>
+<p>Rows can now be deleted, updated and replaced, on branches as well, and a table can be compacted, repartitioned and upgraded to format version 3. Reading is several times faster, and what other engines write reads as they mean it. <strong>Please update if you write tables with 0.3.0 or earlier.</strong> The first section says why.</p>
+<p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with the small patches that are listed in <code>DEVELOPMENT.md</code>.</p>
+<div class="section level3">
+<h3 id="tables-that-and-earlier-could-destroy-development-version">Tables that 0.3.0 and earlier could destroy<a class="anchor" aria-label="anchor" href="#tables-that-and-earlier-could-destroy-development-version"></a></h3>
+<p>Each of these left a table that nobody could read, or lost a part of it, and some of them reported success. <strong><code>icebergr_check(tbl)</code> says whether a table was hit</strong>, and its help page what to do then.</p>
+<ul><li>
+<strong>Partitioning by a column whose name has a dot in it.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. So it did with a space, a hyphen, an accent or a leading digit, with every transform, and after an append to a table that another engine had partitioned by such a column. The names are now written as Java writes them, and <strong>a table that 0.3.0 left unreadable opens again</strong>, with every row.</li>
+<li>
+<strong>An append to a REST or Glue catalog whose answer got lost.</strong> A server can make a change and then fail, or a proxy in front of it, or the connection drops. icebergr took that for a refusal and deleted the data files, which the table named by then, and no engine could read it any more. Now it looks at the table before it reports a failure. If the change is there, the call succeeds. If nobody can say, the data files stay and the error, of class <code>icebergr_commit_unknown</code>, names them. <code><a href="../reference/icebergr_rollback.html">icebergr_rollback()</a></code> takes a table that was hit back to before that append.</li>
+<li>
+<strong>The same in a <code>directory</code> catalog on NFS</strong>, which can lose the answer to a link that it made. On a filesystem without hard links, a full disk could leave a new version cut short, and the table did not open.</li>
+<li>
+<strong>A change from a computer whose clock is behind</strong> could leave a <code>directory</code> table that did not open. A new version is now read back before it becomes the table, and the error names the clock.</li>
+<li>
+<strong>Changes to one <code>memory</code> table by two processes</strong> could each make the same version, and one of them was lost. Only an append noticed. Now every change does.</li>
+<li>
+<strong>A property with an accented letter in Latin-1</strong> left a table that did not open, and so did one that <code>icebergr_append(properties = )</code> gave to a snapshot. Every name and setting is converted to UTF-8 now, as the text in a column was.</li>
+<li>
+<strong>An append to a format version 1 table deleted its tags and branches</strong>, and in every version the retention settings of <code>main</code>.</li>
+<li>
+<strong>A handle to a table that had been dropped and made again</strong> under the same name wrote into the new table, and matched the columns by number. It is refused.</li>
+</ul></div>
 <div class="section level3">
 <h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
 <ul><li>
@@ -198,19 +219,6 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>Accented letters were stored as <code>&lt;c3&gt;&lt;a9&gt;</code> where R runs in the C locale</strong>, as it does under <code>cron</code> and in many batch systems, and a filter with one in it found nothing. R does not know there what text is in. Text that can be UTF-8 is taken as that now, and any other is an error.</li>
 </ul></div>
 <div class="section level4">
-<h4 id="tables-destroyed-by-a-change-that-seemed-to-fail-development-version">Tables destroyed by a change that seemed to fail<a class="anchor" aria-label="anchor" href="#tables-destroyed-by-a-change-that-seemed-to-fail-development-version"></a></h4>
-<ul><li>
-<strong>An append could destroy a table on a REST or Glue catalog.</strong> A server can make a change and lose the answer: it, or a proxy in front of it, fails once the work is done, or the connection drops. icebergr took that for a refusal and deleted the data files, which the table named by then, and no engine could read it any more. Now it looks at the table before it reports a failure. If the change is there, the call succeeds. If nobody can say, the data files stay and the error, of class <code>icebergr_commit_unknown</code>, names them.</li>
-<li>
-<strong>The same could happen to a <code>directory</code> catalog on NFS</strong>, which can lose the answer to a link that it made. On a filesystem without hard links, a full disk could leave a new version cut short, and the table did not open.</li>
-<li>
-<strong>A change made on a computer whose clock was behind</strong> could leave a <code>directory</code> table that did not open. A new version is now read back before it becomes the table, and the error names the clock.</li>
-<li>
-<strong>Two processes changing one <code>memory</code> table could each make the same version</strong>, and one change was lost. Only an append noticed. Now every change does.</li>
-<li>
-<strong>A property with an accented letter in Latin-1 left a table that did not open</strong>, and so did one that <code>icebergr_append(properties = )</code> gave to a snapshot. Every name and setting is converted to UTF-8 now, as the text in a column was.</li>
-</ul></div>
-<div class="section level4">
 <h4 id="wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version">Wrong rows from tables that another engine wrote or changed<a class="anchor" aria-label="anchor" href="#wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version"></a></h4>
 <ul><li>
 <strong>Renamed or moved columns came back with each other’s values</strong> when the new names and positions no longer matched the old. The same happened to fields moved inside a struct.</li>
@@ -230,15 +238,12 @@ The snapshots before still have the old rows. If another writer has changed the 
 <div class="section level4">
 <h4 id="tables-that-did-not-open-or-did-not-take-an-append-development-version">Tables that did not open, or did not take an append<a class="anchor" aria-label="anchor" href="#tables-that-did-not-open-or-did-not-take-an-append-development-version"></a></h4>
 <ul><li>
-<strong>Partitioning by a column whose name holds a dot destroyed the table.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. The same happened with a space, a hyphen, an accent or a leading digit, and with every transform. Such names are now written the way Java writes them. <strong>Tables that 0.3.0 left unreadable open again</strong>, with every row.</li>
-<li>
-<strong>An append deleted the tags and branches of a format version 1 table</strong>, and in every version the retention settings of <code>main</code>.</li>
-<li>
 <strong>A partitioned table could not be created on a REST server built on Iceberg’s Java library</strong>, which is most of them: “Cannot parse missing int: spec-id”.</li>
 <li>
 <strong>A field added inside a struct made the whole column unreadable</strong>, whether <code>icebergr_update_schema(parent =)</code> or another engine added it.</li>
 <li>A table could not be read once another engine had deleted rows of it by a field inside a struct.</li>
-<li>An append to a table whose partitioning had been removed was refused, and several tables whose partitioning had changed could not be read at all.</li>
+<li>
+<strong>A table could not be read once it had dropped a column that it used to be partitioned by</strong>, and an append was refused where the partitioning had been removed.</li>
 <li>A table can be made from any Arrow stream whose values Iceberg can hold: with a time zone other than UTC, which is what DuckDB sends, or with times in seconds, milliseconds or nanoseconds, half floats, or decimals of another width. A type that it cannot hold is refused by the column’s name, with the <code>types</code> that would store it.</li>
 <li>
 <code><a href="../reference/icebergr_update_namespace.html">icebergr_update_namespace()</a></code> works on a REST catalog.</li>
@@ -247,7 +252,6 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>On Glue, a table with a <code>POSIXct</code> column could not be created or appended to.</li>
 <li>On a REST catalog, a namespace inside another could be created and then not used, where the server asks for a separator of its own.</li>
 <li>On a REST catalog, dropping a column that was just added failed, and so did going back to an earlier sort order: “Cannot set last added schema”.</li>
-<li>A handle to a table that was dropped and created again under the same name wrote into the new table, matching the columns by number. It is refused.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="credentials-and-connections-development-version">Credentials and connections<a class="anchor" aria-label="anchor" href="#credentials-and-connections-development-version"></a></h4>
@@ -311,6 +315,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>A handle that cannot be opened again gives the reason.</li>
 <li>An error in creating the table for <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> no longer prints the function and all of the data.</li>
 <li>HTTPS on a machine without root certificates, such as a small container, is an error that says how to get them. It was a Rust panic with S3.</li>
+<li>The package can be installed by <code>root</code> in a container without real root rights, as Podman and Apptainer run them. Unpacking the sources of the crates failed there.</li>
 <li>
 <strong>Ctrl-C ends an append while it writes</strong>, and removes what it wrote. It used to be ignored, and the append was committed. An append that runs out of time (<code>ICEBERGR_TIMEOUT_SECONDS</code>) no longer leaves its files behind.</li>
 <li>A filter on a <code>time</code> column works.</li>

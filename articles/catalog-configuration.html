@@ -487,13 +487,13 @@ and open the catalog inside each worker:</p>
 <p>A handle sent to a worker reconnects there on first use, but opening
 the catalog in the worker says what happens most plainly.</p>
 </li>
-<li><p><strong>Reads stream.</strong> Batches are pulled one at a time
-rather than collected up front, so memory stays bounded by batch size,
-not table size, until <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code> materialises the
-result into a tibble, which is necessarily all of it. To process a table
-larger than memory, use <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, which
-hands <code>fun</code> one batch at a time, or copy the scan into DuckDB
-with <code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>.</p></li>
+<li><p><strong>Reads stream.</strong> To process a table larger than
+memory, use <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code>, which hands
+<code>fun</code> one batch at a time. The next ones are read meanwhile,
+up to 128 MB of them, so a scan takes a few hundred megabytes however
+large the table is. Or copy the scan into DuckDB with
+<code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code>. Only <code><a href="../reference/icebergr_collect.html">icebergr_collect()</a></code>
+has all of the result in memory, as a tibble.</p></li>
 </ul>
 </div>
 <div class="section level3">

@@ -50,6 +50,11 @@ If R evaluates a part of the scan's filter (see `unsupported` in
 [`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)),
 all of the rows are read before this returns, and are held in memory.
 
+To look at one batch after the other in R itself, use
+[`icebergr_scan_batches()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan_batches.md)
+with `as = "arrow"`. R does not know how large a batch is, and a loop
+over `stream$get_next()` would keep many that it has no more use for.
+
 ## Examples
 
 ``` r

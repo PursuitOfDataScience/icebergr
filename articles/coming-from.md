@@ -100,7 +100,7 @@ puts what a scan reads into a DuckDB table:
 
 con <- DBI::dbConnect(duckdb::duckdb())
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/Rtmp3DDo4F/duckdb
+#> ℹ /tmp/Rtmp5gVjWe/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
