@@ -194,6 +194,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>A bound that a column cannot hold is answered as R answers it: <code>id &lt; 3e9</code>, <code>id == 1.5</code> and <code>id &lt; Inf</code> on an <code>int</code> column, or <code>amount == 1.239</code> on a <code>decimal(9, 2)</code> one. They were refused, or rounded first and wrong.</li>
 <li>A <code>POSIXct</code> is stored to the nearest microsecond. One in seventy came back a microsecond early. A time of day comes back equal to what was written.</li>
 <li>A filter on a date or a time before the year 1000 or after 9999 works.</li>
+<li>
+<strong>Accented letters were stored as <code>&lt;c3&gt;&lt;a9&gt;</code> where R runs in the C locale</strong>, as it does under <code>cron</code> and in many batch systems, and a filter with one in it found nothing. R does not know there what text is in. Text that can be UTF-8 is taken as that now, and any other is an error.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="tables-destroyed-by-a-change-that-seemed-to-fail-development-version">Tables destroyed by a change that seemed to fail<a class="anchor" aria-label="anchor" href="#tables-destroyed-by-a-change-that-seemed-to-fail-development-version"></a></h4>
@@ -205,6 +207,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <strong>A change made on a computer whose clock was behind</strong> could leave a <code>directory</code> table that did not open. A new version is now read back before it becomes the table, and the error names the clock.</li>
 <li>
 <strong>Two processes changing one <code>memory</code> table could each make the same version</strong>, and one change was lost. Only an append noticed. Now every change does.</li>
+<li>
+<strong>A property with an accented letter in Latin-1 left a table that did not open</strong>, and so did one that <code>icebergr_append(properties = )</code> gave to a snapshot. Every name and setting is converted to UTF-8 now, as the text in a column was.</li>
 </ul></div>
 <div class="section level4">
 <h4 id="wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version">Wrong rows from tables that another engine wrote or changed<a class="anchor" aria-label="anchor" href="#wrong-rows-from-tables-that-another-engine-wrote-or-changed-development-version"></a></h4>

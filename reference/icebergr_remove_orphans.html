@@ -125,12 +125,12 @@ this to find, and <code><a href="icebergr_check.html">icebergr_check()</a></code
 <span class="r-in"><span><span class="co"># The first snapshot goes, and its files stay.</span></span></span>
 <span class="r-in"><span><span class="va">tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">icebergr_remove_orphans</span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span></span>
-<span class="r-msg co"><span class="r-pr">#&gt;</span> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 09:13 UTC.</span>
+<span class="r-msg co"><span class="r-pr">#&gt;</span> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 11:30 UTC.</span>
 <span class="r-msg co"><span class="r-pr">#&gt;</span> <span style="color: #0000BB;">ℹ</span> Nothing was deleted. `dry_run = FALSE` deletes them.</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   file_path                       file_size_in_bytes last_modified       deleted</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                        <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dttm&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpRuQJrv/warehouse2dc73…               <span style="text-decoration: underline;">1</span>606 2026-12-28 <span style="color: #949494;">09:13:02</span> FALSE  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/Rtmp935Cyc/warehouse2b8b6…               <span style="text-decoration: underline;">1</span>603 2026-12-28 <span style="color: #949494;">11:30:26</span> FALSE  </span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Nobody else writes to this table.</span></span></span>
 <span class="r-in"><span><span class="fu">icebergr_remove_orphans</span><span class="op">(</span><span class="va">tbl</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span>, dry_run <span class="op">=</span> <span class="cn">FALSE</span>, force <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
@@ -138,7 +138,7 @@ this to find, and <code><a href="icebergr_check.html">icebergr_check()</a></code
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 1 × 4</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   file_path                       file_size_in_bytes last_modified       deleted</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                        <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dttm&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/RtmpRuQJrv/warehouse2dc73…               <span style="text-decoration: underline;">1</span>606 2026-12-28 <span style="color: #949494;">09:13:02</span> TRUE   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span> /tmp/Rtmp935Cyc/warehouse2b8b6…               <span style="text-decoration: underline;">1</span>603 2026-12-28 <span style="color: #949494;">11:30:26</span> TRUE   </span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

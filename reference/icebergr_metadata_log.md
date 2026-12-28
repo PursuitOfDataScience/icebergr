@@ -31,7 +31,7 @@ icebergr_metadata_log(tbl)
 #> # A tibble: 3 × 2
 #>   metadata_file                                              timestamp          
 #>   <chr>                                                      <dttm>             
-#> 1 /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 09:13:01
-#> 2 /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 09:13:01
-#> 3 /tmp/RtmpRuQJrv/icebergr-warehouse2dc745ab74ea/db/events/… 2026-12-28 09:13:01
+#> 1 /tmp/Rtmp935Cyc/icebergr-warehouse2b8b7108389d/db/events/… 2026-12-28 11:30:24
+#> 2 /tmp/Rtmp935Cyc/icebergr-warehouse2b8b7108389d/db/events/… 2026-12-28 11:30:24
+#> 3 /tmp/Rtmp935Cyc/icebergr-warehouse2b8b7108389d/db/events/… 2026-12-28 11:30:24
 ```

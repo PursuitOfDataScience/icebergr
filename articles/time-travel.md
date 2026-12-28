@@ -22,8 +22,8 @@ history[, c(
 #> # A tibble: 2 × 6
 #>   snapshot_id         parent_snapshot_id operation added_records deleted_records
 #>   <chr>               <chr>              <chr>             <dbl>           <dbl>
-#> 1 7472027532098674150 NA                 append              200               0
-#> 2 721119284296955915  74720275320986741… append              200               0
+#> 1 9068839232095207450 NA                 append              200               0
+#> 2 9045400906681372183 90688392320952074… append              200               0
 #> # ℹ 1 more variable: total_records <dbl>
 ```
 
@@ -206,10 +206,10 @@ data it used, and it keeps them from being expired:
 tbl <- icebergr_create_tag(tbl, "paper-v1", keep_for = as.difftime(3650, units = "days"))
 icebergr_refs(tbl)
 #> # A tibble: 2 × 6
-#>   name     type   snapshot_id        min_snapshots_to_keep max_snapshot_age_ms
-#>   <chr>    <chr>  <chr>                              <dbl>               <dbl>
-#> 1 main     branch 721119284296955915                    NA                  NA
-#> 2 paper-v1 tag    721119284296955915                    NA                  NA
+#>   name     type   snapshot_id         min_snapshots_to_keep max_snapshot_age_ms
+#>   <chr>    <chr>  <chr>                               <dbl>               <dbl>
+#> 1 main     branch 9045400906681372183                    NA                  NA
+#> 2 paper-v1 tag    9045400906681372183                    NA                  NA
 #> # ℹ 1 more variable: max_ref_age_ms <dbl>
 ```
 
@@ -274,7 +274,7 @@ removes them by age, keeping a minimum number, or by id:
 first <- history$snapshot_id[[1]]
 trimmed <- icebergr_expire_snapshots(tbl, snapshot_ids = first)
 icebergr_snapshots(trimmed)$snapshot_id
-#> [1] "721119284296955915"
+#> [1] "9045400906681372183"
 ```
 
 Time travel to an expired snapshot stops working:
@@ -283,8 +283,8 @@ Time travel to an expired snapshot stops working:
 
 icebergr_scan(trimmed, snapshot_id = first)
 #> Error in `icebergr_scan()`:
-#> ! Snapshot 7472027532098674150 is not in this table's history.
-#> ℹ Available: 721119284296955915.
+#> ! Snapshot 9068839232095207450 is not in this table's history.
+#> ℹ Available: 9045400906681372183.
 ```
 
 The current snapshot and every branch and tag head are never expired.
@@ -300,10 +300,10 @@ finds later:
 ``` r
 
 found <- icebergr_remove_orphans(trimmed, older_than = Sys.time() + 1)
-#> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 09:13 UTC.
+#> No snapshot needs 1 file (1.6 kB) from before 2026-12-28 11:30 UTC.
 #> ℹ Nothing was deleted. `dry_run = FALSE` deletes them.
 basename(found$file_path)
-#> [1] "snap-7472027532098674150-0-01a2bbed-1fa7-700b-9afa-11f8bcd43c63.avro"
+#> [1] "snap-9068839232095207450-0-01a2bc6a-e591-7188-baf1-1294c5cf6bf2.avro"
 ```
 
 ## References
