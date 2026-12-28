@@ -141,5 +141,5 @@ problems <- icebergr_check(tbl)
 problems$detail
 #> [1] "It has 10 rows of the table."
 setdiff(icebergr_snapshots(tbl)$snapshot_id, unlist(problems$snapshots))
-#> [1] "6822131912482868314"
+#> [1] "8382414261931019033"
 ```

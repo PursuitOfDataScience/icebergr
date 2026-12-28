@@ -215,9 +215,9 @@ NFS can, one fills the disk, and one moves the clock.
 
 ## Looking for memory errors
 
-No CI job does this, so run both before a release. Before 0.4.0 the
-whole suite, and the tests with S3, Glue and a REST server, had nothing
-to report in either.
+No CI job does this, so run all four before a release. Before 0.4.0 none
+had anything to report, neither for the suite nor, with the first two,
+for the tests with S3, Glue and a REST server.
 
 **The address and undefined-behaviour sanitizers**, for the Rust and the
 C at once. Build the library with a nightly compiler:
@@ -255,6 +255,39 @@ long, so the package gets more time for it:
 ``` sh
 ICEBERGR_TIMEOUT_SECONDS=3000 NOT_CRAN=true R -d "valgrind --error-limit=no" \
   --no-echo -e 'testthat::test_local(load_package = "installed")'
+```
+
+**A garbage collection at every allocation**, for R objects that the
+Rust still uses and has not protected. Only the native calls get it,
+48,000 of them in the suite as CRAN runs it, or it would take days. It
+takes an hour, and five minutes with a process for each test file:
+
+``` r
+
+library(icebergr)
+ns <- asNamespace("icebergr")
+tortured <- new.env(parent = ns)
+tortured$.Call <- function(...) {
+  gctorture(TRUE)
+  on.exit(gctorture(FALSE))
+  base::.Call(...)
+}
+for (name in grep("^rs_", ls(ns), value = TRUE)) {
+  f <- ns[[name]]
+  environment(f) <- tortured
+  unlockBinding(name, ns)
+  assign(name, f, ns)
+}
+testthat::test_local(load_package = "installed")
+```
+
+**Constants that native code changes.** R looks for them itself, and
+CRAN calls the check `rcnst`. It takes three minutes, where the same
+tests take one without it:
+
+``` sh
+R_COMPILE_PKGS=1 R_JIT_STRATEGY=4 R_CHECK_CONSTANTS=5 NOT_CRAN=false \
+  Rscript -e 'testthat::test_local(load_package = "installed")'
 ```
 
 ## Optional features
@@ -491,7 +524,7 @@ Re-run `Rscript tools/vendor.R` so `vendor.tar.xz` and `LICENSE.note`
 match the `Cargo.lock` being shipped, and update the measured figures in
 `cran-comments.md`, `NEWS.md` and the README if they have moved.
 
-Run the suite under the sanitizers and under valgrind, as above.
+Run the four checks for memory errors, as above.
 
 Read the current release’s CRAN check page, “Additional issues”
 included, and say in `cran-comments.md` what the submission does about

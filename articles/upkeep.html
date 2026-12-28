@@ -202,7 +202,7 @@ table takes more space now than it did. It gets that back when these
 snapshots go:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">readings</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_expire_snapshots.html">icebergr_expire_snapshots</a></span><span class="op">(</span><span class="va">readings</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span>, delete_files <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Expired 48 snapshots and deleted 144 files (402.7 kB) that only they needed.</span></span>
+<span><span class="co">#&gt; Expired 48 snapshots and deleted 144 files (402.2 kB) that only they needed.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/nrow.html" class="external-link">nrow</a></span><span class="op">(</span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">readings</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] 1</span></span></code></pre></div>
 <p>Here every snapshot but the current one went. For a table that people
@@ -221,7 +221,7 @@ it, for as long as the tag is there.</p>
 to no snapshot.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">left</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_remove_orphans.html">icebergr_remove_orphans</a></span><span class="op">(</span><span class="va">readings</span>, older_than <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
-<span><span class="co">#&gt; No snapshot needs 1 file (17.4 kB) from before 2026-12-28 22:16 UTC.</span></span>
+<span><span class="co">#&gt; No snapshot needs 1 file (17.4 kB) from before 2026-12-28 23:38 UTC.</span></span>
 <span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Nothing was deleted. `dry_run = FALSE` deletes them.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/basename.html" class="external-link">basename</a></span><span class="op">(</span><span class="va">left</span><span class="op">$</span><span class="va">file_path</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "00000-0-5d6e2c1f-0b7a-4e57-9f0e-2f1c8a3b9d10-00001.parquet"</span></span></code></pre></div>
@@ -275,8 +275,8 @@ mean that the table is intact:</p>
 <span><span class="co">#&gt; Nothing to compact in 2 files.</span></span>
 <span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> Files from 402.7 MB to 966.4 MB have the right size, and a few smaller ones are not worth the work.</span></span>
 <span><span class="co">#&gt; No snapshot was to expire, so no file was deleted.</span></span>
-<span><span class="co">#&gt; No file from before 2026-12-25 22:16 UTC is left over: a snapshot needs each of them.</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> 33 files (466.3 kB) that came later stay: a write that is under way may need them.</span></span></code></pre></div>
+<span><span class="co">#&gt; No file from before 2026-12-25 23:38 UTC is left over: a snapshot needs each of them.</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> 33 files (466.2 kB) that came later stay: a write that is under way may need them.</span></span></code></pre></div>
 <table class="table">
 <thead><tr class="header">
 <th align="left">Commits to the table</th>
