@@ -10,6 +10,7 @@
 //! message here instead of an obscure failure during scan planning.
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeDelta, Utc};
+use extendr_api::prelude::*;
 use iceberg::expr::{Predicate, Reference};
 use iceberg::spec::{Datum, PrimitiveLiteral, PrimitiveType, Schema, Type};
 use serde::Deserialize;
@@ -369,11 +370,10 @@ impl Columns<'_> {
             schema.field_by_name(col)
         } else {
             // An exact match first, even here. Iceberg column names are
-            // case-sensitive, so a schema may hold both `id` and `ID`, and
-            // iceberg-rust's case-insensitive index is a map keyed on the lowercased
-            // name -- one of the two wins arbitrarily. Relaxing the match must not
-            // resolve a name that *is* one of them to the other. R refuses a name
-            // that matches two columns and no column exactly before it reaches here.
+            // case-sensitive, so a schema may hold both `id` and `ID`, and a name that
+            // *is* one of them means that one. iceberg-rust's case-insensitive index
+            // finds neither. R refuses a name that matches two columns and no column
+            // exactly before it reaches here.
             schema
                 .field_by_name(col)
                 .or_else(|| schema.field_by_name_case_insensitive(col))
@@ -615,6 +615,29 @@ impl Value {
             }
             Json::Array(_) => return Err(internal()),
         })
+    }
+}
+
+/// Numbers of a filter as text that is read as the same ones.
+///
+/// R has `sprintf("%.17g")` for that, whose last digits are wrong on Windows for ARM: there
+/// `x == 1 / 3` did not find its own row.
+#[extendr]
+fn rs_number_text(x: &[f64]) -> Vec<String> {
+    x.iter().copied().map(number_text).collect()
+}
+
+fn number_text(x: f64) -> String {
+    let size = x.abs();
+    if x.is_infinite() {
+        String::from(if x > 0.0 { "Inf" } else { "-Inf" })
+    } else if x.fract() == 0.0 && size < 1e17 {
+        // Every digit, since a whole number is compared as one.
+        format!("{x:.0}")
+    } else if (1e-5..1e17).contains(&size) {
+        x.to_string()
+    } else {
+        format!("{x:e}")
     }
 }
 
@@ -941,6 +964,11 @@ fn nanos(at: DateTime<Utc>, s: &str, col: &str, ty: &PrimitiveType) -> RResult<i
     })
 }
 
+extendr_module! {
+    mod predicate;
+    fn rs_number_text;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1148,6 +1176,34 @@ mod tests {
                 at(&format!("{v:.340}"), PrimitiveType::Double),
                 Datum::double(v)
             );
+        }
+    }
+
+    #[test]
+    fn a_number_is_written_as_the_same_one() {
+        for (x, text) in [
+            (0.0, "0"),
+            (-3.0, "-3"),
+            (0.5, "0.5"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1e-7, "1e-7"),
+            (72_057_594_037_927_952.0, "72057594037927952"),
+            (1e22, "1e22"),
+            (5e-324, "5e-324"),
+            (f64::MAX, "1.7976931348623157e308"),
+            (f64::NEG_INFINITY, "-Inf"),
+        ] {
+            assert_eq!(number_text(x), text);
+        }
+        // Doubles of every size, by their bits.
+        let mut bits = 1_u64;
+        for _ in 0..100_000 {
+            bits = bits.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let x = f64::from_bits(bits);
+            if x.is_finite() {
+                let read = json(&number_text(x)).as_f64().unwrap();
+                assert_eq!(read.to_bits(), x.to_bits(), "{x:e}");
+            }
         }
     }
 

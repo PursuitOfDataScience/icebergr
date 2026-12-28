@@ -142,6 +142,7 @@ extendr_module! {
     use table;
     use meta;
     use maintain;
+    use predicate;
     use files;
     use refs;
     use check;

@@ -9,6 +9,7 @@ first <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1"))
 steps <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_STEPS", "20"))
 for (seed in first - 1L + seq_len(seeds)) {
   test_that(paste("a table and a data frame that the same is done to stay the same, from seed", seed), {
+    skip_on_cran()
     skip_if_not_installed("bit64")
     catalog <- if (seed %% 5 == 0) local_catalog() else local_directory_catalog()
     play_with_a_table(catalog, "db.t", seed, steps = steps)

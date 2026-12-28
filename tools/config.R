@@ -122,7 +122,20 @@ if (!nzchar(env_features) && nzchar(Sys.getenv("MY_UNIVERSE")) &&
 # and resolve from the network. Hence the third condition, without which
 # `ICEBERGR_CARGO_FEATURES=glue R CMD INSTALL` would fail deep inside a compile
 # rather than simply going to the network for what it needs.
-use_vendor <- !is_not_cran && vendor_exists && !nzchar(env_features)
+#
+# Nor has it the three crates that only R for Windows on ARM needs, which is another
+# target of Rust, and a machine that CRAN does not have.
+is_windows <- .Platform[["OS.type"]] == "windows"
+is_windows_arm <- is_windows && identical(R.version[["arch"]], "aarch64")
+.target <- if (is_windows_arm) "aarch64-pc-windows-gnullvm" else "x86_64-pc-windows-gnu"
+
+use_vendor <- !is_not_cran && vendor_exists && !nzchar(env_features) && !is_windows_arm
+if (!is_not_cran && vendor_exists && is_windows_arm) {
+  message(
+    "NOTE: the vendored sources do not cover Windows on ARM, so the crates are ",
+    "downloaded from crates.io and github.com."
+  )
+}
 if (!is_not_cran && vendor_exists && nzchar(env_features)) {
   message(paste(
     c(
@@ -217,8 +230,6 @@ if (identical(Sys.info()[["sysname"]], "Darwin")) {
 .clean_targets <- if (is_debug) "" else "$(TARGET_DIR)"
 .libdir <- if (is_debug) "debug" else "release"
 
-is_windows <- .Platform[["OS.type"]] == "windows"
-
 mv_fp <- if (is_windows) "src/Makevars.win.in" else "src/Makevars.in"
 mv_ofp <- if (is_windows) "src/Makevars.win" else "src/Makevars"
 
@@ -230,6 +241,7 @@ if (file.exists(mv_ofp)) {
 mv_txt <- readLines(mv_fp, warn = FALSE)
 
 new_txt <- gsub("@CRAN_FLAGS@", .cran_flags, mv_txt)
+new_txt <- gsub("@TARGET@", .target, new_txt)
 new_txt <- gsub("@FEATURES@", .features, new_txt)
 new_txt <- gsub("@USE_VENDOR@", if (use_vendor) "true" else "false", new_txt)
 new_txt <- gsub("@PKG_LIBS_EXTRA@", .pkg_libs_extra, new_txt)

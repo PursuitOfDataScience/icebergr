@@ -126,21 +126,28 @@ test_that("a table that was changed after its first rows reads the same elsewher
 })
 
 test_that("a table whose rows were changed reads the same elsewhere", {
+  skip_on_cran()
   skip_if_not_installed("bit64")
   catalog <- local_directory_catalog()
-  tables <- list()
+  tables <- skip <- list()
   # At random, as in test-model.R.
   first <- as.integer(Sys.getenv("ICEBERGR_TEST_MODEL_FIRST", "1"))
   for (seed in first - 1L + 1:12) {
     name <- paste0("db.played", seed)
-    tbl <- play_with_a_table(catalog, name, seed, steps = 15)$tbl
+    played <- play_with_a_table(catalog, name, seed, steps = 15)
+    tbl <- played$tbl
+    # PyIceberg 0.11 reads no manifest that has two decimals of one type among its partition
+    # fields, whoever wrote it: Avro says the type once, and its name after that.
+    decimals <- names(played$types)[grepl("decimal", played$types)]
+    by <- subset(icebergr_partitions(tbl, all = TRUE), source_id %in% decimals)
+    if (anyDuplicated(by$spec_id)) skip[[name]] <- "PyIceberg"
     # In R a struct without a value is one whose fields have none.
     tables[[name]] <- with_row_numbers(tbl)
     tables[[name]][] <- lapply(tables[[name]], function(x) {
-      if (is.data.frame(x)) sub("^[{]a: None, b: None[}]$", NA, as_engine_text(x)) else x
+      if (is.data.frame(x)) sub("^[{]([a-z]+: None(, )?)+[}]$", NA, as_engine_text(x)) else x
     })
   }
-  expect_engines_agree(catalog$warehouse, tables)
+  expect_engines_agree(catalog$warehouse, tables, skip = skip)
 })
 
 test_that("what format version 3 adds reads the same elsewhere", {

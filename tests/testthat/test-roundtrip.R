@@ -293,6 +293,10 @@ test_that("a summary key Iceberg writes itself cannot be set as a property", {
     "partitions.day=1"
   )
   expect_error(
+    icebergr_append(tbl, events, properties = c(`iceberg-version` = "mine")),
+    "iceberg-version"
+  )
+  expect_error(
     icebergr_append(tbl, events, properties = c(source = "a", source = "b")),
     "more than once"
   )

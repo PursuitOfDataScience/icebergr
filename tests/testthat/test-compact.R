@@ -383,6 +383,7 @@ test_that("a file that another writer has changed is not brought back", {
 })
 
 test_that("a change that comes while the files are written is a conflict as well", {
+  skip_on_cran()
   opened <- in_files(few)
   done <- in_processes(3, c(
     "catalog <- icebergr_catalog('directory', warehouse = a[[1]])",

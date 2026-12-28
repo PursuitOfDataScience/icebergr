@@ -572,6 +572,73 @@ jobs:
           AWS_REGION: us-east-1
           ICEBERGR_S3_ENDPOINT: http://127.0.0.1:5555
 
+  # R for Windows on ARM, for which r-universe has a binary too. It is another compiler,
+  # another target of Rust and another C library, whose sprintf() gets the last digits of
+  # a number wrong, for one. r-lib/actions has no R for it yet, so this takes R, Rtools
+  # and the packages from where r-universe takes them.
+  windows-arm:
+    runs-on: windows-11-arm
+    if: inputs.rust_only != true
+    name: Windows on ARM
+    timeout-minutes: 90
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      NOT_CRAN: 'true'
+      R_PLATFORM_PKGTYPE: windows.binary.clang-aarch64
+      CARGO_TERM_COLOR: always
+      RTOOLS: rtools45-aarch64-6768-6492
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-universe-org/actions/setup-r@v12
+
+      # On the drive of the workspace, since a cache keeps paths relative to that.
+      - name: Choose a directory for Rtools
+        run: |
+          $rtools = (Split-Path -Qualifier $env:GITHUB_WORKSPACE) + "\rtools45-aarch64"
+          "RTOOLS45_AARCH64_HOME=$rtools" >> $env:GITHUB_ENV
+        shell: pwsh
+
+      - uses: actions/cache@v6
+        id: rtools
+        with:
+          path: ${{ env.RTOOLS45_AARCH64_HOME }}
+          key: ${{ env.RTOOLS }}
+
+      - name: Install Rtools
+        if: steps.rtools.outputs.cache-hit != 'true'
+        run: |
+          curl.exe -sSfL --retry 3 -o rtools.exe "https://github.com/r-windows/rtools-chocolatey/releases/download/6768/$env:RTOOLS.exe"
+          Start-Process ./rtools.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /DIR=$env:RTOOLS45_AARCH64_HOME" -Wait
+          Remove-Item rtools.exe
+        shell: pwsh
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-gnullvm
+
+      - name: Install the packages
+        run: |
+          options(repos = "https://cran.r-universe.dev", Ncpus = 2, install.packages.check.source = "no")
+          fields <- read.dcf("DESCRIPTION", c("Imports", "Suggests"))
+          packages <- trimws(sub("[(].*", "", unlist(strsplit(fields, ","))))
+          install.packages(setdiff(packages, "utils"))
+        shell: Rscript {0}
+
+      - name: Build and check
+        run: |
+          R CMD build --no-build-vignettes --no-manual .
+          R CMD check --no-manual --ignore-vignettes icebergr_*.tar.gz
+        shell: bash
+
+      - name: Show test output
+        if: failure()
+        run: cat icebergr.Rcheck/00check.log icebergr.Rcheck/00install.out icebergr.Rcheck/tests/*.Rout.fail
+        shell: bash
+
   # What the checks above cannot do, because it takes other programs. Spark and
   # PyIceberg write tables that icebergr reads and appends to; DuckDB, PyIceberg
   # and Spark read what icebergr wrote; Apache's own REST server takes its

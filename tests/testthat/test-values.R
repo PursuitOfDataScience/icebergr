@@ -101,6 +101,7 @@ test_that("every value of the types that R has no vector for comes back as it wa
 })
 
 test_that("a filter on any type keeps the rows that R would, whatever the bound", {
+  skip_on_cran()
   catalog <- local_directory_catalog()
   withr::local_collate("C")
   all <- edge_values()
@@ -135,6 +136,7 @@ test_that("a filter on any type keeps the rows that R would, whatever the bound"
 })
 
 test_that("text of any length is found, wherever in a file it is", {
+  skip_on_cran()
   catalog <- local_directory_catalog()
   withr::local_collate("C")
   # Of a longer text Parquet keeps the first 64 bytes as a statistic, for each group of

@@ -16,14 +16,16 @@ Description: A native client for 'Apache Iceberg', the open table format used by
     talks to it directly: it connects to REST and 'AWS Glue' catalogs, or uses
     a local directory as one; manages namespaces and tables; reads the schema,
     partitioning, files and history of a table; scans data with predicates and
-    projections pushed down, as a data frame or as an 'Arrow' stream; travels
-    back through snapshots, branches and tags; writes partitioned appends; and
-    maintains tables, from properties and columns to snapshot expiry.
-    'Apache Arrow' is the interchange layer throughout, so scan results arrive
-    in R without a serialisation round trip. Built on 'iceberg-rust', the
-    Apache-governed 'Rust' implementation, via 'extendr'.
-    Supports table spec versions 1 and 2; see the 'README' for the full matrix
-    of supported and unsupported features. This is a community package, not
+    projections pushed down, as a data frame, in batches or as an 'Arrow'
+    stream; travels back through snapshots, branches and tags; appends,
+    overwrites, updates and deletes rows, each in one atomic commit; and
+    maintains tables, from columns and partitioning to compaction and the
+    expiry of snapshots. 'Apache Arrow' is the interchange layer throughout, so
+    scan results arrive in R without a serialisation round trip. Built on
+    'iceberg-rust', the Apache-governed 'Rust' implementation, via 'extendr'.
+    Reads and writes versions 1 to 3 of the table format, and
+    icebergr_spec_support() says which of its features are supported in an
+    installation and which are not. This is a community package, not
     affiliated with or endorsed by The Apache Software Foundation; 'Apache',
     'Apache Iceberg' and 'Iceberg' are trademarks of The Apache Software
     Foundation.

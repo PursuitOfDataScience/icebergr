@@ -153,9 +153,8 @@ test_that("a decimal filter returns the rows it should", {
   )
 
   # Every one of these returned zero rows. iceberg-rust 0.10's row-selection
-  # filter discards every row of an ordering comparison against a decimal
-  # column, so the scan now runs with that stage off when a decimal is involved.
-  # Equality was unaffected, which is what made it easy to miss.
+  # filter discarded every row of an ordering comparison against a decimal
+  # column. Equality was unaffected, which is what made it easy to miss.
   expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price > 2.25))$id, c(3L, 4L))
   expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price <= 10))$id, 1:3L)
   expect_setequal(icebergr_collect(icebergr_scan(tbl, filter = price < 2.25))$id, 1L)
@@ -166,8 +165,7 @@ test_that("a decimal filter returns the rows it should", {
     icebergr_collect(icebergr_scan(tbl, filter = price %in% c(1.50, 99.99)))$id,
     c(1L, 4L)
   )
-  # A decimal on one side of a compound filter is enough to disable the stage,
-  # and the other half of the filter must still be applied.
+  # Where only one side of a filter is about a decimal, the other counts too.
   expect_setequal(
     icebergr_collect(icebergr_scan(tbl, filter = price > 2.25 & id < 4L))$id,
     3L
@@ -186,8 +184,7 @@ test_that("a decimal filter returns the rows it should", {
 
 test_that("%in% with an empty set matches nothing rather than everything", {
   tbl <- split_table()
-  # iceberg-rust reads an empty IN list as a predicate it cannot use, so this has
-  # to become AlwaysFalse rather than falling back to a scan of the table.
+  # Nothing is in an empty set, so no file is opened for it.
   expect_equal(nrow(icebergr_collect(icebergr_scan(tbl, filter = id %in% integer()))), 0L)
   expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = id %in% integer()))), 0L)
 })
@@ -420,6 +417,7 @@ test_that("NA, NaN and -0.0 mean in a pushed-down filter what they mean in R", {
 })
 
 test_that("random filters return exactly the rows R's own evaluation does", {
+  skip_on_cran()
   # The cases above, and every combination of them the grammar below can reach:
   # comparisons, is.na(), is.nan(), %in% and startsWith() over columns holding
   # NA, NaN and both zeros, nested under !, & and |. Before the filter was
@@ -529,6 +527,7 @@ test_that("a filter on a column older files lack keeps the rows R would", {
 })
 
 test_that("random filters over older files agree with R as well", {
+  skip_on_cran()
   tbl <- evolved_table()
   back <- icebergr_collect(tbl)
   withr::with_seed(20261005, {
@@ -589,6 +588,7 @@ test_that("a decimal compares against a value too small or too large for short J
 })
 
 test_that("a set of any length finds its rows in every type, and only the files that may have them", {
+  skip_on_cran()
   skip_if_not_installed("blob")
   skip_if_not_installed("hms")
   n <- 1500L

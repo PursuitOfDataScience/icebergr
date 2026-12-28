@@ -108,6 +108,7 @@ test_that("only files with rows that go are written again, or read", {
 })
 
 test_that("a condition finds its rows in any row group and in any batch of them", {
+  skip_on_cran()
   n <- 300000L
   data <- data.frame(id = seq_len(n), x = rep_len(c(1.5, NA, -2, 0, 7), n), s = as.character(seq_len(n) %% 1000))
   catalog <- local_directory_catalog()

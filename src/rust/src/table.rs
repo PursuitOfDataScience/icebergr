@@ -1012,10 +1012,7 @@ fn rs_table_partitions(tbl: ExternalPtr<RTable>, all: bool) -> List {
             names.push(f.name.clone());
             transforms.push(f.transform.to_string());
             source_ids.push(f.source_id);
-            source_names.push(match schema.field_by_id(f.source_id) {
-                Some(src) => Rstr::from(src.name.clone()),
-                None => Rstr::na(),
-            });
+            source_names.push(column_name(schema, f.source_id));
             is_default.push(spec.spec_id() == default_id);
         }
     }
@@ -1031,6 +1028,13 @@ fn rs_table_partitions(tbl: ExternalPtr<RTable>, all: bool) -> List {
     )
 }
 
+/// The name of a column, after those that it is in. NA once it is gone.
+fn column_name(schema: &Schema, id: i32) -> Rstr {
+    schema
+        .name_by_field_id(id)
+        .map_or_else(Rstr::na, Rstr::from)
+}
+
 /// The default sort order, one row per field.
 #[extendr]
 fn rs_table_sort_order(tbl: ExternalPtr<RTable>) -> List {
@@ -1041,10 +1045,7 @@ fn rs_table_sort_order(tbl: ExternalPtr<RTable>) -> List {
     let order_ids: Vec<f64> = fields.iter().map(|_| order.order_id as f64).collect();
     let source_names: Vec<Rstr> = fields
         .iter()
-        .map(|f| match schema.field_by_id(f.source_id) {
-            Some(src) => Rstr::from(src.name.clone()),
-            None => Rstr::na(),
-        })
+        .map(|f| column_name(schema, f.source_id))
         .collect();
     let transforms: Vec<String> = fields.iter().map(|f| f.transform.to_string()).collect();
     let directions: Vec<String> = fields

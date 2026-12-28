@@ -239,6 +239,32 @@ test_that("tables whose partitioning changed read and filter", {
   }
 })
 
+test_that("a table that Spark partitioned by a field of a struct is changed like any other", {
+  tbl <- spark_copy("inside")
+  expect_equal(icebergr_partitions(tbl)$source_name, c("s.a", "s.b"))
+  expect_equal(summary(tbl)$partitioned_by, c("identity(s.a)", "truncate(1, s.b)"))
+  expect_equal(ids(tbl, filter = s$a == 1L), 1)
+  expect_equal(ids(tbl, filter = is.na(s$a)), 3:4)
+  expect_equal(ids(tbl, filter = startsWith(s$b, "x")), c(1, 4))
+  new <- tibble::tibble(id = 5:7, s = data.frame(a = c(1L, NA, 9L), b = c("xc", "y", NA)))
+  tbl <- icebergr_append(tbl, new)
+  expect_equal(ids(tbl, filter = s$a == 1L), c(1, 5))
+  expect_equal(nrow(icebergr_scan_plan(icebergr_scan(tbl, filter = s$a == 9L))), 1L)
+  tbl <- suppressMessages(icebergr_delete(tbl, s$b == "y"))
+  tbl <- suppressMessages(icebergr_upsert(tbl, tibble::tibble(id = 1L, s = data.frame(a = 3L, b = "z")), by = "id"))
+  expect_equal(ids(tbl), c(1, 3:5, 7))
+  expect_equal(ids(tbl, filter = s$a == 3L), 1)
+  expect_error(icebergr_update_schema(tbl, drop = "s.a"), "partitioned by it")
+  tables <- stats::setNames(list(icebergr_collect(tbl)), paste(tbl$ident, collapse = "."))
+  expect_engines_agree(file.path(engines(), "spark"), tables)
+
+  tbl <- icebergr_update_partitions(tbl, drop = c("s.a", "truncate(1, s.b)"))
+  tbl <- icebergr_update_schema(tbl, drop = "s")
+  tbl <- icebergr_append(tbl, data.frame(id = 8L))
+  expect_equal(ids(tbl), c(1, 3:5, 7:8))
+  expect_equal(icebergr_check(tbl)$problem, character())
+})
+
 test_that("a partition that is not known any more does not bring deleted rows back", {
   tables <- list()
   for (version in 2:3) {

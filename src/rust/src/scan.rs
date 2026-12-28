@@ -49,12 +49,9 @@ fn configure(
     // Always case-sensitive upstream, whatever the caller asked for. Every name
     // that reaches the builder has already been resolved to the table's own
     // spelling: `select` by icebergr_scan() in R, and each column of `filter` by
-    // `predicate::reference`, which prefers an exact match. Passing
-    // `case_sensitive = false` on made iceberg-rust bind the predicate a second
-    // time through its case-insensitive index, a map keyed on the lowercased
-    // name in which one of `id` and `ID` simply overwrites the other, so on a
-    // table holding both, `id > 1` was bound to the string column `ID` and the
-    // scan failed with "Can't convert datum from int type to string type".
+    // `predicate::reference`, which prefers an exact match. With
+    // `case_sensitive = false`, iceberg-rust looks each of them up again without
+    // regard to case, and on a table that has both `id` and `ID` it refuses either.
     let mut builder = tbl.table.scan().with_case_sensitive(true);
 
     // Projection pushdown: only the requested columns are read from Parquet.
@@ -297,9 +294,9 @@ fn fallback_schema(tbl: &RTable, select: &Option<Vec<String>>, at: &ReadAt) -> R
                 }
                 // Matched the way the scan itself matches, so that an empty
                 // result does not fail where a non-empty one would have
-                // succeeded, nor succeed with a different column: exactly, since
-                // iceberg-rust looks a projected name up case-sensitively and R
-                // has already resolved it to the table's spelling. A
+                // succeeded, nor succeed with a different column: exactly, since the
+                // scan is case-sensitive and R has already resolved the name to the
+                // table's spelling. A
                 // case-insensitive search here picked whichever of `id` and `ID`
                 // came first, so an empty `select = "ID"` came back as `id`.
                 let f = full

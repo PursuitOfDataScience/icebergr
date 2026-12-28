@@ -147,10 +147,9 @@ as a first-class input for the same reason.
 
 ## What this package does not do
 
-Iceberg's spec is larger than any single client implements, and this package is
-narrower than `iceberg-rust`. `icebergr_spec_support()` reports the boundary for
-your own build, and distinguishes the two cases, missing here versus missing
-upstream:
+Iceberg's spec is larger than any single client implements.
+`icebergr_spec_support()` reports the boundary for your own build, and tells what
+`icebergr` does not do from what `iceberg-rust` cannot do:
 
 ```{r}
 support <- icebergr_spec_support()

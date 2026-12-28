@@ -260,10 +260,8 @@ icebergr_scan <- function(tbl,
       abort("`select` must be a character vector of column names.")
     }
     select <- text_for_rust(select)
-    # `select = character(0)` used to reach iceberg-rust, which treats an empty
-    # projection as "no projection" and reads every column -- the opposite of
-    # what asking for no columns says. Iceberg cannot express a zero-column
-    # scan, so say so rather than quietly reading all of them.
+    # `select = character(0)` used to read every column, the opposite of what asking
+    # for none says.
     if (!length(select)) {
       abort(c(
         "`select` is empty, so no columns would be read.",
@@ -342,10 +340,8 @@ icebergr_scan <- function(tbl,
       names <- ifelse(nzchar(names(select)), names(select), resolved)
       check_new_names(names)
     }
-    # Resolved to the table's own spelling. `iceberg-rust` looks a projected
-    # column up case-sensitively whatever the scan's `case_sensitive` setting
-    # says, so passing the caller's casing straight through would fail there
-    # after being accepted here.
+    # In the table's own spelling, which the scan looks for: it is planned
+    # case-sensitively whatever `case_sensitive` says.
     select <- resolved
   }
 

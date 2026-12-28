@@ -12,6 +12,7 @@ appended <- function(data, rows = 1L, version = 2, ...) {
 }
 
 test_that("rows come back in the order in which they were appended", {
+  skip_on_cran()
   data <- data.frame(id = 1:40, side = rep(c("b", "a"), 20))
   for (version in 1:3) {
     tbl <- appended(data, version = version)

@@ -126,6 +126,7 @@ test_that("a filter is written as code with every value that it can have", {
 })
 
 test_that("each condition is written as code that says the same", {
+  skip_on_cran()
   catalog <- local_directory_catalog()
   data <- tibble::tibble(
     id = 1:4, flag = c(TRUE, FALSE, NA, TRUE), x = c(1, NaN, NA, Inf), `two words` = c("ab", "b", NA, "a"),
@@ -307,4 +308,14 @@ test_that("a citation says how far it has got", {
   withr::local_options(icebergr.progress = TRUE)
   local_mocked_bindings(progress_after = 0, progress_every = 0)
   expect_match(paste(utils::capture.output(icebergr_cite(tbl), type = "message"), collapse = ""), "read [01] of 1 file")
+})
+
+test_that("a number in the code of a citation is the same one when the code runs", {
+  withr::local_seed(20261228)
+  x <- c(
+    0.5, 0.1 + 0.2, 1 / 3, 1e-7, 2^56 + 16, 2^-1074, .Machine$double.xmax, -Inf,
+    stats::rnorm(200) * 10^stats::runif(200, -30, 30)
+  )
+  read <- vapply(number_code(x), function(code) eval(parse(text = code)), 0)
+  expect_identical(unname(read), x)
 })

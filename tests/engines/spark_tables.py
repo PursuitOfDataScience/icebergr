@@ -171,6 +171,16 @@ for version in [1, 2]:
     sql(f"ALTER TABLE {name} ADD COLUMN g INT")
     sql(f"INSERT INTO {name} VALUES (3, 3)")
 
+# By a field of a struct, which icebergr does not make itself.
+sql(
+    "CREATE TABLE h.db.inside (id INT, s STRUCT<a: INT, b: STRING>) USING iceberg "
+    "PARTITIONED BY (s.a, truncate(1, s.b))"
+)
+sql(
+    "INSERT INTO h.db.inside VALUES (1, named_struct('a', 1, 'b', 'xa')), "
+    "(2, named_struct('a', 2, 'b', 'y')), (3, NULL), (4, named_struct('a', NULL, 'b', 'xb'))"
+)
+
 # --- names that Avro cannot hold, as partition columns ----------------------------
 for name, column in [("dash", "event-type"), ("dot", "event.type"), ("digit", "9col"), ("accent", "été")]:
     sql(f"CREATE TABLE h.db.{name} (id INT, `{column}` STRING) USING iceberg PARTITIONED BY (`{column}`)")

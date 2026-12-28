@@ -84,9 +84,8 @@ element_name <- function(e, env, call) {
 #' A symbol, a `.data` pronoun, or a field inside a struct column: `place$lat`.
 #'
 #' Returns the column's spelling *as the table has it*, which is what makes
-#' `case_sensitive = FALSE` work: `iceberg-rust` binds the snapshot-level
-#' predicate case-sensitively regardless of the scan's own setting, so a
-#' differently-cased name has to be resolved here rather than left to it.
+#' `case_sensitive = FALSE` work: the scan itself always looks for exact names, and a
+#' name that is written as the table has it goes before one that differs in case.
 #'
 #' `{{ col }}` arrives as a quosure inside the expression, and what it names was written
 #' where the quosure was made.
@@ -874,12 +873,10 @@ json_string <- function(x) {
 }
 
 #' Numbers, to the last digit that tells one from its neighbours
+#'
+#' In Rust, because `sprintf("%.17g")` gets the last digits wrong on Windows for ARM.
 #' @noRd
-json_number <- function(x) {
-  # Unlike format(), it writes each number by itself, and the decimal point as one whatever
-  # `options(OutDec)` says of numbers that are for people.
-  sprintf("%.17g", as.numeric(x))
-}
+json_number <- function(x) rs_number_text(as.numeric(x))
 
 #' A value to compare with, as JSON
 #' @noRd

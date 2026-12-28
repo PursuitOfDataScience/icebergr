@@ -7,12 +7,12 @@
 # the single source of truth.
 #
 # This is the *only* version gate: src/Makevars{,.win} pass
-# --ignore-rust-version to cargo, because four crates in the tree declare
-# rust-version = "1.94" under iceberg-rust's rolling-MSRV policy without needing
-# it, and cargo would otherwise refuse to build on the 1.91 and 1.92 toolchains
-# CRAN's oldest macOS and Windows builders carry. So the floor in DESCRIPTION
-# has to be a version the package has really been checked against, not an
-# aspiration.
+# --ignore-rust-version to cargo, because iceberg-rust declares
+# rust-version = "1.95" under its rolling-MSRV policy, and `fastnum` 1.94,
+# without needing it, and cargo would otherwise refuse to build on the 1.91 and
+# 1.92 toolchains CRAN's oldest macOS and Windows builders carry. So the floor
+# in DESCRIPTION has to be a version the package has really been checked
+# against, not an aspiration.
 
 desc <- read.dcf("DESCRIPTION")
 

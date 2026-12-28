@@ -316,12 +316,12 @@ test_that("a number is written to its last digit", {
   number <- function(x) sub('.*"value":(.*)}$', "\\1", filter_to_json(list(op = "eq", col = "x", value = x)))
   # As text, because as.numeric() rounds the last digit wrongly where R has no long double.
   expect_equal(number(0.1 + 0.2), "0.30000000000000004")
-  expect_equal(number(1 / 3), "0.33333333333333331")
-  expect_equal(number(1e-7), "9.9999999999999995e-08")
-  expect_equal(number(1e22), "1e+22")
+  expect_equal(number(1 / 3), "0.3333333333333333")
+  expect_equal(number(1e-7), "1e-7")
+  expect_equal(number(1e22), "1e22")
   expect_equal(number(2^56 + 16), "72057594037927952")
-  expect_equal(number(2^-1074), "4.9406564584124654e-324")
-  expect_equal(number(.Machine$double.xmax), "1.7976931348623157e+308")
+  expect_equal(number(2^-1074), "5e-324")
+  expect_equal(number(.Machine$double.xmax), "1.7976931348623157e308")
 })
 
 test_that("dates and times are counts since 1970, whatever the zone", {

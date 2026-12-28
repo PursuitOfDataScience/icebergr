@@ -1,11 +1,9 @@
 # `case_sensitive` has to be honoured in R, not delegated.
 #
-# iceberg-rust looks a projected column up case-sensitively whatever a scan's
-# `case_sensitive` setting says, and its case-insensitive predicate binding
-# keys on the lowercased name, so of `id` and `ID` one simply overwrites the
-# other. So a differently-cased name is resolved to the table's own spelling
-# here, before anything reaches Rust, and the scan is then planned
-# case-sensitively.
+# iceberg-rust takes two names that differ only in case for one: up to 0.11 the later
+# of `id` and `ID` won, and after it either is refused, also when it is written as the
+# table has it. So a differently-cased name is resolved to the table's own spelling
+# here, before anything reaches Rust, and the scan is then planned case-sensitively.
 
 mixed_case_table <- function(env = parent.frame()) {
   catalog <- local_namespace(env = env)
@@ -86,8 +84,7 @@ test_that("the translator matches column names exactly by default", {
 test_that("the translator resolves a differently-cased name when asked", {
   columns <- c("id", "amount")
 
-  # Resolved to the table's spelling, not the caller's: that is what
-  # iceberg-rust will bind against.
+  # Resolved to the table's spelling, not the caller's: that is what the scan looks for.
   expect_equal(
     translate_filter(quote(ID == 1L), columns, parent.frame(), case_sensitive = FALSE),
     list(op = "eq", col = "id", value = 1L)
@@ -173,8 +170,8 @@ test_that("an empty case-sensitive scan reports the selected columns too", {
 
 test_that("a case-insensitive filter binds to the column it names, in either order", {
   # The two columns have different types, so binding to the wrong one fails
-  # rather than quietly reading the other's values. iceberg-rust re-bound each
-  # predicate through its own case-insensitive index, in which the later of
+  # rather than quietly reading the other's values. iceberg-rust 0.11 bound each
+  # predicate again through its own case-insensitive index, in which the later of
   # `id` and `ID` won, so in each column order one of these failed with "Can't
   # convert datum".
   catalog <- local_namespace()

@@ -577,7 +577,7 @@ reserved_summary_keys <- c(
   "added-data-files", "added-delete-files", "added-equality-delete-files",
   "added-equality-deletes", "added-files-size", "added-position-delete-files",
   "added-position-deletes", "added-records", "changed-partition-count",
-  "deleted-data-files", "deleted-records", "removed-delete-files",
+  "deleted-data-files", "deleted-records", "iceberg-version", "removed-delete-files",
   "removed-equality-delete-files", "removed-equality-deletes",
   "removed-files-size", "removed-position-delete-files",
   "removed-position-deletes", "total-data-files", "total-delete-files",
@@ -885,7 +885,8 @@ note_row_names <- function(data) {
 #' The installed version of this package, as a string
 #' @noRd
 package_version_string <- function() {
-  getNamespaceVersion("icebergr")[["version"]]
+  # It has a name before R 4.7.
+  unname(getNamespaceVersion("icebergr"))
 }
 
 #' Write rows to a table, creating it if there is none

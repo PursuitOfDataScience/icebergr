@@ -162,13 +162,7 @@ partitioned_table <- function(warehouse, table, fields) {
 
 # Give a table a set of table properties, and hand back a handle.
 #
-# icebergr cannot write these -- that needs an update_properties transaction,
-# which is out of scope and documented as such -- so a table that has any can
-# only be met by registering one whose metadata already carries them, the way
-# another engine would leave it. Written by hand for the same reason
-# partitioned_table() is, and worth having because otherwise every table these
-# tests can build has an empty property map: iceberg-rust's TableCreation starts
-# with one and icebergr never sets it.
+# Written into the metadata by hand, the way another engine would leave them.
 #
 # The key is *inserted* rather than rewritten. iceberg-rust omits "properties"
 # from the JSON entirely when the map is empty, so there is nothing to rewrite;
@@ -203,9 +197,8 @@ with_properties <- function(warehouse, table, properties) {
 # Make a new schema current by hand, for what icebergr_update_schema() cannot make, and
 # hand back a handle.
 #
-# icebergr has no schema evolution of its own, yet two behaviours can only be
-# seen on a table that has had some: a schema changed with no write since, so
-# that the current snapshot still names the old one, and a column that older
+# Two behaviours can only be seen on such a table: a schema changed with no write
+# since, so that the current snapshot still names the old one, and a column that older
 # data files predate. `fields` is the JSON of the new schema's field list,
 # keeping the field id of every column that persists, and `last_column_id` is
 # the highest id now in use. The snapshot is left alone, as ALTER TABLE leaves
@@ -456,7 +449,7 @@ in_processes <- function(n, code, args = character(), timeout = 120, env = chara
   writeLines(c(
     "a <- commandArgs(TRUE)",
     "dir <- a[[1]]; n <- as.integer(a[[2]]); w <- as.integer(a[[3]]); a <- a[-(1:3)]",
-    "library(icebergr)",
+    sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")), "library(icebergr)",
     "invisible(file.create(file.path(dir, paste0('ready', w))))",
     "while (length(list.files(dir, '^ready')) < n) Sys.sleep(0.01)",
     "tryCatch({", code, "}, error = function(e) cat('ERROR:', conditionMessage(e), '\n'))",

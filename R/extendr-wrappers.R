@@ -276,6 +276,8 @@ rs_table_add_files <- function(tbl, files, settings) {
 
 rs_same_table <- function(tbl) rust(.Call(wrap__rs_same_table, tbl))
 
+rs_number_text <- function(x) rust(.Call(wrap__rs_number_text, x))
+
 rs_undo_create <- function(tbl) rust(.Call(wrap__rs_undo_create, tbl))
 
 # Returned as it is, for `read_batches()` to look at.

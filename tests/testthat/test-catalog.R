@@ -341,9 +341,8 @@ test_that("a spec v1 table reads, filters and appends", {
     id = integer(), label = character()
   ))
 
-  # The feature matrix claims v1 tables are supported, and every table these
-  # tests build is v2 -- iceberg-rust defaults to it and icebergr does not expose
-  # the choice. So the one v1 table here is made by hand.
+  # A version 1 table as another program would leave it: icebergr's own are made with
+  # `format_version = 1`, in other tests.
   files <- list.files(warehouse,
     pattern = "metadata\\.json$",
     recursive = TRUE, full.names = TRUE
@@ -380,10 +379,8 @@ test_that("a table with no properties reports zero rows, with the right columns"
   expect_named(props, c("name", "value"))
   expect_type(props$name, "character")
   expect_type(props$value, "character")
-  # Stated outright, because every table icebergr can create has none:
-  # iceberg-rust's TableCreation carries an empty property map and icebergr does
-  # not expose it. That is why the ordering claim needs the fixture below --
-  # asserting sort(props$name) here compared character(0) to character(0).
+  # A table that was made without properties has none, so the order of them needs the
+  # table below.
   expect_equal(nrow(props), 0L)
   expect_error(icebergr_properties("not a table"), "icebergr_table")
 })

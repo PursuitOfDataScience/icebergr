@@ -108,6 +108,7 @@ test_that("_partition and _spec_id can be selected", {
 awkward_names <- c("Petal.Width", "event type", "event-type", "\u00e9v\u00e9nement", "9col")
 
 test_that("a column whose name Avro cannot hold can be partitioned by, with every transform", {
+  skip_on_cran()
   catalog <- local_directory_catalog()
   icebergr_create_namespace(catalog, "db")
   values <- list(
@@ -228,6 +229,7 @@ test_that("a column can be named as it is in partition_by and sort_by", {
 })
 
 test_that("filters on times before 1970 agree with R, whatever the partitioning", {
+  skip_on_cran()
   catalog <- local_directory_catalog()
   icebergr_create_namespace(catalog, "db")
   # In microseconds: the first and last moments of days and hours around 1970, with

@@ -14,7 +14,7 @@ feature_matrix <- function() {
     "Row group pruning", TRUE, NA_character_,
     "Metadata columns", TRUE, "_file, _pos, _spec_id and _partition can be selected, and the numbers of rows in format version 3",
     "Snapshot time travel", TRUE, NA_character_,
-    "Timestamp time travel", TRUE, "Resolved in R against snapshot history; iceberg-rust takes only snapshot ids",
+    "Timestamp time travel", TRUE, "icebergr_scan(as_of =) reads the snapshot that was the current one at that time, by the table's history",
     "Branch and tag reads", TRUE, "icebergr_scan(ref =) and icebergr_refs()",
     "Manage branches and tags", TRUE, "icebergr_create_tag(), icebergr_create_branch() and icebergr_drop_ref()",
     "Rollback", TRUE, "icebergr_rollback() makes an earlier snapshot the current one and deletes nothing, so it can be undone",
