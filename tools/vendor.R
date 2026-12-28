@@ -541,12 +541,21 @@ message("Creating ", archive)
 # As root's files, and not as this user's. A container without real root rights knows only
 # some of the numbers that users have, and tar, which there takes itself for root, failed to
 # give the files to one that it did not know.
+#
+# And in the order of their names, all with one date and the same rights, so that the archive
+# is the same wherever it is made. A disk that lists its files in an order of its own, as
+# those of GitHub's runners do, made it 240 KB larger, because the versions of a crate were
+# far apart.
 gnu_tar <- any(grepl("GNU tar", suppressWarnings(system2("tar", "--version", stdout = TRUE))))
-owner <- if (gnu_tar) c("--owner=0", "--group=0", "--numeric-owner") else c("--uid", "0", "--gid", "0")
+alike <- if (gnu_tar) {
+  c("--owner=0", "--group=0", "--numeric-owner", "--sort=name", "--mtime=@946684800", "--mode=u=rwX,go=rX")
+} else {
+  c("--uid", "0", "--gid", "0")
+}
 tarball <- tempfile(fileext = ".tar")
 status <- system2(
   "tar",
-  c("-cf", shQuote(tarball), owner, "-C", shQuote(file.path("src", "rust")), "vendor")
+  c("-cf", shQuote(tarball), alike, "-C", shQuote(file.path("src", "rust")), "vendor")
 )
 if (status != 0L) {
   unlink(tarball)
@@ -624,9 +633,9 @@ message(sprintf(
 ))
 if (abs(delta) > 200000) {
   message(
-    "NOTE: that is a real change rather than xz/tar version noise, which moves\n",
-    "this by about 13 KB. Check the per-crate sizes above for a subtree that\n",
-    "arrived or left, and say which in cran-comments.md."
+    "NOTE: that is a real change. The same crates give the same archive, give or\n",
+    "take a few KB if xz is another version. Check the per-crate sizes above for a\n",
+    "subtree that arrived or left, and say which in cran-comments.md."
   )
 }
 

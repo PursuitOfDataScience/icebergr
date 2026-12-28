@@ -27,8 +27,8 @@ in Suggests, and each use of them is conditional.
 
 ### Size
 
-The tarball is 14,086,648 bytes, against 12,052,023 for 0.3.0: 2.0 MB more, of which 1.5 MB
-are the vendored Rust sources and 0.5 MB the code, tests and documentation of the package.
+The tarball is 14.1 MB, against 12.1 MB for 0.3.0. Of the 2.0 MB more, 1.5 MB are the vendored
+Rust sources and 0.5 MB the code, tests and documentation of the package.
 
 It is above CRAN's limit of 10 MB, as every release was, so I ask for the increased limit
 again. The reason is the one that was accepted at 0.1.0: `src/rust/vendor.tar.xz` holds the
@@ -76,6 +76,8 @@ with it, where it was 30 MB.
   verifies that the archive was used.)
 - GitHub Actions: rustc 1.88.0, the version that `SystemRequirements` names, compiles
   every crate.
+- Local and GitHub Actions: Alpine Linux 3.24, whose C library is musl, from the vendored
+  sources and with the whole test suite.
 - Apache Spark, PyIceberg and DuckDB read what the package writes, and the package reads
   what they write, among these several thousand tables made at random.
 

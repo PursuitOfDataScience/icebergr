@@ -229,12 +229,9 @@ jobs:
       - name: Guard vendored size against growth
         run: |
           set -euo pipefail
-          # The archive this job re-derives is not byte-identical to the one
-          # that shipped in 0.1.0: same Cargo.lock, same stages, ~13 KB apart,
-          # because xz and tar on the runner are not the versions that built
-          # the released archive. So BASELINE is the *re-derived* figure, and a
-          # delta of a few tens of KB is toolchain noise rather than growth.
-          # Real growth is a crate arriving or leaving, which moves this by
+          # Since 0.4.0 tools/vendor.R makes the same tar file on every machine, so
+          # only another xz can move this without a change of the crates, and by a
+          # few KB. Real growth is a crate arriving or leaving, which moves it by
           # hundreds of KB at least.
           # The ceiling was raised for 0.4.0, deliberately. iceberg-rust's main reads
           # Avro data files and geospatial types and has its own HTTP and TLS stack in
@@ -369,8 +366,7 @@ jobs:
         run: |
           set -euo pipefail
           # RELEASED is the tarball CRAN actually accepted, which is the
-          # comparison worth making. Note ~13 KB of the delta is the vendored
-          # archive being re-derived rather than reused -- see the vendor job.
+          # comparison worth making.
           # The ceiling was raised for 0.4.0, deliberately, and nearly all of it is
           # the vendored archive: see the vendor job.
           RELEASED=12052023   # 0.3.0, the tarball CRAN accepted
@@ -535,10 +531,13 @@ jobs:
         with:
           targets: ${{ runner.os == 'Windows' && 'x86_64-pc-windows-gnu' || '' }}
 
+      # With a cache of its own, since that of the other jobs has the suggested packages,
+      # and a step below needs them to be absent.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::roxygen2
           dependencies: '"hard"'
+          cache-version: hard
 
       - name: Generate documentation
         run: roxygen2::roxygenise(load_code = "source")
@@ -847,6 +846,51 @@ jobs:
         shell: Rscript {0}
         env:
           LC_ALL: C
+
+  # CRAN installs every package on Alpine Linux too, where the C library is musl and tar
+  # is BusyBox's, and shows the result apart from its other checks. 0.1.0 failed there
+  # and nowhere else, because that tar could not unpack the archive. So this installs from
+  # the archive, as CRAN does it, and with the compiler that Alpine has.
+  alpine:
+    runs-on: ubuntu-latest
+    needs: vendor
+    if: inputs.rust_only != true
+    name: Alpine Linux
+    timeout-minutes: 90
+    container: alpine:3.24
+
+    steps:
+      - name: Install R, Rust and what testthat needs
+        run: apk add --no-cache bash R R-dev g++ rust cargo linux-headers libuv-dev
+
+      - uses: actions/checkout@v7
+
+      - name: Download the vendored archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vendored-crates
+          path: .
+
+      - name: Install the packages
+        run: |
+          packages <- c("nanoarrow", "tibble", "bit64", "blob", "dplyr", "hms", "testthat", "webfakes", "withr")
+          install.packages(packages, repos = "https://cloud.r-project.org", Ncpus = 4L, quiet = TRUE)
+          stopifnot(packages %in% rownames(installed.packages()))
+        shell: Rscript {0}
+
+      - name: Install icebergr from the archive
+        run: |
+          set -o pipefail
+          R CMD INSTALL --clean . 2>&1 | tee install.log
+          grep 'Building for CRAN' install.log
+          if grep -E 'Updating|Downloading|Downloaded' install.log; then exit 1; fi
+        shell: bash
+
+      - name: Test
+        run: testthat::test_dir("tests/testthat", package = "icebergr", load_package = "installed")
+        shell: Rscript {0}
+        env:
+          NOT_CRAN: 'true'
 
   # The filter translator and argument checking are pure R. Running them without
   # a Rust build gives a fast signal, and proves the "Rust artefacts missing"

@@ -161,9 +161,11 @@ test_that("each condition is written as code that says the same", {
 
 test_that("code is the same in a locale without letters, and in one that has some", {
   schema <- list(name = c("\u00e9t\u00e9", "a b"), inside = list(parent = character(), name = character()))
-  # Not every computer has a Latin-1 locale, and its name differs.
+  # Not every computer has a Latin-1 locale, and its name differs. Alpine takes any name for UTF-8.
   is_there <- function(locale) {
-    withr::with_locale(c(LC_CTYPE = "C"), nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", locale))))
+    withr::with_locale(c(LC_CTYPE = "C"), {
+      nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", locale))) && !l10n_info()[["UTF-8"]]
+    })
   }
   for (locale in Filter(is_there, c("C", "en_US.ISO8859-1", "en_US.iso88591"))) {
     withr::with_locale(c(LC_CTYPE = locale), {
