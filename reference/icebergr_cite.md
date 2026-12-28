@@ -129,15 +129,15 @@ cited <- icebergr_cite(large,
 )
 cited
 #> Smith A (2026). “Events with a large amount.” Apache Iceberg table.
-#> Snapshot 5097726772456444880 of 2026-12-28 17:45:47 UTC, 20 rows,
+#> Snapshot 921090713115343313 of 2026-12-28 19:11:20 UTC, 20 rows,
 #> checksum icebergr-1:e463aea504152dbb8516a14e9720ad04.
 cat(cited$code)
-#> icebergr_catalog("memory", warehouse = "/tmp/Rtmppey2mL/icebergr-warehouse2bd156337a93") |>
+#> icebergr_catalog("memory", warehouse = "/tmp/RtmpY7ssiZ/icebergr-warehouse2cd76069b1ca") |>
 #>   icebergr_table("db.events") |>
 #>   icebergr_scan(
 #>     filter = amount > 900,
 #>     select = c("id", "amount"),
-#>     snapshot_id = "5097726772456444880"
+#>     snapshot_id = "921090713115343313"
 #>   ) |>
 #>   icebergr_collect()
 

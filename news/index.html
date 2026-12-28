@@ -47,7 +47,7 @@
 <p>Rows can now be deleted, updated and replaced, on branches as well, and a table can be compacted, repartitioned and upgraded to format version 3. Reading is several times faster, and what other engines write reads as they mean it. <strong>Please update if you write tables with 0.3.0 or earlier.</strong> The first section says why.</p>
 <p>Built on the development branch of <code>iceberg-rust</code>, 327 commits after 0.11.0, with the small patches that are listed in <code>DEVELOPMENT.md</code>.</p>
 <div class="section level3">
-<h3 id="tables-that-and-earlier-could-destroy-development-version">Tables that 0.3.0 and earlier could destroy<a class="anchor" aria-label="anchor" href="#tables-that-and-earlier-could-destroy-development-version"></a></h3>
+<h3 id="tables-that-earlier-releases-could-destroy-development-version">Tables that earlier releases could destroy<a class="anchor" aria-label="anchor" href="#tables-that-earlier-releases-could-destroy-development-version"></a></h3>
 <p>Each of these left a table that nobody could read, or lost a part of it, and some of them reported success. <strong><code>icebergr_check(tbl)</code> says whether a table was hit</strong>, and its help page what to do then.</p>
 <ul><li>
 <strong>Partitioning by a column whose name has a dot in it.</strong> <code>icebergr_write(catalog, "db.iris", iris, partition_by = "Petal.Width")</code> reported success, and every later read and append failed with “Invalid field name”. So it did with a space, a hyphen, an accent or a leading digit, with every transform, and after an append to a table that another engine had partitioned by such a column. The names are now written as Java writes them, and <strong>a table that 0.3.0 left unreadable opens again</strong>, with every row.</li>
@@ -93,6 +93,8 @@
 <li>In a vector each element is one level of a name: <code>c("a.b", "c")</code> is the table <code>c</code> in the namespace <code>a.b</code>, and was <code>c</code> in <code>b</code> in <code>a</code>.</li>
 <li>
 <strong>A <code>uri</code> with a user name or password in it is refused</strong>, and so is any other address among the properties. It was saved with the catalog by <code><a href="https://rdrr.io/r/base/readRDS.html" class="external-link">saveRDS()</a></code> and shown by <code><a href="https://rdrr.io/r/utils/str.html" class="external-link">str()</a></code>. Use <code>ICEBERGR_REST_CREDENTIAL</code>, or <code>header.Authorization</code> for HTTP basic authentication.</li>
+<li>
+<code>iceberg-version</code> is one of the names that <code>icebergr_append(properties = )</code> refuses, since Iceberg writes it into a snapshot itself now.</li>
 <li>
 <strong><code>names(tbl)</code>, <code>length(tbl)</code> and <code>tbl$name</code> are about a table’s columns</strong>, and those of a scan. They used to be about the parts that icebergr keeps in a handle. <code>tbl$amount</code> reads the column, and a name that is not one is an error, where it was <code>NULL</code>.</li>
 <li>
@@ -313,6 +315,8 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <code><a href="../reference/icebergr_scan_batches.html">icebergr_scan_batches()</a></code> and <code><a href="../reference/icebergr_count.html">icebergr_count()</a></code> keep only a few batches in memory. R does not know how large a batch is, and could keep hundreds that it no longer used.</li>
 <li>A handle that cannot be opened again gives the reason.</li>
+<li>
+<code><a href="../reference/icebergr_partitions.html">icebergr_partitions()</a></code> and <code><a href="../reference/icebergr_sort_order.html">icebergr_sort_order()</a></code> name a field inside a struct column in full, as <code>s.a</code>. It was <code>a</code>, which may be another column.</li>
 <li>An error in creating the table for <code><a href="../reference/icebergr_write.html">icebergr_write()</a></code> no longer prints the function and all of the data.</li>
 <li>HTTPS on a machine without root certificates, such as a small container, is an error that says how to get them. It was a Rust panic with S3.</li>
 <li>The package can be installed by <code>root</code> in a container without real root rights, as Podman and Apptainer run them. Unpacking the sources of the crates failed there.</li>
@@ -322,6 +326,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <code>partition_by</code> and <code>sort_by</code> take a column’s name as it is, so one that is not valid R, such as <code>"event-type"</code>, no longer needs backticks.</li>
 <li>On Windows, a row whose partition value has a <code>*</code> in it or ends in two dots can be written. Windows has no directory of such a name.</li>
+<li>icebergr can be installed from source on Windows for ARM.</li>
 <li>On Windows, icebergr loads again when it is built with Rust 1.101 and Rtools45. Loading it ended in “A dynamic link library (DLL) initialization routine failed”, because Rtools’ linker has Windows move the offsets by which that release of Rust finds its thread-local variables.</li>
 </ul></div>
 </div>

@@ -1,13 +1,13 @@
 # icebergr for R: pre-implementation feasibility report
 
-> **Status at 0.3.0 (2026-12).** This document records the original
+> **Status at 0.4.0 (2027-01).** This document records the original
 > feasibility study and the 0.1.0 to 0.2.0 packaging work, at
-> `iceberg-rust` 0.10. icebergr 0.3.0 pins `iceberg-rust` 0.11.0 (MSRV
-> declared 1.95; every dependency checked on rustc 1.88 and 1.91), and
-> implements several items listed below as gaps: partitioned appends,
-> snapshot expiry, table properties, schema evolution (add and drop) and
-> a filesystem catalog (`directory`). Overwrite, row-level deletes and
-> compaction remain upstream gaps in 0.11.
+> `iceberg-rust` 0.10. icebergr 0.4.0 is built on a fork of
+> `iceberg-rust`’s `main` after 0.11.0, which `DEVELOPMENT.md`
+> describes, still for rustc 1.88. What is listed below as a gap is
+> there by now: partitioned appends, overwrites, row-level deletes,
+> upserts, compaction, snapshot expiry, table properties, changes of
+> columns and partitioning, and a filesystem catalog (`directory`).
 
 **Date:** 2026-08-06 **Author:** Youzhi Yu **Status:** CRAN remains the
 target. Two quantitative obstacles identified (vendored size, MSRV) with

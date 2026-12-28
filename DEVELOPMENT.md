@@ -202,6 +202,12 @@ Iceberg write them, for `test-add-files.R`.
 `tests/engines/parquet_files.py` made them, and the `engines` job runs
 it again with the pyarrow and the DuckDB of the day.
 
+CRAN asks for checks that take little time, and for no more than two
+processes at once. `skip_on_cran()` is therefore the first line of a
+test that tries every combination or random ones, or that starts several
+processes. What is left takes about a minute, and still goes through
+every feature. `NOT_CRAN=false` runs the tests as CRAN does.
+
 The servers in `tests/faults` listen on the loopback interface, and each
 explains itself in its first lines. The three C files there are
 preloaded in front of the C library: one loses the answer of `link()` as
@@ -608,10 +614,9 @@ Fill in the “Test environments” and “R CMD check results” sections of
 
 - **The scan is planned case-sensitively, always.**
   `case_sensitive = FALSE` is honoured by resolving every name to the
-  table’s spelling first, in R and in `predicate::reference`. Passing it
-  on to `iceberg-rust` made it bind the predicate again through its own
-  case-insensitive index, which keeps one of `id` and `ID` and loses the
-  other.
+  table’s spelling first, in R and in `predicate::reference`. Passed on
+  to `iceberg-rust`, it has each name looked up again without regard to
+  case, which refuses both `id` and `ID` where a table has the two.
 
 - **A read of the table as it is, or of a branch, uses the table’s
   current schema. A read of a snapshot, a tag or a time uses the one

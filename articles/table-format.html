@@ -178,10 +178,10 @@ spec come from the table metadata:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_snapshots.html">icebergr_snapshots</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"snapshot_id"</span>, <span class="st">"operation"</span>, <span class="st">"added_records"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 3</span></span></span>
-<span><span class="co">#&gt;   snapshot_id        operation added_records</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>              <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 786000573985971399 append              200</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 225105239644347427 append              200</span></span></code></pre></div>
+<span><span class="co">#&gt;   snapshot_id         operation added_records</span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>               <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>             <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1463412465437485020 append              200</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span> 1124131663253141385 append              200</span></span></code></pre></div>
 <p>And the manifests are what makes a scan plan possible without opening
 any data file, since <code><a href="../reference/icebergr_scan_plan.html">icebergr_scan_plan()</a></code> reads bounds out
 of the manifest rather than out of Parquet:</p>
@@ -258,11 +258,10 @@ metadata as a first-class input for the same reason.</p>
 <div class="section level3">
 <h3 id="what-this-package-does-not-do">What this package does not do<a class="anchor" aria-label="anchor" href="#what-this-package-does-not-do"></a>
 </h3>
-<p>Iceberg’s spec is larger than any single client implements, and this
-package is narrower than <code>iceberg-rust</code>.
+<p>Iceberg’s spec is larger than any single client implements.
 <code><a href="../reference/icebergr_spec_support.html">icebergr_spec_support()</a></code> reports the boundary for your own
-build, and distinguishes the two cases, missing here versus missing
-upstream:</p>
+build, and tells what <code>icebergr</code> does not do from what
+<code>iceberg-rust</code> cannot do:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">support</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_spec_support.html">icebergr_spec_support</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="va">features</span> <span class="op">&lt;-</span> <span class="va">support</span><span class="op">$</span><span class="va">features</span></span>

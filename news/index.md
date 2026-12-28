@@ -11,7 +11,7 @@ earlier.** The first section says why.
 Built on the development branch of `iceberg-rust`, 327 commits after
 0.11.0, with the small patches that are listed in `DEVELOPMENT.md`.
 
-### Tables that 0.3.0 and earlier could destroy
+### Tables that earlier releases could destroy
 
 Each of these left a table that nobody could read, or lost a part of it,
 and some of them reported success. **`icebergr_check(tbl)` says whether
@@ -112,6 +112,9 @@ a table was hit**, and its help page what to do then.
   [`str()`](https://rdrr.io/r/utils/str.html). Use
   `ICEBERGR_REST_CREDENTIAL`, or `header.Authorization` for HTTP basic
   authentication.
+- `iceberg-version` is one of the names that
+  `icebergr_append(properties = )` refuses, since Iceberg writes it into
+  a snapshot itself now.
 - **`names(tbl)`, `length(tbl)` and `tbl$name` are about a table’s
   columns**, and those of a scan. They used to be about the parts that
   icebergr keeps in a handle. `tbl$amount` reads the column, and a name
@@ -597,6 +600,11 @@ a table was hit**, and its help page what to do then.
   keep only a few batches in memory. R does not know how large a batch
   is, and could keep hundreds that it no longer used.
 - A handle that cannot be opened again gives the reason.
+- [`icebergr_partitions()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_partitions.md)
+  and
+  [`icebergr_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_sort_order.md)
+  name a field inside a struct column in full, as `s.a`. It was `a`,
+  which may be another column.
 - An error in creating the table for
   [`icebergr_write()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_write.md)
   no longer prints the function and all of the data.
@@ -616,6 +624,7 @@ a table was hit**, and its help page what to do then.
   backticks.
 - On Windows, a row whose partition value has a `*` in it or ends in two
   dots can be written. Windows has no directory of such a name.
+- icebergr can be installed from source on Windows for ARM.
 - On Windows, icebergr loads again when it is built with Rust 1.101 and
   Rtools45. Loading it ended in “A dynamic link library (DLL)
   initialization routine failed”, because Rtools’ linker has Windows

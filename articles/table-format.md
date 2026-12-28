@@ -76,10 +76,10 @@ Its snapshots are the history:
 
 icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
-#>   snapshot_id        operation added_records
-#>   <chr>              <chr>             <dbl>
-#> 1 786000573985971399 append              200
-#> 2 225105239644347427 append              200
+#>   snapshot_id         operation added_records
+#>   <chr>               <chr>             <dbl>
+#> 1 1463412465437485020 append              200
+#> 2 1124131663253141385 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening
@@ -164,11 +164,10 @@ as a first-class input for the same reason.
 
 ### What this package does not do
 
-Iceberg’s spec is larger than any single client implements, and this
-package is narrower than `iceberg-rust`.
+Iceberg’s spec is larger than any single client implements.
 [`icebergr_spec_support()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_spec_support.md)
-reports the boundary for your own build, and distinguishes the two
-cases, missing here versus missing upstream:
+reports the boundary for your own build, and tells what `icebergr` does
+not do from what `iceberg-rust` cannot do:
 
 ``` r
 
