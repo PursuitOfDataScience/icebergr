@@ -160,5 +160,5 @@ icebergr_files(tbl)$record_count
 
 # The six files from before go with their snapshots.
 tbl <- icebergr_expire_snapshots(tbl, older_than = Sys.time(), delete_files = TRUE)
-#> Expired 6 snapshots and deleted 18 files (33.1 kB) that only they needed.
+#> Expired 6 snapshots and deleted 18 files (33.0 kB) that only they needed.
 ```

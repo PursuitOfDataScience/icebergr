@@ -45,7 +45,7 @@ icebergr_table_exists(catalog, "db.events")
 icebergr_create_table(catalog, "db.events", data.frame(id = integer()))
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmpX4DOjR/warehouse2a0919fa1f53/db/events
+#>   location: /tmp/RtmpD820Ln/warehouse2ab05b4e68f2/db/events
 #>   format:   v2
 #>   snapshot: <none>
 #>   rows:     0

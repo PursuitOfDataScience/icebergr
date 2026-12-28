@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2ec920b913f7/db/events
+#>   location: <tempdir>/icebergr-warehouse2f6d15e5134d/db/events
 #>   format:   v2
-#>   snapshot: 6167443627364390159 (append, 2026-12-28 04:05:54 UTC)
+#>   snapshot: 8918949138320019545 (append, 2026-12-28 06:34:20 UTC)
 #>   rows:     400 in 2 files
 #>   columns:  5
 #>     id <int>
@@ -256,8 +256,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 4652430286554583554 append              200           200
-#> 2 6167443627364390159 append              200           400
+#> 1 2405691763545617221 append              200           200
+#> 2 8918949138320019545 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as

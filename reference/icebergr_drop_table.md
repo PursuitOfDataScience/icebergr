@@ -52,7 +52,7 @@ icebergr_create_namespace(catalog, "db")
 icebergr_create_table(catalog, "db.scratch", data.frame(id = 1:3))
 #> <icebergr_table>
 #>   table:    db.scratch
-#>   location: /tmp/RtmpX4DOjR/warehouse2a091aa19f30/db/scratch
+#>   location: /tmp/RtmpD820Ln/warehouse2ab0448be242/db/scratch
 #>   format:   v2
 #>   snapshot: <none>
 #>   rows:     0
