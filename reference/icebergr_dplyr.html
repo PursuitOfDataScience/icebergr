@@ -65,6 +65,9 @@ left. They only change what is returned, and not the table.</p></li>
 <li><p><code><a href="https://dplyr.tidyverse.org/reference/slice.html" class="external-link">slice_head()</a></code> stops reading once there are enough rows.</p></li>
 </ul><p><code>tbl |&gt; rename(when = recorded_at) |&gt; filter(when &gt; start)</code> finds its files as well as the
 table's own names would.</p>
+<p>Iceberg's metadata columns, which <code><a href="icebergr_scan.html">icebergr_scan()</a></code> lists, are not the table's, so
+<code><a href="https://tidyselect.r-lib.org/reference/everything.html" class="external-link">everything()</a></code> does not bring them. A verb that names one gets it: <code>select(tbl, id, `_file`)</code>,
+or <code>count(tbl, `_file`)</code> for the rows in each file.</p>
     </div>
     <div class="section level2">
     <h2 id="verbs-that-read-what-they-need">Verbs that read what they need<a class="anchor" aria-label="anchor" href="#verbs-that-read-what-they-need"></a></h2>

@@ -218,12 +218,12 @@ put `bit64` in your own `Imports`.
 
 #### `timestamp_ns` loses sub-microsecond precision
 
-A nanosecond timestamp, a format version 3 type, is readable and
-filterable, but a `POSIXct` is a double of *seconds*, so the bottom
-digits cannot be represented. `nanoarrow` warns on every such read: the
-warning triggers on the nanosecond count exceeding $`2^{53}`$, which any
-present-day instant does, so it appears even when nothing was actually
-lost.
+A nanosecond timestamp, a format version 3 type, is written, read and
+filtered like any other, but a `POSIXct` is a double of *seconds*, so
+the bottom digits cannot be represented. `nanoarrow` warns on every such
+read: the warning triggers on the nanosecond count exceeding $`2^{53}`$,
+which any present-day instant does, so it appears even when nothing was
+actually lost. An Arrow stream has every digit, in and out.
 
 #### Snapshot ids are `character`
 
@@ -332,6 +332,79 @@ icebergr_collect(scores)$score[[1]]
 #> 2   art   7.0
 ```
 
+### The types of format version 3
+
+Version 3 of the format has types for what the others cannot say. A
+table takes them if it is made with `format_version = 3`, or after
+`icebergr_upgrade_format(tbl, 3)`.
+
+#### Values of any shape
+
+A `variant` column is for data in which each row looks different, such
+as what an event has to tell. In R it is JSON text, both ways:
+
+``` r
+
+events <- data.frame(id = 1:3, told = c('{"page": "home", "ms": 12}', '[1, 2.5, "x"]', NA))
+events_tbl <- icebergr_write(catalog, "t.events", events,
+  types = c(told = "variant"), format_version = 3
+)
+icebergr_collect(events_tbl)$told
+#> [1] "{\"ms\":12,\"page\":\"home\"}" "[1,2.5,\"x\"]"                
+#> [3] NA
+```
+
+`jsonlite::toJSON(x, auto_unbox = TRUE)` makes such text of a value in
+R, and
+[`jsonlite::fromJSON()`](https://rdrr.io/pkg/jsonlite/man/fromJSON.html)
+a value of the text. In the table it is no text: engines find a field in
+it without reading the rest, and
+[`icebergr_to_duckdb()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_to_duckdb.md)
+hands it to DuckDB as its own `VARIANT`.
+
+A variant can hold more than JSON has words for. A date, a time or bytes
+that another engine wrote arrive as text in quotes, and so do `NaN` and
+infinite numbers. A number that is neither a 64-bit integer nor exactly
+a double is kept to its last digit, up to 38 of them.
+
+#### Places
+
+A `geometry` or `geography` column has points, lines and areas, as
+well-known binary. The type names their coordinates,
+`geometry(OGC:CRS84)` for longitude and latitude if it says nothing
+else. In R such a column is a `blob`, which sf and wk turn into their
+own:
+
+``` r
+
+places <- icebergr_write(catalog, "t.places",
+  tibble::tibble(name = cities$name, place = blob::as_blob(unclass(sf::st_as_binary(cities$geometry)))),
+  types = c(place = "geometry"), format_version = 3
+)
+got <- icebergr_collect(places)
+sf::st_sf(name = got$name, geometry = sf::st_as_sfc(got$place, crs = "OGC:CRS84"))
+wk::wkb(unclass(got$place), crs = "OGC:CRS84")
+```
+
+Iceberg believes what a type says about coordinates, so transform them
+first where yours are others: `sf::st_transform(cities, "OGC:CRS84")`.
+
+#### A column without values
+
+`unknown` is for a column that is known by name only. It is `NA` in
+every row until `types` gives it a type:
+
+``` r
+
+later <- icebergr_write(catalog, "t.later", data.frame(id = 1:2, score = NA),
+  types = c(score = "unknown"), format_version = 3
+)
+later <- icebergr_update_schema(later, types = c(score = "double"))
+later <- icebergr_append(later, data.frame(id = 3L, score = 9.5))
+icebergr_collect(later)$score
+#> [1]  NA  NA 9.5
+```
+
 ### Reading the schema rather than guessing it
 
 [`icebergr_schema()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_schema.md)
@@ -341,11 +414,11 @@ evolution possible in the format:
 ``` r
 
 icebergr_schema(nest_tbl)
-#> # A tibble: 2 × 6
-#>   field_id name  type                             required identifier doc  
-#>      <int> <chr> <chr>                            <lgl>    <lgl>      <chr>
-#> 1        1 id    int                              FALSE    FALSE      NA   
-#> 2        2 geo   struct<lat: double, lon: double> FALSE    FALSE      NA
+#> # A tibble: 2 × 8
+#>   field_id name  type    required identifier doc   initial_default write_default
+#>      <int> <chr> <chr>   <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id    int     FALSE    FALSE      NA    NA              NA           
+#> 2        2 geo   struct… FALSE    FALSE      NA    NA              NA
 ```
 
 Field ids, not names, are what a manifest refers to. That is why Iceberg

@@ -341,6 +341,26 @@
 </tr><tr><td><code>9d1e6e28</code></td>
 <td>The REST client repeats harmless requests while the server is busy, as Java’s does</td>
 <td></td>
+</tr><tr><td><code>a1758034</code></td>
+<td>Makes the function public that fills a column with one value, for defaults</td>
+<td></td>
+</tr><tr><td><code>99d1b671</code></td>
+<td>Reads the manifests of a table with variants, whose bounds are in a form of their own</td>
+<td>#3707</td>
+</tr><tr><td>
+<code>0f34bd8a</code>, <code>e40b1b3b</code>
+</td>
+<td>Writes variants to Parquet</td>
+<td>#3699</td>
+</tr><tr><td><code>35001917</code></td>
+<td>Makes the Parquet schema of a table with variants public, for handing such a table to DuckDB</td>
+<td></td>
+</tr><tr><td><code>1460bef9</code></td>
+<td>A file keeps the numbers of its rows when a commit writes its manifest twice</td>
+<td></td>
+</tr><tr><td><code>7e035cce</code></td>
+<td>Reads a format version 3 table that was a version 1 table once</td>
+<td></td>
 </tr></tbody></table><p><code>src/rust/vendor-config.toml</code> names the same repository and revision, because cargo replaces a git source only by an entry that matches it exactly. <code>tools/vendor.R</code> checks that it does.</p>
 <p><strong>Moving to another revision.</strong> Push it to the fork, put it in <code>Cargo.toml</code> (four times) and <code>vendor-config.toml</code>, run <code>cargo update</code> for the four crates, and set <code>AFTER_RELEASE</code> in <code>build.rs</code> if a release has come out since. <strong>A revision that a CRAN release was built from is tagged <code>icebergr-&lt;version&gt;</code> in the fork and is never removed</strong>, or that release could no longer be built with its optional features.</p>
 <p><strong>When upstream releases what is above</strong>, go back to the release on crates.io: four version numbers in <code>Cargo.toml</code>, and no git entry in <code>vendor-config.toml</code>. <code>tools/config.R</code> then needs only crates.io to answer.</p>

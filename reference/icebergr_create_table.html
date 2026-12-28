@@ -120,7 +120,9 @@ ascending, last for descending): <code>c("day", "desc(amount, nulls = 'first')")
 <dt id="arg-types">types<a class="anchor" aria-label="anchor" href="#arg-types"></a></dt>
 <dd><p>A named character vector of Iceberg types for columns whose type
 R cannot express, overriding what is inferred from <code>data</code>:
-<code>c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")</code>. A field inside a column is named with the column:
+<code>c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]")</code>. <code>variant</code>, <code>geometry</code>,
+<code>geography</code>, <code>unknown</code>, <code>timestamp_ns</code> and <code>timestamptz_ns</code> take <code>format_version = 3</code>. A
+field inside a column is named with the column:
 <code>"place.lat"</code> in a struct, <code>"tags.element"</code> in a list, <code>"scores.key"</code> and
 <code>"scores.value"</code> in a map.</p></dd>
 
@@ -136,8 +138,9 @@ inside them.</p></dd>
 
 
 <dt id="arg-format-version">format_version<a class="anchor" aria-label="anchor" href="#arg-format-version"></a></dt>
-<dd><p>The Iceberg table format version, <code>2</code> (the default) or
-<code>1</code> for older readers.</p></dd>
+<dd><p>The Iceberg table format version: <code>2</code> (the default), <code>1</code> for older
+readers, or <code>3</code> for defaults of columns, more types and rows that keep a number of their
+own. <code><a href="icebergr_upgrade_format.html">icebergr_upgrade_format()</a></code> says more, and upgrades a table later.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -173,12 +176,12 @@ which the package's own tests check against the Iceberg specification.</p>
 <span class="r-in"><span>  properties <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"write.parquet.compression-codec"</span> <span class="op">=</span> <span class="st">"zstd"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 6</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name   type           required identifier doc  </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>          <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id     int            TRUE     FALSE      <span style="color: #BB0000;">NA</span>   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>        2 amount decimal(12, 2) FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>        3 at     timestamptz    FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 8</span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   field_id name   type   required identifier doc   initial_default write_default</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>        </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>        1 id     int    TRUE     FALSE      <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span>              <span style="color: #BB0000;">NA</span>           </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>        2 amount decim… FALSE    FALSE      <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span>              <span style="color: #BB0000;">NA</span>           </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>        3 at     times… FALSE    FALSE      <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span>              <span style="color: #BB0000;">NA</span>           </span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_partitions.html">icebergr_partitions</a></span><span class="op">(</span><span class="va">tbl</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 2 × 7</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   spec_id field_id name      transform source_id source_name is_default</span>

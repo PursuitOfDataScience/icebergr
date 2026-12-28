@@ -289,6 +289,12 @@ comes from, and is written so that it can go as soon as upstream has it.
 | `6181e1c2`, `8b009f77` | A scan can read only the files that given snapshots added, which is how icebergr reads what is new | selects as \#2997 does |
 | `40b3adb8` | Tells a client of the read restrictions that a catalog put on a table |  |
 | `9d1e6e28` | The REST client repeats harmless requests while the server is busy, as Java’s does |  |
+| `a1758034` | Makes the function public that fills a column with one value, for defaults |  |
+| `99d1b671` | Reads the manifests of a table with variants, whose bounds are in a form of their own | \#3707 |
+| `0f34bd8a`, `e40b1b3b` | Writes variants to Parquet | \#3699 |
+| `35001917` | Makes the Parquet schema of a table with variants public, for handing such a table to DuckDB |  |
+| `1460bef9` | A file keeps the numbers of its rows when a commit writes its manifest twice |  |
+| `7e035cce` | Reads a format version 3 table that was a version 1 table once |  |
 
 `src/rust/vendor-config.toml` names the same repository and revision,
 because cargo replaces a git source only by an entry that matches it

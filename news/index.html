@@ -101,6 +101,15 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <strong><code><a href="../reference/icebergr_update_partitions.html">icebergr_update_partitions()</a></code> changes how a table is partitioned</strong> while it is in use. The files that are there stay as they are, and a filter finds them by their old partitions. A printed table says how many files are under which partitioning, and so does <code>icebergr_partitions(tbl, all = TRUE)</code>.</li>
 <li>
+<strong>Tables of format version 3 are created and changed</strong>, with what that version adds. <code>icebergr_create_table(format_version = 3)</code> makes one, and <code>icebergr_upgrade_format(tbl, 3)</code> makes one of a table that is there. Version 2 stays the default, because fewer programs read version 3.
+<ul><li>
+<strong>A column can have a default</strong>: <code>default = list(status = "new")</code> in <code><a href="../reference/icebergr_update_schema.html">icebergr_update_schema()</a></code> is for the rows that are there and for new ones that say nothing. With a default, a new column can be <code>required</code>.</li>
+<li>
+<strong>A row has a number that it keeps</strong> when it is updated or moved to another file. <code>select</code> takes it as <code>_row_id</code>, and as <code>_last_updated_sequence_number</code> the commit that changed the row last.</li>
+<li>
+<strong><code>variant</code> columns</strong> have values of any shape, and are JSON text in R. <strong><code>geometry</code> and <code>geography</code> columns</strong> have places, as well-known binary, which sf and wk read. DuckDB gets them as its own types. A column that has no values yet can be <code>unknown</code>, and gets its type when it is known.</li>
+</ul><code><a href="../articles/types.html">vignette("types")</a></code> has examples.</li>
+<li>
 <strong>A program can read only what is new</strong>: <code>icebergr_scan(tbl, after = seen)</code> reads the rows that were appended after a snapshot, from the files that were added since. If rows were deleted or replaced in the meantime, that is an error of class <code>icebergr_not_incremental</code>, so that nothing is missed.</li>
 <li>
 <strong>R can evaluate what Iceberg cannot</strong>: with <code>unsupported = "local"</code> in <code><a href="../reference/icebergr_scan.html">icebergr_scan()</a></code>, or <code>options(icebergr.unsupported = "local")</code>, a filter such as <code>day == today &amp; a &gt; b</code> skips the files of other days, and R looks at the rows that are left. A message says which part that is. dplyr’s <code><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter()</a></code> follows it.</li>
@@ -142,7 +151,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <code>evolve = TRUE</code> adds the columns and the rows in one commit, so that nobody sees the columns without the rows, and a failed append leaves the columns as they were.</li>
 <li>
-<code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>.</li>
+<code><a href="../reference/icebergr_snapshots.html">icebergr_snapshots()</a></code> has a column <code>deleted_records</code>. A count that a writer left out because it was zero is 0, and no longer <code>NA</code>. <code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> has the columns <code>identifier</code>, <code>initial_default</code> and <code>write_default</code>.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="faster-development-version">Faster<a class="anchor" aria-label="anchor" href="#faster-development-version"></a></h3>
@@ -227,7 +236,7 @@ The snapshots before still have the old rows. If another writer has changed the 
 <li>
 <code><a href="../reference/icebergr_update_namespace.html">icebergr_update_namespace()</a></code> works on a REST catalog.</li>
 <li>A new column cannot have a name that Iceberg keeps for metadata, such as <code>_file</code>, because Spark does not read a table that has one. Selecting such a column from another writer’s table gave the metadata and gives the column now.</li>
-<li>A format version 3 table with an <code>unknown</code>, <code>geometry</code> or <code>geography</code> column did not open. A filter on a <code>decimal</code> column partitioned by <code><a href="https://rdrr.io/r/base/seek.html" class="external-link">truncate()</a></code> failed. <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code> failed on a time with a zone before 1970.</li>
+<li>A format version 3 table did not open if it had an <code>unknown</code>, <code>geometry</code> or <code>geography</code> column, or if it had been a version 1 table once. A filter on a <code>decimal</code> column partitioned by <code><a href="https://rdrr.io/r/base/seek.html" class="external-link">truncate()</a></code> failed. <code><a href="../reference/icebergr_files.html">icebergr_files()</a></code> failed on a time with a zone before 1970.</li>
 <li>On Glue, a table with a <code>POSIXct</code> column could not be created or appended to.</li>
 <li>On a REST catalog, a namespace inside another could be created and then not used, where the server asks for a separator of its own.</li>
 <li>On a REST catalog, dropping a column that was just added failed, and so did going back to an earlier sort order: “Cannot set last added schema”.</li>

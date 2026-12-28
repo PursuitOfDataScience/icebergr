@@ -237,9 +237,13 @@ let <code><a href="icebergr_expire_snapshots.html">icebergr_expire_snapshots()</
 <p><code>select</code> may also name Iceberg's metadata columns, which are not part of the
 table's schema: <code>_file</code> (the data file each row came from), <code>_pos</code> (its
 position in that file), <code>_spec_id</code> (the partition spec it was written
-under) and <code>_partition</code> (its partition values, as a struct). They are
+under) and <code>_partition</code> (its partition values, as a struct). In a table of format version 3
+there are also <code>_row_id</code>, a number that a row keeps for as long as it is in the table, and
+<code>_last_updated_sequence_number</code>, the <code>sequence_number</code> in <code><a href="icebergr_snapshots.html">icebergr_snapshots()</a></code> of the commit
+that last changed it. Before version 3 these two are <code>NA</code>. Metadata columns are
 matched exactly, whatever <code>case_sensitive</code> says, and a table column of the
-same name wins.</p>
+same name wins. dplyr's <code><a href="https://dplyr.tidyverse.org/reference/select.html" class="external-link">select()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/pull.html" class="external-link">pull()</a></code>, <code><a href="https://dplyr.tidyverse.org/reference/count.html" class="external-link">count()</a></code> and <code><a href="https://dplyr.tidyverse.org/reference/distinct.html" class="external-link">distinct()</a></code> take them by their
+names as well.</p>
     </div>
     <div class="section level2">
     <h2 id="column-names-and-time-travel">Column names and time travel<a class="anchor" aria-label="anchor" href="#column-names-and-time-travel"></a></h2>
@@ -316,9 +320,9 @@ at once, <code>NA</code> in every row written before it.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #949494;"># A tibble: 3 × 2</span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      id `_file`                                                                 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                                                                   </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">1</span>     1 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">2</span>     2 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> <span style="color: #BCBCBC;">3</span>     3 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># What Iceberg cannot evaluate, left to R</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="fu">icebergr_scan</span><span class="op">(</span><span class="va">tbl</span>,</span></span>

@@ -31,6 +31,14 @@ What Iceberg can do itself stays lazy, and nothing is read before
 `tbl |> rename(when = recorded_at) |> filter(when > start)` finds its
 files as well as the table's own names would.
 
+Iceberg's metadata columns, which
+[`icebergr_scan()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_scan.md)
+lists, are not the table's, so
+[`everything()`](https://tidyselect.r-lib.org/reference/everything.html)
+does not bring them. A verb that names one gets it:
+`` select(tbl, id, `_file`) ``, or `` count(tbl, `_file`) `` for the
+rows in each file.
+
 ## Verbs that read what they need
 
 [`count()`](https://dplyr.tidyverse.org/reference/count.html),

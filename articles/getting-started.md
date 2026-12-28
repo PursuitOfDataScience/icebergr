@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 200)
 show(tbl)
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: <tempdir>/icebergr-warehouse2f6d15e5134d/db/events
+#>   location: <tempdir>/icebergr-warehouse2f3410d5f4aa/db/events
 #>   format:   v2
-#>   snapshot: 8918949138320019545 (append, 2026-12-28 06:34:20 UTC)
+#>   snapshot: 3094771710173683629 (append, 2026-12-28 08:16:24 UTC)
 #>   rows:     400 in 2 files
 #>   columns:  5
 #>     id <int>
@@ -62,14 +62,14 @@ machine does not resolve on another.
 ``` r
 
 icebergr_schema(tbl)
-#> # A tibble: 5 × 6
-#>   field_id name        type        required identifier doc  
-#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
-#> 1        1 id          int         FALSE    FALSE      NA   
-#> 2        2 event       string      FALSE    FALSE      NA   
-#> 3        3 amount      double      FALSE    FALSE      NA   
-#> 4        4 day         date        FALSE    FALSE      NA   
-#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
+#> # A tibble: 5 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id      int   FALSE    FALSE      NA    NA              NA           
+#> 2        2 event   stri… FALSE    FALSE      NA    NA              NA           
+#> 3        3 amount  doub… FALSE    FALSE      NA    NA              NA           
+#> 4        4 day     date  FALSE    FALSE      NA    NA              NA           
+#> 5        5 record… time… FALSE    FALSE      NA    NA              NA
 ```
 
 `type` is the Iceberg type, not the R type. The mapping to R happens on
@@ -256,8 +256,8 @@ history[, c("snapshot_id", "operation", "added_records", "total_records")]
 #> # A tibble: 2 × 4
 #>   snapshot_id         operation added_records total_records
 #>   <chr>               <chr>             <dbl>         <dbl>
-#> 1 2405691763545617221 append              200           200
-#> 2 8918949138320019545 append              200           400
+#> 1 7877529466519079381 append              200           200
+#> 2 3094771710173683629 append              200           400
 ```
 
 Snapshot ids are **character**, not numeric. Iceberg assigns them as
@@ -291,14 +291,14 @@ will show you what those columns were:
 ``` r
 
 icebergr_schema(tbl, snapshot_id = history$snapshot_id[[1]])
-#> # A tibble: 5 × 6
-#>   field_id name        type        required identifier doc  
-#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
-#> 1        1 id          int         FALSE    FALSE      NA   
-#> 2        2 event       string      FALSE    FALSE      NA   
-#> 3        3 amount      double      FALSE    FALSE      NA   
-#> 4        4 day         date        FALSE    FALSE      NA   
-#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
+#> # A tibble: 5 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id      int   FALSE    FALSE      NA    NA              NA           
+#> 2        2 event   stri… FALSE    FALSE      NA    NA              NA           
+#> 3        3 amount  doub… FALSE    FALSE      NA    NA              NA           
+#> 4        4 day     date  FALSE    FALSE      NA    NA              NA           
+#> 5        5 record… time… FALSE    FALSE      NA    NA              NA
 ```
 
 ### Writing
@@ -409,7 +409,7 @@ runtime, ask:
 
 support <- icebergr_spec_support()
 support$spec_versions
-#> [1] 1 2
+#> [1] 1 2 3
 ```
 
 ``` r

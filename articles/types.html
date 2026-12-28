@@ -297,14 +297,14 @@ so if you handle 64-bit keys, put <code>bit64</code> in your own
 <h4 id="timestamp_ns-loses-sub-microsecond-precision">
 <code>timestamp_ns</code> loses sub-microsecond precision<a class="anchor" aria-label="anchor" href="#timestamp_ns-loses-sub-microsecond-precision"></a>
 </h4>
-<p>A nanosecond timestamp, a format version 3 type, is readable and
-filterable, but a <code>POSIXct</code> is a double of <em>seconds</em>,
-so the bottom digits cannot be represented. <code>nanoarrow</code> warns
-on every such read: the warning triggers on the nanosecond count
-exceeding
+<p>A nanosecond timestamp, a format version 3 type, is written, read and
+filtered like any other, but a <code>POSIXct</code> is a double of
+<em>seconds</em>, so the bottom digits cannot be represented.
+<code>nanoarrow</code> warns on every such read: the warning triggers on
+the nanosecond count exceeding
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mn>2</mn><mn>53</mn></msup><annotation encoding="application/x-tex">2^{53}</annotation></semantics></math>,
 which any present-day instant does, so it appears even when nothing was
-actually lost.</p>
+actually lost. An Arrow stream has every digit, in and out.</p>
 </div>
 <div class="section level4">
 <h4 id="snapshot-ids-are-character">Snapshot ids are <code>character</code><a class="anchor" aria-label="anchor" href="#snapshot-ids-are-character"></a>
@@ -399,17 +399,84 @@ Arrow schema. Keys are never missing:</p>
 <span><span class="co">#&gt; 2   art   7.0</span></span></code></pre></div>
 </div>
 <div class="section level3">
+<h3 id="the-types-of-format-version-3">The types of format version 3<a class="anchor" aria-label="anchor" href="#the-types-of-format-version-3"></a>
+</h3>
+<p>Version 3 of the format has types for what the others cannot say. A
+table takes them if it is made with <code>format_version = 3</code>, or
+after <code>icebergr_upgrade_format(tbl, 3)</code>.</p>
+<div class="section level4">
+<h4 id="values-of-any-shape">Values of any shape<a class="anchor" aria-label="anchor" href="#values-of-any-shape"></a>
+</h4>
+<p>A <code>variant</code> column is for data in which each row looks
+different, such as what an event has to tell. In R it is JSON text, both
+ways:</p>
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">events</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">3</span>, told <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">'{"page": "home", "ms": 12}'</span>, <span class="st">'[1, 2.5, "x"]'</span>, <span class="cn">NA</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">events_tbl</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.events"</span>, <span class="va">events</span>,</span>
+<span>  types <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>told <span class="op">=</span> <span class="st">"variant"</span><span class="op">)</span>, format_version <span class="op">=</span> <span class="fl">3</span></span>
+<span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">events_tbl</span><span class="op">)</span><span class="op">$</span><span class="va">told</span></span>
+<span><span class="co">#&gt; [1] "{\"ms\":12,\"page\":\"home\"}" "[1,2.5,\"x\"]"                </span></span>
+<span><span class="co">#&gt; [3] NA</span></span></code></pre></div>
+<p><code>jsonlite::toJSON(x, auto_unbox = TRUE)</code> makes such text
+of a value in R, and <code><a href="https://rdrr.io/pkg/jsonlite/man/fromJSON.html" class="external-link">jsonlite::fromJSON()</a></code> a value of the
+text. In the table it is no text: engines find a field in it without
+reading the rest, and <code><a href="../reference/icebergr_to_duckdb.html">icebergr_to_duckdb()</a></code> hands it to
+DuckDB as its own <code>VARIANT</code>.</p>
+<p>A variant can hold more than JSON has words for. A date, a time or
+bytes that another engine wrote arrive as text in quotes, and so do
+<code>NaN</code> and infinite numbers. A number that is neither a 64-bit
+integer nor exactly a double is kept to its last digit, up to 38 of
+them.</p>
+</div>
+<div class="section level4">
+<h4 id="places">Places<a class="anchor" aria-label="anchor" href="#places"></a>
+</h4>
+<p>A <code>geometry</code> or <code>geography</code> column has points,
+lines and areas, as well-known binary. The type names their coordinates,
+<code>geometry(OGC:CRS84)</code> for longitude and latitude if it says
+nothing else. In R such a column is a <code>blob</code>, which sf and wk
+turn into their own:</p>
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">places</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.places"</span>,</span>
+<span>  <span class="fu">tibble</span><span class="fu">::</span><span class="fu"><a href="https://tibble.tidyverse.org/reference/tibble.html" class="external-link">tibble</a></span><span class="op">(</span>name <span class="op">=</span> <span class="va">cities</span><span class="op">$</span><span class="va">name</span>, place <span class="op">=</span> <span class="fu">blob</span><span class="fu">::</span><span class="fu"><a href="https://blob.tidyverse.org/reference/blob.html" class="external-link">as_blob</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/class.html" class="external-link">unclass</a></span><span class="op">(</span><span class="fu">sf</span><span class="fu">::</span><span class="fu">st_as_binary</span><span class="op">(</span><span class="va">cities</span><span class="op">$</span><span class="va">geometry</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span>,</span>
+<span>  types <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>place <span class="op">=</span> <span class="st">"geometry"</span><span class="op">)</span>, format_version <span class="op">=</span> <span class="fl">3</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">got</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">places</span><span class="op">)</span></span>
+<span><span class="fu">sf</span><span class="fu">::</span><span class="fu">st_sf</span><span class="op">(</span>name <span class="op">=</span> <span class="va">got</span><span class="op">$</span><span class="va">name</span>, geometry <span class="op">=</span> <span class="fu">sf</span><span class="fu">::</span><span class="fu">st_as_sfc</span><span class="op">(</span><span class="va">got</span><span class="op">$</span><span class="va">place</span>, crs <span class="op">=</span> <span class="st">"OGC:CRS84"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu">wk</span><span class="fu">::</span><span class="fu">wkb</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/class.html" class="external-link">unclass</a></span><span class="op">(</span><span class="va">got</span><span class="op">$</span><span class="va">place</span><span class="op">)</span>, crs <span class="op">=</span> <span class="st">"OGC:CRS84"</span><span class="op">)</span></span></code></pre></div>
+<p>Iceberg believes what a type says about coordinates, so transform
+them first where yours are others:
+<code>sf::st_transform(cities, "OGC:CRS84")</code>.</p>
+</div>
+<div class="section level4">
+<h4 id="a-column-without-values">A column without values<a class="anchor" aria-label="anchor" href="#a-column-without-values"></a>
+</h4>
+<p><code>unknown</code> is for a column that is known by name only. It
+is <code>NA</code> in every row until <code>types</code> gives it a
+type:</p>
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">later</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_write.html">icebergr_write</a></span><span class="op">(</span><span class="va">catalog</span>, <span class="st">"t.later"</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="fl">2</span>, score <span class="op">=</span> <span class="cn">NA</span><span class="op">)</span>,</span>
+<span>  types <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>score <span class="op">=</span> <span class="st">"unknown"</span><span class="op">)</span>, format_version <span class="op">=</span> <span class="fl">3</span></span>
+<span><span class="op">)</span></span>
+<span><span class="va">later</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_update_schema.html">icebergr_update_schema</a></span><span class="op">(</span><span class="va">later</span>, types <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>score <span class="op">=</span> <span class="st">"double"</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">later</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/icebergr_append.html">icebergr_append</a></span><span class="op">(</span><span class="va">later</span>, <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>id <span class="op">=</span> <span class="fl">3L</span>, score <span class="op">=</span> <span class="fl">9.5</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/icebergr_collect.html">icebergr_collect</a></span><span class="op">(</span><span class="va">later</span><span class="op">)</span><span class="op">$</span><span class="va">score</span></span>
+<span><span class="co">#&gt; [1]  NA  NA 9.5</span></span></code></pre></div>
+</div>
+</div>
+<div class="section level3">
 <h3 id="reading-the-schema-rather-than-guessing-it">Reading the schema rather than guessing it<a class="anchor" aria-label="anchor" href="#reading-the-schema-rather-than-guessing-it"></a>
 </h3>
 <p><code><a href="../reference/icebergr_schema.html">icebergr_schema()</a></code> reports Iceberg’s own types, with the
 field ids that make schema evolution possible in the format:</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/icebergr_schema.html">icebergr_schema</a></span><span class="op">(</span><span class="va">nest_tbl</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 6</span></span></span>
-<span><span class="co">#&gt;   field_id name  type                             required identifier doc  </span></span>
-<span><span class="co">#&gt;      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>                            <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>        1 id    int                              FALSE    FALSE      <span style="color: #BB0000;">NA</span>   </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 geo   struct&lt;lat: double, lon: double&gt; FALSE    FALSE      <span style="color: #BB0000;">NA</span></span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 2 × 8</span></span></span>
+<span><span class="co">#&gt;   field_id name  type    required identifier doc   initial_default write_default</span></span>
+<span><span class="co">#&gt;      <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>   <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;lgl&gt;</span>      <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span> <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>           <span style="color: #949494; font-style: italic;">&lt;chr&gt;</span>        </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>        1 id    int     FALSE    FALSE      <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span>              <span style="color: #BB0000;">NA</span>           </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>        2 geo   struct… FALSE    FALSE      <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span>              <span style="color: #BB0000;">NA</span></span></span></code></pre></div>
 <p>Field ids, not names, are what a manifest refers to. That is why
 Iceberg can rename a column without rewriting data, and why the Hive
 convention could not <span class="citation">(The Apache Software

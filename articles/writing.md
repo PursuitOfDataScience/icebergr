@@ -417,6 +417,31 @@ It is one commit, so nobody sees the table halfway. An append can add
 columns on the way in, with `evolve = TRUE`, and that is one commit with
 the rows.
 
+In a table of format version 3 a column can have a default, for the rows
+that are there and for later ones that say nothing. That lets a new
+column be `required`:
+
+``` r
+
+staff <- icebergr_create_table(catalog, "shop.staff", data.frame(name = character()), format_version = 3)
+staff <- icebergr_append(staff, data.frame(name = c("Ada", "Ben")))
+staff <- icebergr_update_schema(
+  staff,
+  add = data.frame(role = character()), default = list(role = "barista"), required = "role"
+)
+staff <- icebergr_append(staff, data.frame(name = c("Cem", "Dee"), role = c("baker", "barista")))
+staff <- icebergr_append(staff, data.frame(name = "Eva"))
+icebergr_collect(staff)
+#> # A tibble: 5 × 2
+#>   name  role   
+#>   <chr> <chr>  
+#> 1 Ada   barista
+#> 2 Ben   barista
+#> 3 Cem   baker  
+#> 4 Dee   barista
+#> 5 Eva   barista
+```
+
 **Partitioning** can change as the table grows. The files that are there
 stay as they are and are still found by their old partitions; what is
 written from now on follows the new ones:
@@ -449,7 +474,30 @@ has both.
 [`icebergr_update_sort_order()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_update_sort_order.md)
 replaces the order files are written in, and
 [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
-moves a version 1 table to version 2.
+moves a table to version 2, which every engine of today reads, or to
+version 3, which adds defaults, more types and numbers that rows keep:
+
+``` r
+
+staff <- icebergr_upsert(staff, data.frame(name = "Ben", role = "baker"), by = "name")
+#> Updated 1 row.
+#> ℹ 1 file written again.
+changes <- icebergr_scan(staff, select = c("name", "role", "_row_id", "_last_updated_sequence_number"))
+icebergr_collect(changes)
+#> # A tibble: 5 × 4
+#>   name  role    `_row_id` `_last_updated_sequence_number`
+#>   <chr> <chr>     <int64>                         <int64>
+#> 1 Cem   baker           2                               2
+#> 2 Dee   barista         3                               2
+#> 3 Eva   barista         4                               3
+#> 4 Ben   baker           1                               4
+#> 5 Ada   barista         0                               1
+```
+
+An update leaves a row its `_row_id` and notes the commit, so a program
+can tell a row that changed from a new one.
+[`vignette("types")`](https://pursuitofdatascience.github.io/icebergr/articles/types.md)
+has the types.
 
 ### Registering a table someone else wrote
 
@@ -489,7 +537,7 @@ warehouse:
 
 features <- icebergr_spec_support()$features
 features[!features$supported %in% TRUE, c("feature", "supported", "reason")]
-#> # A tibble: 11 × 3
+#> # A tibble: 10 × 3
 #>    feature                            supported reason                          
 #>    <chr>                              <lgl>     <chr>                           
 #>  1 Signed REST requests (AWS SigV4)   FALSE     For the REST catalogs of AWS Gl…
@@ -502,7 +550,6 @@ features[!features$supported %in% TRUE, c("feature", "supported", "reason")]
 #>  8 Reading a single field of a struct FALSE     iceberg-rust reads a struct col…
 #>  9 Hadoop/filesystem catalog          FALSE     Not implemented in iceberg-rust…
 #> 10 Table encryption                   FALSE     Not exposed by this version of …
-#> 11 Spec v3 tables                     NA        Read, with deletion vectors app…
 ```
 
 That split, refusing loudly here while reading whatever anyone else
@@ -521,7 +568,7 @@ icebergr_table_exists(catalog, "shop.nothing_here")
 #> [1] FALSE
 
 icebergr_list_tables(catalog, "shop")
-#> [1] "orders"  "returns" "visits"
+#> [1] "orders"  "returns" "staff"   "visits"
 ```
 
 ## References

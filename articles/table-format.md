@@ -56,14 +56,14 @@ the table metadata:
 tbl <- icebergr_example_table(rows = 200)
 
 icebergr_schema(tbl)
-#> # A tibble: 5 × 6
-#>   field_id name        type        required identifier doc  
-#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
-#> 1        1 id          int         FALSE    FALSE      NA   
-#> 2        2 event       string      FALSE    FALSE      NA   
-#> 3        3 amount      double      FALSE    FALSE      NA   
-#> 4        4 day         date        FALSE    FALSE      NA   
-#> 5        5 recorded_at timestamptz FALSE    FALSE      NA
+#> # A tibble: 5 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id      int   FALSE    FALSE      NA    NA              NA           
+#> 2        2 event   stri… FALSE    FALSE      NA    NA              NA           
+#> 3        3 amount  doub… FALSE    FALSE      NA    NA              NA           
+#> 4        4 day     date  FALSE    FALSE      NA    NA              NA           
+#> 5        5 record… time… FALSE    FALSE      NA    NA              NA
 icebergr_partitions(tbl)
 #> # A tibble: 0 × 7
 #> # ℹ 7 variables: spec_id <int>, field_id <int>, name <chr>, transform <chr>,
@@ -78,8 +78,8 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 3205459868031207377 append              200
-#> 2 1396984161347933182 append              200
+#> 1 512431288665898338  append              200
+#> 2 9130204716962053868 append              200
 ```
 
 And the manifests are what makes a scan plan possible without opening

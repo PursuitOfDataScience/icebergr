@@ -78,10 +78,11 @@ icebergr_create_table(
 
   A named character vector of Iceberg types for columns whose type R
   cannot express, overriding what is inferred from `data`:
-  `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]", at = "timestamp_ns")`.
-  A field inside a column is named with the column: `"place.lat"` in a
-  struct, `"tags.element"` in a list, `"scores.key"` and
-  `"scores.value"` in a map.
+  `c(id = "uuid", amount = "decimal(38, 2)", hash = "fixed[16]")`.
+  `variant`, `geometry`, `geography`, `unknown`, `timestamp_ns` and
+  `timestamptz_ns` take `format_version = 3`. A field inside a column is
+  named with the column: `"place.lat"` in a struct, `"tags.element"` in
+  a list, `"scores.key"` and `"scores.value"` in a map.
 
 - required:
 
@@ -95,8 +96,11 @@ icebergr_create_table(
 
 - format_version:
 
-  The Iceberg table format version, `2` (the default) or `1` for older
-  readers.
+  The Iceberg table format version: `2` (the default), `1` for older
+  readers, or `3` for defaults of columns, more types and rows that keep
+  a number of their own.
+  [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md)
+  says more, and upgrades a table later.
 
 ## Value
 
@@ -131,12 +135,12 @@ tbl <- icebergr_create_table(
   properties = c("write.parquet.compression-codec" = "zstd")
 )
 icebergr_schema(tbl)
-#> # A tibble: 3 × 6
-#>   field_id name   type           required identifier doc  
-#>      <int> <chr>  <chr>          <lgl>    <lgl>      <chr>
-#> 1        1 id     int            TRUE     FALSE      NA   
-#> 2        2 amount decimal(12, 2) FALSE    FALSE      NA   
-#> 3        3 at     timestamptz    FALSE    FALSE      NA   
+#> # A tibble: 3 × 8
+#>   field_id name   type   required identifier doc   initial_default write_default
+#>      <int> <chr>  <chr>  <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id     int    TRUE     FALSE      NA    NA              NA           
+#> 2        2 amount decim… FALSE    FALSE      NA    NA              NA           
+#> 3        3 at     times… FALSE    FALSE      NA    NA              NA           
 icebergr_partitions(tbl)
 #> # A tibble: 2 × 7
 #>   spec_id field_id name      transform source_id source_name is_default

@@ -25,7 +25,10 @@ icebergr_schema(tbl, snapshot_id = NULL)
 
 A tibble with one row per top-level field: `field_id`, `name`, `type`
 (the Iceberg type), `required`, `identifier` (whether it is one of the
-columns that identify a row) and `doc`.
+columns that identify a row), `doc`, `initial_default` and
+`write_default`. The last two are what the column holds in rows from
+before it was added, and in rows of data without the column, as text, or
+`NA` for no default.
 
 ## Details
 
@@ -44,24 +47,24 @@ nameable as of the snapshot that had it.
 ``` r
 tbl <- icebergr_example_table(rows = 10)
 icebergr_schema(tbl)
-#> # A tibble: 5 × 6
-#>   field_id name        type        required identifier doc  
-#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
-#> 1        1 id          int         FALSE    FALSE      NA   
-#> 2        2 event       string      FALSE    FALSE      NA   
-#> 3        3 amount      double      FALSE    FALSE      NA   
-#> 4        4 day         date        FALSE    FALSE      NA   
-#> 5        5 recorded_at timestamptz FALSE    FALSE      NA   
+#> # A tibble: 5 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id      int   FALSE    FALSE      NA    NA              NA           
+#> 2        2 event   stri… FALSE    FALSE      NA    NA              NA           
+#> 3        3 amount  doub… FALSE    FALSE      NA    NA              NA           
+#> 4        4 day     date  FALSE    FALSE      NA    NA              NA           
+#> 5        5 record… time… FALSE    FALSE      NA    NA              NA           
 
 # The schema as of the first snapshot.
 history <- icebergr_snapshots(tbl)
 icebergr_schema(tbl, snapshot_id = history$snapshot_id[[1]])
-#> # A tibble: 5 × 6
-#>   field_id name        type        required identifier doc  
-#>      <int> <chr>       <chr>       <lgl>    <lgl>      <chr>
-#> 1        1 id          int         FALSE    FALSE      NA   
-#> 2        2 event       string      FALSE    FALSE      NA   
-#> 3        3 amount      double      FALSE    FALSE      NA   
-#> 4        4 day         date        FALSE    FALSE      NA   
-#> 5        5 recorded_at timestamptz FALSE    FALSE      NA   
+#> # A tibble: 5 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id      int   FALSE    FALSE      NA    NA              NA           
+#> 2        2 event   stri… FALSE    FALSE      NA    NA              NA           
+#> 3        3 amount  doub… FALSE    FALSE      NA    NA              NA           
+#> 4        4 day     date  FALSE    FALSE      NA    NA              NA           
+#> 5        5 record… time… FALSE    FALSE      NA    NA              NA           
 ```

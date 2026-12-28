@@ -18,7 +18,9 @@ icebergr_update_schema(
   rename = NULL,
   move = NULL,
   optional = NULL,
-  identifier = NULL
+  identifier = NULL,
+  default = NULL,
+  required = NULL
 )
 ```
 
@@ -84,6 +86,21 @@ icebergr_update_schema(
   cannot be among them. Iceberg records them and leaves it to writers to
   keep them unique.
 
+- default:
+
+  What columns hold where nobody says, as a named list with a single
+  value for each: `list(status = "new", score = 0)`. It takes a table of
+  format version 3; see
+  [`icebergr_upgrade_format()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_upgrade_format.md).
+  For a column of `add` it is what every row has that is in the table.
+  For any column it is what rows get that are added from now on by data
+  without that column. `NA` takes a default away.
+
+- required:
+
+  Names of columns of `add` that are never `NA`. The rows that are in
+  the table need a value too, so each of them needs a `default`.
+
 ## Value
 
 An updated `icebergr_table` handle. The handle passed in is unchanged,
@@ -100,9 +117,10 @@ A field inside a column has the name of the column in front of its own:
 in a map. In `rename`, the new name can be given with it or without:
 `c("place.latitude" = "place.lat")`.
 
-Added columns are optional. A required column would need a value for
-every row already in the table, which Iceberg allows only through
-initial defaults in format version 3.
+Added columns are optional unless they are `required`. A `default` is a
+note in the table's metadata, so it costs nothing, however many rows
+there are. What rows from before the column have stays what it was when
+the default changes later, and an `NA` in the data stays `NA`.
 
 A column that the table is partitioned or sorted by, or that identifies
 its rows, can be dropped once it is not: see
@@ -133,11 +151,11 @@ tbl <- icebergr_update_schema(
   doc = c(customer = "Number in the shop's register")
 )
 icebergr_schema(tbl)
-#> # A tibble: 2 × 6
-#>   field_id name     type   required identifier doc                          
-#>      <int> <chr>    <chr>  <lgl>    <lgl>      <chr>                        
-#> 1        1 customer long   FALSE    FALSE      Number in the shop's register
-#> 2        3 score    double FALSE    FALSE      NA                           
+#> # A tibble: 2 × 8
+#>   field_id name    type  required identifier doc   initial_default write_default
+#>      <int> <chr>   <chr> <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 custom… long  FALSE    FALSE      Numb… NA              NA           
+#> 2        3 score   doub… FALSE    FALSE      NA    NA              NA           
 tbl <- icebergr_append(tbl, data.frame(customer = 3, score = 9.5))
 icebergr_collect(tbl)
 #> # A tibble: 3 × 2
@@ -146,4 +164,20 @@ icebergr_collect(tbl)
 #> 1        1  NA  
 #> 2        2  NA  
 #> 3        3   9.5
+
+# A column that every row has a value in, those from before too.
+tbl <- icebergr_upgrade_format(tbl, version = 3)
+tbl <- icebergr_update_schema(
+  tbl,
+  add = data.frame(status = character()),
+  required = "status",
+  default = list(status = "new")
+)
+icebergr_collect(tbl)
+#> # A tibble: 3 × 3
+#>   customer score status
+#>    <int64> <dbl> <chr> 
+#> 1        1  NA   new   
+#> 2        2  NA   new   
+#> 3        3   9.5 new   
 ```

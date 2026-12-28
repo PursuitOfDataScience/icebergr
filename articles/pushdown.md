@@ -292,7 +292,9 @@ lists which is which.
 
 `select` also takes Iceberg’s metadata columns: `_file`, the data file
 each row was read from, `_pos`, its position there, `_spec_id` and
-`_partition`. They make a plan’s pruning visible row by row:
+`_partition`, and in a table of format version 3 also `_row_id` and
+`_last_updated_sequence_number`. They make a plan’s pruning visible row
+by row:
 
 ``` r
 

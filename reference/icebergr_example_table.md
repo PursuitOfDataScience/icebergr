@@ -41,9 +41,9 @@ tbl <- icebergr_example_table(rows = 50)
 tbl
 #> <icebergr_table>
 #>   table:    db.events
-#>   location: /tmp/RtmpD820Ln/icebergr-warehouse2ab0579997ee/db/events
+#>   location: /tmp/RtmpccYSTJ/icebergr-warehouse2a745f4c145d/db/events
 #>   format:   v2
-#>   snapshot: 1234167430467868045 (append, 2026-12-28 06:34:08 UTC)
+#>   snapshot: 5546340543362776020 (append, 2026-12-28 08:16:12 UTC)
 #>   rows:     100 in 2 files
 #>   columns:  5
 #>     id <int>
@@ -73,6 +73,6 @@ icebergr_snapshots(tbl)[, c("snapshot_id", "operation", "added_records")]
 #> # A tibble: 2 × 3
 #>   snapshot_id         operation added_records
 #>   <chr>               <chr>             <dbl>
-#> 1 4878352634458331055 append               50
-#> 2 1234167430467868045 append               50
+#> 1 6665947533076900422 append               50
+#> 2 5546340543362776020 append               50
 ```

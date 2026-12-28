@@ -59,14 +59,14 @@ A list with class `icebergr_spec_support`:
 support <- icebergr_spec_support()
 support
 #> <icebergr_spec_support>
-#>   iceberg-rust:   0.11.0+9d1e6e2
+#>   iceberg-rust:   0.11.0+7e035cc
 #>   arrow (Rust):   60.3.0
-#>   spec versions:  v1, v2
+#>   spec versions:  v1, v2, v3
 #>   catalogs:       rest, memory, directory
 #>   storage:        local
 #>   cargo features: <none>
 #> 
-#>   Supported (60):
+#>   Supported (64):
 #>     + Read table (Arrow)
 #>     + Arrow stream out
 #>     + Copy into DuckDB
@@ -106,6 +106,8 @@ support
 #>     + Read equality deletes
 #>     + Nested types (read/write)
 #>     + uuid and fixed columns
+#>     + Variant columns
+#>     + Geometry and geography columns
 #>     + Exact decimals
 #>     + Decimal predicates
 #>     + Nanosecond timestamps
@@ -114,6 +116,7 @@ support
 #>     + Table properties (read)
 #>     + Table properties (write)
 #>     + Add and drop columns
+#>     + Defaults of columns
 #>     + Rename, retype or reorder columns
 #>     + Partition evolution
 #>     + Snapshot expiry
@@ -127,10 +130,7 @@ support
 #>     + Row limit pushdown
 #>     + Spec v1 tables
 #>     + Spec v2 tables
-#> 
-#>   Partial (1):
-#>     ~ Spec v3 tables - Read, with deletion vectors applied by iceberg-rust
-#>         0.11; writing to one is not supported
+#>     + Spec v3 tables
 #> 
 #>   Not supported (10):
 #>     - Signed REST requests (AWS SigV4) - For the REST catalogs of AWS Glue and
@@ -161,5 +161,5 @@ features[features$feature == "Spec v3 tables", ]
 #> # A tibble: 1 × 3
 #>   feature        supported reason                                               
 #>   <chr>          <lgl>     <chr>                                                
-#> 1 Spec v3 tables NA        Read, with deletion vectors applied by iceberg-rust …
+#> 1 Spec v3 tables TRUE      Rows keep their numbers through every change; deleti…
 ```

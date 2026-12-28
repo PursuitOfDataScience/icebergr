@@ -172,10 +172,10 @@ icebergr_collect(tbl)
 # New columns join the table as optional ones.
 tbl <- icebergr_append(tbl, data.frame(id = 4L, amount = 4.5, note = "late"), evolve = TRUE)
 icebergr_schema(tbl)
-#> # A tibble: 3 × 6
-#>   field_id name   type   required identifier doc  
-#>      <int> <chr>  <chr>  <lgl>    <lgl>      <chr>
-#> 1        1 id     int    FALSE    FALSE      NA   
-#> 2        2 amount double FALSE    FALSE      NA   
-#> 3        3 note   string FALSE    FALSE      NA   
+#> # A tibble: 3 × 8
+#>   field_id name   type   required identifier doc   initial_default write_default
+#>      <int> <chr>  <chr>  <lgl>    <lgl>      <chr> <chr>           <chr>        
+#> 1        1 id     int    FALSE    FALSE      NA    NA              NA           
+#> 2        2 amount double FALSE    FALSE      NA    NA              NA           
+#> 3        3 note   string FALSE    FALSE      NA    NA              NA           
 ```

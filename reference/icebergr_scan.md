@@ -237,9 +237,19 @@ keep more than the time between two reads.
 `select` may also name Iceberg's metadata columns, which are not part of
 the table's schema: `_file` (the data file each row came from), `_pos`
 (its position in that file), `_spec_id` (the partition spec it was
-written under) and `_partition` (its partition values, as a struct).
-They are matched exactly, whatever `case_sensitive` says, and a table
-column of the same name wins.
+written under) and `_partition` (its partition values, as a struct). In
+a table of format version 3 there are also `_row_id`, a number that a
+row keeps for as long as it is in the table, and
+`_last_updated_sequence_number`, the `sequence_number` in
+[`icebergr_snapshots()`](https://pursuitofdatascience.github.io/icebergr/reference/icebergr_snapshots.md)
+of the commit that last changed it. Before version 3 these two are `NA`.
+Metadata columns are matched exactly, whatever `case_sensitive` says,
+and a table column of the same name wins. dplyr's
+[`select()`](https://dplyr.tidyverse.org/reference/select.html),
+[`pull()`](https://dplyr.tidyverse.org/reference/pull.html),
+[`count()`](https://dplyr.tidyverse.org/reference/count.html) and
+[`distinct()`](https://dplyr.tidyverse.org/reference/distinct.html) take
+them by their names as well.
 
 ## Column names and time travel
 
@@ -316,9 +326,9 @@ icebergr_collect(icebergr_scan(tbl, select = c("id", "_file"), limit = 3))
 #> # A tibble: 3 × 2
 #>      id `_file`                                                                 
 #>   <int> <chr>                                                                   
-#> 1     1 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…
-#> 2     2 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…
-#> 3     3 /tmp/RtmpD820Ln/icebergr-warehouse2ab05193f3e1/db/events/data/icebergr-…
+#> 1     1 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…
+#> 2     2 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…
+#> 3     3 /tmp/RtmpccYSTJ/icebergr-warehouse2a7459cd106d/db/events/data/icebergr-…
 
 # What Iceberg cannot evaluate, left to R
 icebergr_collect(icebergr_scan(tbl,
