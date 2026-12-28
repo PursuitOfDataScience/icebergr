@@ -63,6 +63,7 @@ parse_identifier <- function(x, arg = "table", call = rlang::caller_env()) {
     )
   }
 
+  x <- text_for_rust(x)
   parts <- if (length(x) == 1L) name_levels(x) else as.character(x)
   if (length(parts) < 2L || !all(nzchar(parts))) {
     abort(
@@ -290,11 +291,69 @@ local_path <- function(x, windows = .Platform$OS.type == "windows") {
   if (windows) sub("^/([A-Za-z]:)", "\\1", path) else path
 }
 
+#' Whether text without a mark is UTF-8 in this session
+#' @noRd
+in_utf8_locale <- function() isTRUE(l10n_info()[["UTF-8"]])
+
+#' Which elements of `x` have letters that the locale does not know
+#'
+#' Text without a mark is in the encoding of the locale. The C locale, in which cron and many
+#' batch systems start R, has only ASCII, and there R makes "<c3><a9>" of the two bytes of an
+#' accented letter when it converts them.
+#' @noRd
+unknown_letters <- function(x) {
+  if (in_utf8_locale()) {
+    return(integer())
+  }
+  i <- which(Encoding(x) == "unknown" & !is.na(x))
+  i[is.na(iconv(x[i], "", "UTF-8"))]
+}
+
 #' Which elements of `x` are not text that Rust can take: it has to be UTF-8
 #' @noRd
 not_text <- function(x) {
   # As it is, too: before R 4.3, enc2utf8() makes "<e9>" of a byte that is no character.
-  which(Encoding(x) == "bytes" | !validEnc(x) | !validUTF8(enc2utf8(x)))
+  bad <- Encoding(x) == "bytes" | !validEnc(x) | !validUTF8(enc2utf8(x))
+  i <- unknown_letters(x)
+  bad[i] <- !validUTF8(x[i])
+  which(bad)
+}
+
+#' `x` in UTF-8, for which Rust and nanoarrow take every text
+#'
+#' Letters that the locale does not know are UTF-8 if they can be.
+#' @noRd
+in_utf8 <- function(x) {
+  i <- unknown_letters(x)
+  i <- i[validUTF8(x[i])]
+  if (length(i)) Encoding(x[i]) <- "UTF-8"
+  enc2utf8(x)
+}
+
+#' The same, or an error that names what is not text
+#' @noRd
+text_for_rust <- function(x) {
+  bad <- not_text(x)
+  if (length(bad)) {
+    abort(
+      c(
+        paste0(encodeString(x[[bad[[1L]]]], quote = "\""), " is not UTF-8, as text in a table is."),
+        i = "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\")."
+      ),
+      call = user_call()
+    )
+  }
+  in_utf8(x)
+}
+
+#' The name that a symbol stands for
+#'
+#' A symbol is in the encoding of the locale, and R writes a letter that this one does not have
+#' as "<U+00E9>".
+#' @noRd
+symbol_name <- function(e) {
+  name <- as.character(e)
+  if (in_utf8_locale()) name else rlang::chr_unserialise_unicode(in_utf8(name))
 }
 
 #' Is an environment variable set to something meaning "yes"?

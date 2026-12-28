@@ -102,7 +102,6 @@ test_that("every value of the types that R has no vector for comes back as it wa
 
 test_that("a filter on any type keeps the rows that R would, whatever the bound", {
   catalog <- local_directory_catalog()
-  # R compares text as the locale says and Iceberg by its bytes, which is the C locale.
   withr::local_collate("C")
   all <- edge_values()
   for (type in setdiff(names(all), c("boolean", "binary"))) {
@@ -118,16 +117,10 @@ test_that("a filter on any type keeps the rows that R would, whatever the bound"
     for (i in seq_along(bounds)) {
       v <- bounds[i]
       for (op in c("==", "!=", "<", "<=", ">", ">=")) {
-        f <- get(op)
+        holds <- get(op)(in_byte_order(x), in_byte_order(v))
         filter <- rlang::call2(op, quote(x), v)
-        expect_identical(
-          ids(filter = !!filter), d$row[which(f(x, v))],
-          info = paste(type, op, format(v))
-        )
-        expect_identical(
-          ids(filter = !(!!filter)), d$row[which(!f(x, v))],
-          info = paste(type, "not", op, format(v))
-        )
+        expect_identical(ids(filter = !!filter), d$row[which(holds)], info = paste(type, op, format(v)))
+        expect_identical(ids(filter = !(!!filter)), d$row[which(!holds)], info = paste(type, "not", op, format(v)))
       }
     }
     some <- bounds[c(1L, length(bounds))]
@@ -163,7 +156,7 @@ test_that("text of any length is found, wherever in a file it is", {
     for (op in c("==", "!=", "<", "<=", ">", ">=")) {
       expect_identical(
         icebergr_count(icebergr_scan(tbl, filter = !!rlang::call2(op, quote(x), v))),
-        as.numeric(sum(get(op)(all$x, v))),
+        as.numeric(sum(get(op)(in_byte_order(all$x), in_byte_order(v)))),
         info = paste(op, substr(v, 1, 5))
       )
     }
@@ -530,6 +523,7 @@ test_that("text that R cannot hold is an error that names the column, and not ot
 })
 
 test_that("text that is not UTF-8 is refused where it is, and other encodings are converted", {
+  skip_if(l10n_info()[["Latin-1"]], "every byte is a letter in this locale")
   catalog <- local_directory_catalog()
   bad <- "caf\xe9"
   marked <- bad

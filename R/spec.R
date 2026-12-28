@@ -37,6 +37,8 @@ check_named_chr <- function(x, arg, na = FALSE, call = rlang::caller_env()) {
       call = call
     )
   }
+  names(x) <- text_for_rust(names(x))
+  x <- text_for_rust(x)
   repeated <- unique(names(x)[duplicated(names(x))])
   if (length(repeated)) {
     abort(
@@ -59,7 +61,7 @@ check_names_chr <- function(x, arg, call = rlang::caller_env()) {
   if (!is.character(x) || anyNA(x) || any(!nzchar(x))) {
     abort(paste0("`", arg, "` must be a character vector of names."), call = call)
   }
-  unique(x)
+  unique(text_for_rust(x))
 }
 
 #' Refuse the table properties Iceberg manages itself
@@ -98,11 +100,18 @@ note_others_properties <- function(keys) {
   }
 }
 
+#' The code that `text` is, or `NULL`
+#'
+#' In a locale that does not have a letter, R warns that it cannot make a symbol of it, and
+#' makes one that symbol_name() reads.
+#' @noRd
+parsed_text <- function(text) tryCatch(suppressWarnings(str2lang(text)), error = function(err) NULL)
+
 #' A column name from a parsed transform argument
 #' @noRd
 transform_column <- function(e, text, arg, call) {
   if (is.symbol(e)) {
-    return(as.character(e))
+    return(symbol_name(e))
   }
   if (is.character(e) && length(e) == 1L && !is.na(e)) {
     return(e)
@@ -155,11 +164,8 @@ transform_width <- function(e, what, text, arg, call) {
 #' @noRd
 parse_partition_field <- function(text, name, arg = "partition_by", columns = character(),
                                   later = FALSE, call = rlang::caller_env()) {
-  e <- if (text %in% columns) {
-    as.name(text)
-  } else {
-    tryCatch(str2lang(text), error = function(err) NULL)
-  }
+  is_column <- text %in% columns
+  e <- if (!is_column) parsed_text(text)
   bad <- function() {
     abort(
       c(
@@ -173,10 +179,10 @@ parse_partition_field <- function(text, name, arg = "partition_by", columns = ch
       call = call
     )
   }
-  if (is.null(e)) bad()
+  if (is.null(e) && !is_column) bad()
 
-  if (is.symbol(e)) {
-    source <- as.character(e)
+  if (is_column || is.symbol(e)) {
+    source <- if (is_column) text else symbol_name(e)
     return(list(
       source = source, transform = "identity",
       name = if (nzchar(name)) name else source
@@ -232,6 +238,7 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
   if (!is.character(x) || anyNA(x) || any(!nzchar(trimws(x)))) {
     abort(paste0("`", arg, "` must be a character vector of partition transforms."), call = call)
   }
+  x <- text_for_rust(x)
   nm <- names(x)
   if (is.null(nm)) nm <- rep("", length(x))
   nm[is.na(nm)] <- ""
@@ -285,11 +292,8 @@ partition_spec_json <- function(x, arg = "partition_by", columns = character(),
 #' @noRd
 parse_sort_field <- function(text, arg = "sort_by", columns = character(),
                              call = rlang::caller_env()) {
-  e <- if (text %in% columns) {
-    as.name(text)
-  } else {
-    tryCatch(str2lang(text), error = function(err) NULL)
-  }
+  is_column <- text %in% columns
+  e <- if (!is_column) parsed_text(text)
   bad <- function() {
     abort(
       c(
@@ -299,7 +303,7 @@ parse_sort_field <- function(text, arg = "sort_by", columns = character(),
       call = call
     )
   }
-  if (is.null(e)) bad()
+  if (is.null(e) && !is_column) bad()
   direction <- "asc"
   nulls <- NULL
   if (is.call(e)) {
@@ -316,9 +320,8 @@ parse_sort_field <- function(text, arg = "sort_by", columns = character(),
     }
     e <- positional[[1L]]
   }
-  source <- transform_column(e, text, arg, call)
   list(
-    source = source,
+    source = if (is_column) text else transform_column(e, text, arg, call),
     direction = direction,
     # Iceberg's and Spark's defaults: nulls sort low.
     null_order = if (is.null(nulls)) if (direction == "asc") "first" else "last" else nulls
@@ -335,6 +338,7 @@ sort_order_json <- function(x, arg = "sort_by", columns = character(),
   if (!is.character(x) || anyNA(x) || any(!nzchar(trimws(x)))) {
     abort(paste0("`", arg, "` must be a character vector of columns."), call = call)
   }
+  x <- text_for_rust(x)
   fields <- lapply(x, parse_sort_field, arg = arg, columns = columns, call = call)
   sources <- vapply(fields, `[[`, "", "source")
   repeated <- unique(sources[duplicated(sources)])

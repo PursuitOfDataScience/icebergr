@@ -104,7 +104,7 @@ files_to_add <- function(files, call = rlang::caller_env()) {
   if (length(not_text(files))) {
     abort("`files` has a path that is not valid text.", call = call)
   }
-  files <- enc2utf8(as.vector(files))
+  files <- in_utf8(as.vector(files))
   local <- is_local_dir(files)
   paths <- vapply(local_path(files[local]), absolute_path, "", USE.NAMES = FALSE)
   named <- function(paths) paste(encodeString(utils::head(paths, 5), quote = "\""), collapse = ", ")

@@ -517,6 +517,7 @@ test_that("a filter means the same whatever R prints as a decimal mark", {
 })
 
 test_that("a value that is not UTF-8 is refused, and text in another encoding is converted", {
+  skip_if(l10n_info()[["Latin-1"]], "every byte is a letter in this locale")
   bad <- "caf\xe9"
   marked <- bad
   Encoding(marked) <- "bytes"

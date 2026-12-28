@@ -440,7 +440,7 @@ is_plain_name <- function(name) identical(make.names(name), name) && !grepl("[^ 
 #' encodeString() does not say it everywhere: in a locale without letters, R on macOS and
 #' Windows prints them all the same.
 #' @noRd
-fits_locale <- function(x) isTRUE(l10n_info()[["UTF-8"]]) | !grepl("[^ -~]", x)
+fits_locale <- function(x) in_utf8_locale() | !grepl("[^ -~]", x)
 
 #' A text as R code
 #'

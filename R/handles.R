@@ -91,6 +91,7 @@ read_column <- function(x, i, call = rlang::caller_env()) {
   if (!(is.character(i) || is.numeric(i)) || length(i) != 1L || is.na(i)) {
     abort("A column is chosen by its name, or by its position.", call = call)
   }
+  if (is.character(i)) i <- text_for_rust(i)
   parts <- unclass(x)
   if (is.character(i) && i %in% names(parts)) {
     # Without the catalog a handle that comes from a file has its parts, and no more.

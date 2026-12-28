@@ -247,6 +247,10 @@ tables that another engine had changed; see "Bug fixes".
 * A `POSIXct` is stored to the nearest microsecond. One in seventy came back a
   microsecond early. A time of day comes back equal to what was written.
 * A filter on a date or a time before the year 1000 or after 9999 works.
+* **Accented letters were stored as `<c3><a9>` where R runs in the C locale**, as it does
+  under `cron` and in many batch systems, and a filter with one in it found nothing. R does
+  not know there what text is in. Text that can be UTF-8 is taken as that now, and any other
+  is an error.
 
 ### Tables destroyed by a change that seemed to fail
 
@@ -265,6 +269,9 @@ tables that another engine had changed; see "Bug fixes".
   table, and the error names the clock.
 * **Two processes changing one `memory` table could each make the same version**, and
   one change was lost. Only an append noticed. Now every change does.
+* **A property with an accented letter in Latin-1 left a table that did not open**, and so did
+  one that `icebergr_append(properties = )` gave to a snapshot. Every name and setting is
+  converted to UTF-8 now, as the text in a column was.
 
 ### Wrong rows from tables that another engine wrote or changed
 

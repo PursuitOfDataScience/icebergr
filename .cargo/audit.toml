@@ -1,0 +1,19 @@
+# Advisories about crates in src/rust/Cargo.lock that are known, and why each may stay. For any
+# other, .github/workflows/audit.yaml opens an issue. The same list is used by
+#
+#   cargo audit --file src/rust/Cargo.lock
+
+[advisories]
+ignore = [
+  # rsa: the time that a signature takes says something about the key to somebody who can ask
+  # for very many of them. Only builds with the features "gcs" or "azure" have it, through
+  # reqsign, which signs this computer's own requests for a token with it. Nobody can ask for
+  # those. reqsign has not moved to rsa 0.10, which takes the same time for all.
+  "RUSTSEC-2023-0071",
+  # chrono: nobody maintains it any more, and nothing is wrong with it. arrow and iceberg-rust
+  # use it.
+  "RUSTSEC-2026-0543",
+  # paste: nobody maintains it any more, and nothing is wrong with it. It writes code while
+  # extendr is compiled and is not in the library.
+  "RUSTSEC-2024-0436",
+]

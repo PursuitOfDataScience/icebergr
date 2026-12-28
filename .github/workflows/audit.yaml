@@ -1,0 +1,90 @@
+# Advisories about the crates that Cargo.lock names: a vulnerability, a crate that nobody
+# maintains any more, or one that was withdrawn. An issue is opened for each that is not in
+# .cargo/audit.toml, and only once, also if it was closed since. So a green run says that the
+# question was asked, and the issues say what came of it.
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  push:
+    branches: [main, master]
+    paths:
+      - .cargo/audit.toml
+      - .github/workflows/audit.yaml
+      - src/rust/Cargo.lock
+  workflow_dispatch:
+
+name: audit
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    name: advisories for the crates in Cargo.lock
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get cargo-audit
+        run: |
+          set -euo pipefail
+          name=cargo-audit-x86_64-unknown-linux-musl-v0.23.0
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/$name.tgz"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $RUNNER_TEMP/$name.tgz" |
+            sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$name.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Look for advisories
+        run: |
+          set -euo pipefail
+          # Which cargo-audit asks where the index is, or else says nothing of withdrawn crates.
+          cargo --version
+          cargo-audit audit --file src/rust/Cargo.lock || true
+          # It exits with 1 if it finds something, and also if it could not look.
+          cargo-audit audit --file src/rust/Cargo.lock --json > "$RUNNER_TEMP/audit.json" || true
+          jq -e '.database."advisory-count" > 0 and .lockfile."dependency-count" > 0' "$RUNNER_TEMP/audit.json"
+          # One line for each: its number, or none for a crate that was withdrawn, the crate,
+          # its version, what it is about, and where to read more.
+          jq -r '
+            [(.vulnerabilities.list[] | . + {kind: "vulnerability"}), (.warnings[][])]
+            | .[]
+            | [
+                .advisory.id // "yanked", .package.name, .package.version, .kind,
+                (.advisory.title // "withdrawn from crates.io" | gsub("[\\t\\n]"; " ")),
+                if .advisory then "https://rustsec.org/advisories/" + .advisory.id
+                else "https://crates.io/crates/" + .package.name + "/" + .package.version end
+              ]
+            | @tsv
+          ' "$RUNNER_TEMP/audit.json" | sort -u > "$RUNNER_TEMP/found.tsv"
+          echo "$(wc -l < "$RUNNER_TEMP/found.tsv") that .cargo/audit.toml does not list"
+
+      - name: Open an issue for each new one
+        run: |
+          set -euo pipefail
+          gh issue list --state all --limit 1000 --json title --jq '.[].title' > "$RUNNER_TEMP/issues.txt"
+          while IFS=$'\t' read -r id crate version kind title url; do
+            # What makes it the same one: a later version of the crate can have it too.
+            key="$id: $crate"
+            if grep -qF -- "$key" "$RUNNER_TEMP/issues.txt"; then
+              echo "there is an issue for $key"
+              continue
+            fi
+            {
+              printf '%s\n\n' "$title"
+              printf 'This is about `%s` %s in `src/rust/Cargo.lock` (%s). More about it:\n%s\n\n' \
+                "$crate" "$version" "$kind" "$url"
+              printf 'Update it with `cargo update -p %s`, or write in `.cargo/audit.toml` why it can stay.\n' "$crate"
+            } > "$RUNNER_TEMP/body.md"
+            gh issue create --title "$key, $kind" --body-file "$RUNNER_TEMP/body.md"
+          done < "$RUNNER_TEMP/found.tsv"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

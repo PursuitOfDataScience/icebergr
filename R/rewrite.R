@@ -325,6 +325,7 @@ key_columns <- function(tbl, by, call = rlang::caller_env()) {
   if (!is.character(by) || !length(by) || anyNA(by) || !is.null(names(by))) {
     abort("`by` must name columns, as in \"id\" or c(\"site\", \"day\").", call = call)
   }
+  by <- text_for_rust(by)
   quoted <- function(x) paste(encodeString(unique(x), quote = "\""), collapse = ", ")
   if (anyDuplicated(by)) {
     abort(paste0("`by` names ", quoted(by[duplicated(by)]), " more than once."), call = call)
@@ -374,7 +375,7 @@ check_rereadable <- function(data, conflict, call = rlang::caller_env()) {
 with_rows <- function(data, evolve, write, fill = FALSE, call = rlang::caller_env()) {
   force(call)
   function(tbl, gained = character()) {
-    if (fill && length(gained)) data[setdiff(gained, names(data))] <- NA
+    if (fill && length(gained)) data[setdiff(gained, in_utf8(names(data)))] <- NA
     new <- if (evolve) new_columns(data, read_schema(tbl)$name)
     # Both must outlive the call, which reads from them.
     rows <- export_stream(data, call)

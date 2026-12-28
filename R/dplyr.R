@@ -306,7 +306,7 @@ read_by <- function(scan, expressions, verb, call = rlang::caller_env()) {
     e <- rlang::quo_squash(quo)
     all <- all || chooses(e)
     # A name that is worked with can be the caller's, and one alone is a column.
-    needed <- c(needed, if (is.symbol(e)) as.character(e) else value_columns(e, of, rlang::quo_get_env(quo)))
+    needed <- c(needed, if (is.symbol(e)) symbol_name(e) else value_columns(e, of, rlang::quo_get_env(quo)))
   }
   needed <- unique(needed)
   scan <- with_metadata(scan, needed)

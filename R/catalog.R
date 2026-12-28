@@ -645,6 +645,7 @@ as_namespace <- function(x, arg = "namespace", allow_null = FALSE,
       call = call
     )
   }
+  x <- text_for_rust(x)
   # "a.b" and c("a", "b") mean the same thing. In a vector, and in I("a.b"), a dot is
   # part of the name.
   if (length(x) > 1L || inherits(x, "AsIs")) {

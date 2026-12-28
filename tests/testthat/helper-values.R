@@ -69,3 +69,14 @@ default_values <- list(
   timestamp_ns = as.POSIXct("2026-01-02 03:04:05.25", tz = "UTC"), timestamptz_ns = as.POSIXct("2026-01-02", tz = "UTC"),
   uuid = "00112233-4455-6677-8899-aabbccddeeff", binary = as.raw(c(0, 255)), `fixed[4]` = as.raw(1:4)
 )
+
+# Text for R to compare as Iceberg does, which is by its bytes: R goes by the locale. Their
+# hexadecimal digits come in the same order. Anything else as it is.
+in_byte_order <- function(x) {
+  if (!is.character(x)) {
+    return(x)
+  }
+  digits <- vapply(unique(x), function(x) paste(charToRaw(enc2utf8(x)), collapse = ""), "", USE.NAMES = FALSE)
+  digits[is.na(unique(x))] <- NA
+  digits[match(x, unique(x))]
+}

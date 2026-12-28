@@ -92,8 +92,16 @@ abort <- function(message, class = NULL, ..., call = rlang::caller_env(), .frame
 }
 
 #' A binding's result, or the error it returned
+#'
+#' `value` is the call, in a function whose arguments are those of the binding. Rust takes the
+#' bytes of a text to be UTF-8, whatever R knows about them.
 #' @noRd
 rust <- function(value) {
+  given <- parent.frame()
+  for (arg in setdiff(names(given), "...")) {
+    x <- given[[arg]]
+    if (is.character(x)) given[[arg]] <- text_for_rust(x)
+  }
   # The call itself, in which Rust may have asked R for something that has warnings.
   force(value)
   if (!is.null(the$warnings_kept)) {

@@ -130,6 +130,20 @@ jobs:
         run: roxygen2::roxygenise(load_code = "source")
         shell: Rscript {0}
 
+      # test-model.R does the same at random to a table and to a data frame. A push tries two
+      # sequences of changes, the same ones each time. Every week it is forty, and new ones. A
+      # failure names its seed.
+      - name: More random tables on the schedule
+        if: github.event_name == 'schedule'
+        run: |
+          {
+            echo "ICEBERGR_TEST_MODEL_SEEDS=40"
+            echo "ICEBERGR_TEST_MODEL_FIRST=$(( (GITHUB_RUN_NUMBER * 10 + JOB) * 100 ))"
+          } >> "$GITHUB_ENV"
+        shell: bash
+        env:
+          JOB: ${{ strategy.job-index }}
+
       - uses: r-lib/actions/check-r-package@v2
         with:
           upload-snapshots: true
@@ -633,6 +647,10 @@ jobs:
           curl -fsS $retry -o /dev/null "$ICEBERGR_TEST_REST_URI/v1/config"
           curl -fsS $retry -o /dev/null -X PUT "$ICEBERGR_TEST_S3_ENDPOINT/icebergr"
 
+      - name: Other random tables on the schedule
+        if: github.event_name == 'schedule'
+        run: echo "ICEBERGR_TEST_MODEL_FIRST=$(( (GITHUB_RUN_NUMBER * 10 + 9) * 100 ))" >> "$GITHUB_ENV"
+
       # A skipped test means that something above did not get its answer across, so
       # it counts as a failure here.
       - name: Test with all of them
@@ -654,6 +672,67 @@ jobs:
         run: |
           docker logs rest 2>&1 | grep -v '^[[:space:]]at ' | tail -100 || true
           tail -100 "$RUNNER_TEMP/moto.log" || true
+
+  # The lowest versions that DESCRIPTION allows, on the lowest R. A floor that is too
+  # low fails here, and not for a user. A package that has none is as it was when this
+  # R was current, for that is the day at which the image's CRAN stands still.
+  oldest:
+    runs-on: ubuntu-latest
+    if: inputs.rust_only != true
+    name: oldest R and packages
+    timeout-minutes: 60
+    container: rocker/r-ver:4.2.3@sha256:22202dfb31f3a1b515936bac559a9f56b67585adce2c14d063f97478940d374a
+
+    env:
+      NOT_CRAN: 'true'
+      DEBUG: 'true'
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Install what the steps below need
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl git xz-utils
+
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install the lowest versions of the packages
+        run: |
+          wants <- trimws(unlist(strsplit(read.dcf("DESCRIPTION", c("Imports", "Suggests")), ",")))
+          name <- sub("[ (\n].*", "", wants)
+          lowest <- ifelse(grepl("(", wants, fixed = TRUE), gsub(".*>= *|\\).*", "", wants), NA)
+          install.packages(setdiff(name, "utils"), quiet = TRUE)
+          # Then exactly these. Where one is depends on whether there is a later one by now.
+          from <- "https://p3m.dev/cran/__linux__/jammy/latest/src/contrib/"
+          for (i in which(!is.na(lowest))) {
+            file <- paste0(name[i], "_", lowest[i], ".tar.gz")
+            to <- file.path(tempdir(), file)
+            for (url in paste0(from, c(paste0("Archive/", name[i], "/"), ""), file)) {
+              got <- tryCatch(download.file(url, to, quiet = TRUE), error = identity, warning = identity)
+              if (identical(got, 0L)) break
+            }
+            install.packages(to, repos = NULL)
+          }
+          have <- vapply(name, function(x) as.character(packageVersion(x)), "")
+          print(data.frame(have, lowest))
+          stopifnot(all(is.na(lowest) | have == lowest))
+        shell: Rscript {0}
+
+      - name: Install icebergr
+        run: R CMD INSTALL --no-docs .
+
+      - name: Test
+        run: testthat::test_dir("tests/testthat", package = "icebergr", load_package = "installed")
+        shell: Rscript {0}
+
+      # Which cron and many batch systems start R in. R knows no letter but those of ASCII there.
+      - name: Test in the C locale
+        run: testthat::test_dir("tests/testthat", package = "icebergr", load_package = "installed")
+        shell: Rscript {0}
+        env:
+          LC_ALL: C
 
   # The filter translator and argument checking are pure R. Running them without
   # a Rust build gives a fast signal, and proves the "Rust artefacts missing"

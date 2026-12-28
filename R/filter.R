@@ -64,7 +64,7 @@ is_data_pronoun <- function(e) is_element(e) && identical(e[[2L]], as.name(".dat
 element_name <- function(e, env, call) {
   key <- e[[3L]]
   if (identical(e[[1L]], as.name("$"))) {
-    return(as.character(key))
+    return(symbol_name(key))
   }
   if (!is.character(key)) {
     key <- eval_literal(key, env, call)
@@ -76,7 +76,7 @@ element_name <- function(e, env, call) {
       call = call
     )
   }
-  key
+  text_for_rust(key)
 }
 
 #' The column of the table that an expression names, or NULL
@@ -104,7 +104,7 @@ column_ref <- function(e, of, env) {
     return(named_column(element_name(e, env, of$call), of))
   }
   if (is.symbol(e)) {
-    hit <- column_index(as.character(e), of$name, of$case_sensitive, call = of$call)
+    hit <- column_index(symbol_name(e), of$name, of$case_sensitive, call = of$call)
     return(if (!is.na(hit)) column_at(hit, of))
   }
   if (is_element(e)) field_ref(e, of, env)
@@ -199,7 +199,7 @@ expression_vars <- function(e) {
     return(expression_vars(rlang::quo_get_expr(e)))
   }
   if (is.symbol(e)) {
-    name <- as.character(e)
+    name <- symbol_name(e)
     return(if (nzchar(name)) name else character())
   }
   if (!is.call(e)) {
@@ -842,18 +842,7 @@ negate <- function(node) {
 
 #' @noRd
 json_string <- function(x) {
-  x <- as.character(x)
-  bad <- not_text(x)
-  if (length(bad)) {
-    abort(
-      c(
-        paste0(encodeString(x[[bad[[1L]]]], quote = "\""), " is not UTF-8, as text in a table is."),
-        i = "Convert it first, for example with iconv(x, \"latin1\", \"UTF-8\")."
-      ),
-      call = user_call()
-    )
-  }
-  x <- enc2utf8(x)
+  x <- text_for_rust(as.character(x))
   x <- gsub("\\", "\\\\", x, fixed = TRUE)
   x <- gsub('"', '\\"', x, fixed = TRUE)
   x <- gsub("\b", "\\b", x, fixed = TRUE)

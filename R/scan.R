@@ -259,6 +259,7 @@ icebergr_scan <- function(tbl,
     if (!is.character(select) || anyNA(select) || !all(nzchar(select))) {
       abort("`select` must be a character vector of column names.")
     }
+    select <- text_for_rust(select)
     # `select = character(0)` used to reach iceberg-rust, which treats an empty
     # projection as "no projection" and reads every column -- the opposite of
     # what asking for no columns says. Iceberg cannot express a zero-column

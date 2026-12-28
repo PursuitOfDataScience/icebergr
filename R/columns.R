@@ -119,6 +119,7 @@ each_column <- function(x, path, call, f) {
       call = call
     )
   }
+  fields <- in_utf8(fields)
   twice <- unique(fields[duplicated(fields)])
   if (length(twice)) {
     abort(
@@ -232,9 +233,12 @@ column_array <- function(x, path, call) {
     # Iceberg has no order for labels to have.
     class(x) <- "factor"
   }
-  # Before R 4.3, R makes "<e9>" of a byte that is no character when it hands text on. From
-  # then on the byte arrives as it is, and align.rs finds it.
-  if (getRversion() < "4.3.0") refuse_not_text(x, path, call)
+  # Before R 4.3, and in a locale that does not know a letter, R makes "<e9>" of a byte when it
+  # hands text on. Else the byte arrives as it is, and align.rs finds one that is no text.
+  if (getRversion() < "4.3.0" || !in_utf8_locale()) {
+    refuse_not_text(x, path, call)
+    if (is.factor(x)) levels(x) <- in_utf8(levels(x)) else if (is.character(x)) x <- in_utf8(x)
+  }
   tryCatch(nanoarrow::as_nanoarrow_array(x), error = function(e) {
     # Text that is marked as bytes, which has no characters until somebody says what
     # they are.

@@ -258,7 +258,7 @@ icebergr_create_table <- function(catalog, table, data, location = NULL,
     location <- as_iceberg_location(location)
   }
 
-  columns <- if (is.data.frame(data)) names(data) else names(data$children)
+  columns <- if (is.data.frame(data)) in_utf8(names(data)) else names(data$children)
   if (!length(columns)) {
     abort("`data` has no columns, and a table needs at least one.")
   }
@@ -856,8 +856,8 @@ again_if_columns_change <- function(append, times) {
 #' @noRd
 new_columns <- function(data, known) {
   if (is.data.frame(data)) {
-    new <- setdiff(names(data), known)
-    return(if (length(new)) data[new])
+    new <- !in_utf8(names(data)) %in% known
+    return(if (any(new)) data[new])
   }
   columns <- data$get_schema()$children
   columns <- columns[!names(columns) %in% known]

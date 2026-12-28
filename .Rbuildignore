@@ -5,6 +5,7 @@
 ^README\.html$
 ^cran-comments\.md$
 ^\.github$
+^\.cargo$
 ^CRAN-SUBMISSION$
 ^_pkgdown\.yml$
 ^docs$
