@@ -451,7 +451,7 @@ in_processes <- function(n, code, args = character(), timeout = 120, env = chara
     "dir <- a[[1]]; n <- as.integer(a[[2]]); w <- as.integer(a[[3]]); a <- a[-(1:3)]",
     sprintf(".libPaths(%s)", paste(deparse(.libPaths()), collapse = "")), "library(icebergr)",
     "invisible(file.create(file.path(dir, paste0('ready', w))))",
-    "while (length(list.files(dir, '^ready')) < n) Sys.sleep(0.01)",
+    "while (length(list.files(dir, '^ready')) < n) if (dir.exists(dir)) Sys.sleep(0.01) else q()",
     "tryCatch({", code, "}, error = function(e) cat('ERROR:', conditionMessage(e), '\n'))",
     "invisible(file.create(file.path(dir, paste0('done', w))))"
   ), script)

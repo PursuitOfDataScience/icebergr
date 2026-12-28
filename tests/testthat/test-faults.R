@@ -313,13 +313,15 @@ test_that("a table whose creation went unanswered says that it is there", {
 })
 
 # Change `on`'s table `name` in another process, which gets a Ctrl-C when the first new data
-# file is there, or `after` seconds later. Returns what it printed.
+# file is there, or `after` seconds later. Returns what it printed. A change that fails writes no
+# file, so what waits for one ends with the process.
 interrupted <- function(on, change, name = "db.t", after = 0) {
   in_processes(1, c(
     "tbl <- icebergr_table(icebergr_catalog('rest', uri = a[[1]]), a[[3]])",
-    "ctrl_c <- 'while [ $(find %s -name \"*.parquet\" | wc -l) -lt %d ]; do sleep 0.02; done; sleep %s; kill -INT %d'",
     "files <- length(list.files(a[[2]], '[.]parquet$', recursive = TRUE))",
-    "system(paste0('(', sprintf(ctrl_c, a[[2]], files + 1L, a[[4]], Sys.getpid()), ') &'))",
+    "wait <- sprintf('while [ $(find %s -name \"*.parquet\" | wc -l) -le %d ]; do', a[[2]], files)",
+    "ctrl_c <- 'kill -0 %1$d || exit; sleep 0.02; done; sleep %2$s; kill -INT %1$d'",
+    "system(paste('(', wait, sprintf(ctrl_c, Sys.getpid(), a[[4]]), ') 2>/dev/null &'))",
     "tryCatch({", change, "cat('done')}, interrupt = function(e) cat('interrupted'))"
   ), args = c(on$uri, on$warehouse, name, after))
 }
