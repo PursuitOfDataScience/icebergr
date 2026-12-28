@@ -206,20 +206,25 @@ pub fn statistics(metadata: &TableMetadata) -> impl Iterator<Item = (&str, u64)>
 
 /// Delete `paths`. Returns for each why it is still there, or `None` if it is not.
 fn delete(io: &FileIO, paths: &[String]) -> Result<Vec<Option<String>>, Failed> {
-    each(paths, |path| async move {
-        if let Err(e) = io.delete(path).await {
-            return Ok(Some(scrub(describe(&e))));
+    each(paths, |path| async move { Ok(delete_one(io, path).await) })
+}
+
+async fn delete_one(io: &FileIO, path: &str) -> Option<String> {
+    if let Err(e) = io.delete(path).await {
+        // Another process that cleans up can have been first.
+        if !is_gone(io, path).await.unwrap_or(false) {
+            return Some(scrub(describe(&e)));
         }
-        if is_local(path) {
-            // Hadoop keeps a checksum beside each file.
-            let path = local_path(path);
-            if let Some(name) = path.file_name() {
-                let name = format!(".{}.crc", name.to_string_lossy());
-                let _ = std::fs::remove_file(path.with_file_name(name));
-            }
+    }
+    if is_local(path) {
+        // Hadoop keeps a checksum beside each file.
+        let path = local_path(path);
+        if let Some(name) = path.file_name() {
+            let name = format!(".{}.crc", name.to_string_lossy());
+            let _ = std::fs::remove_file(path.with_file_name(name));
         }
-        Ok(None)
-    })
+    }
+    None
 }
 
 /// What became of the files that only expired snapshots needed.
@@ -873,6 +878,8 @@ extendr_module! {
 
 #[cfg(test)]
 mod tests {
+    use iceberg::io::{FileIOBuilder, LocalFsStorageFactory};
+
     use super::*;
 
     #[test]
@@ -930,6 +937,48 @@ mod tests {
         assert_eq!(id_in(br#"{"format-version":1,"location":"/w/t""#), None);
         assert_eq!(id_in(br#"{"table-uuid":"3f25"#), None);
         assert_eq!(id_in(&[0x1f, 0x8b, 0xff]), None);
+    }
+
+    #[test]
+    fn a_file_that_another_process_deletes_at_the_same_time_is_gone() {
+        let dir = std::env::temp_dir().join(format!("icebergr-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let io = FileIOBuilder::new(Arc::new(LocalFsStorageFactory)).build();
+        let path = |name: &str| with_slashes(&dir.join(name));
+        let paths: Vec<String> = (0..400).map(|i| path(&format!("{i}.avro"))).collect();
+        let start = std::sync::Barrier::new(2);
+        let clean = |paths: &[String]| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let mut left = Vec::new();
+                for path in paths {
+                    left.extend(delete_one(&io, path).await);
+                }
+                left
+            })
+        };
+        for _ in 0..10 {
+            for path in &paths {
+                std::fs::write(path, "").unwrap();
+            }
+            let both = || {
+                start.wait();
+                clean(&paths)
+            };
+            let (one, other) = std::thread::scope(|threads| {
+                let other = threads.spawn(both);
+                (both(), other.join().unwrap())
+            });
+            assert_eq!((one, other), (vec![], vec![]));
+        }
+        // What cannot be deleted is still there.
+        std::fs::create_dir(dir.join("d")).unwrap();
+        assert_eq!(clean(&[path("d")]).len(), 1);
+        std::fs::remove_dir(dir.join("d")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[cfg(unix)]

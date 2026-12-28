@@ -132,7 +132,8 @@ test_that("a filter on any type keeps the rows that R would, whatever the bound"
     }
     some <- bounds[c(1L, length(bounds))]
     # As numbers, because before R 4.6 a date is matched by its text, without a part of a day.
-    bare <- if (inherits(x, c("Date", "POSIXct"))) unclass else identity
+    # As text, because an older bit64 finds its NA where there is a 0.
+    bare <- if (inherits(x, c("Date", "POSIXct"))) unclass else if (inherits(x, "integer64")) as.character else identity
     found <- bare(x) %in% bare(some)
     expect_identical(ids(filter = x %in% !!some), d$row[found], info = type)
     expect_identical(ids(filter = !(x %in% !!some)), d$row[!found], info = type)
@@ -412,10 +413,10 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
   expect_false(icebergr_table_exists(catalog, "db.t"))
 
   # Values of a type that Iceberg has, beyond those that it can store.
-  refused(as.Date(c(1, Inf)), "an infinite date (row 2)")
+  refused(.Date(c(1, Inf)), "an infinite date (row 2)")
   refused(.POSIXct(c(-Inf, 0)), "an infinite time (row 1)")
   refused(.POSIXct(c(0, 1e13)), "beyond those that Iceberg can store (row 2)")
-  refused(as.Date(c(0, 3e9)), "beyond those that Iceberg can store (row 2)")
+  refused(.Date(c(0, 3e9)), "beyond those that Iceberg can store (row 2)")
   expect_false(icebergr_table_exists(catalog, "db.t"))
   expect_equal(parquet_files(catalog), character())
 })
@@ -536,11 +537,12 @@ test_that("text that is not UTF-8 is refused where it is, and other encodings ar
   latin1 <- bad
   Encoding(latin1) <- "latin1"
   refused <- function(data, message) {
-    expect_error(icebergr_write(catalog, paste0("db.", basename(tempfile("t"))), data), message, fixed = TRUE)
+    expect_error(icebergr_write(catalog, paste0("db.", basename(tempfile("t"))), data), message)
   }
-  refused(data.frame(x = c("a", bad)), "\"x\" holds text that is not UTF-8 (row 2)")
-  refused(data.frame(x = c("a", "b", marked)), "`x` holds text that is not UTF-8 (row 3)")
-  refused(data.frame(x = factor(bad)), "\"x\" holds text that is not UTF-8 (row 1)")
+  # R finds it or Rust does, depending on R's version and on how the text is marked.
+  refused(data.frame(x = c("a", bad)), "[\"`]x[\"`] holds text that is not UTF-8 \\(row 2\\)")
+  refused(data.frame(x = c("a", "b", marked)), "[\"`]x[\"`] holds text that is not UTF-8 \\(row 3\\)")
+  refused(data.frame(x = factor(bad)), "[\"`]x[\"`] holds text that is not UTF-8 \\(row 1\\)")
   refused(tibble::tibble(x = list("a", c("b", bad))), "x.element")
   refused(stats::setNames(data.frame(1, 2), c("a", bad)), "The name of column 2 of the data is not UTF-8")
   refused(stats::setNames(data.frame(1), marked), "The name of column 1 of the data is not UTF-8")

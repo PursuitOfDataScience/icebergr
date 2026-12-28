@@ -44,6 +44,9 @@
 #' ```
 #' For a dplyr pipeline on a table of DuckDB, the query is `dbplyr::sql_render(pipeline)`.
 #'
+#' Use duckdb 2.0.0 or later for this: with it, lists, maps, variants and geometries come as
+#' they are.
+#'
 #' @section DuckDB's own extension for Iceberg:
 #' DuckDB can read an Iceberg table where it is, with
 #' `SELECT * FROM iceberg_scan('<metadata file>')`, and `tbl$metadata_location` names the file.

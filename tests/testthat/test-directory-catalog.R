@@ -244,6 +244,23 @@ test_that("purge leaves what is not Iceberg's, and names it", {
   expect_no_error(icebergr_write(catalog, "db.t", data))
 })
 
+test_that("a table that was only begun does not stand in the way of its name", {
+  catalog <- local_directory_catalog()
+  icebergr_create_namespace(catalog, "db")
+  # As another process has it before its first metadata file, or left it when it was stopped.
+  metadata <- file.path(catalog$warehouse, "db", "t", "metadata")
+  dir.create(metadata, recursive = TRUE)
+  writeLines("{", file.path(metadata, ".icebergr-0b5c.tmp"))
+  tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1:3))
+  expect_equal(icebergr_count(tbl), 3)
+
+  # Anything else there may belong to somebody.
+  other <- file.path(catalog$warehouse, "db", "u", "metadata")
+  dir.create(other, recursive = TRUE)
+  writeLines("mine", file.path(other, "notes.txt"))
+  expect_error(icebergr_write(catalog, "db.u", data.frame(id = 1L)), "is there already and holds \"metadata\"")
+})
+
 test_that("a table that keeps its data keeps it through a purge", {
   catalog <- local_directory_catalog()
   icebergr_write(catalog, "db.t", data.frame(id = 1:3), properties = c("gc.enabled" = "false"))

@@ -120,25 +120,34 @@ impl From<Stopped> for Failed {
     }
 }
 
-/// The shared runtime, started on first use.
+/// How many threads to start.
 ///
-/// Two worker threads by default. That keeps us inside CRAN's limit on
-/// parallelism during checks and is ample for work that is almost entirely IO
-/// bound; it can be raised for large scans with `ICEBERGR_WORKER_THREADS`, up
-/// to `MAX_WORKER_THREADS`.
+/// Two by default. That keeps us inside CRAN's limit on parallelism during
+/// checks and is ample for work that is almost entirely IO bound; it can be
+/// raised for large scans with `ICEBERGR_WORKER_THREADS`, up to
+/// `MAX_WORKER_THREADS`.
+fn worker_threads() -> usize {
+    std::env::var("ICEBERGR_WORKER_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .map_or(2, |n| n.min(MAX_WORKER_THREADS))
+}
+
+/// How many threads there are, or would be if they were started now.
+pub fn threads_taken() -> usize {
+    TOKIO.get().map_or_else(worker_threads, |(_, rt)| {
+        rt.handle().metrics().num_workers()
+    })
+}
+
+/// The shared runtime, started on first use.
 fn tokio_runtime() -> Result<&'static TokioRuntime, Stopped> {
     let (owner, rt) = TOKIO.get_or_init(|| {
         // Here because nothing reads a manifest except on this runtime.
         crate::avro::accept_any_field_name();
-        let workers = std::env::var("ICEBERGR_WORKER_THREADS")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| *n > 0)
-            .map(|n| n.min(MAX_WORKER_THREADS))
-            .unwrap_or(2);
-
         let rt = Builder::new_multi_thread()
-            .worker_threads(workers)
+            .worker_threads(worker_threads())
             .thread_name("icebergr")
             .enable_all()
             .build()

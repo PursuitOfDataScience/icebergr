@@ -428,6 +428,16 @@ impl DirectoryCatalog {
         })
     }
 
+    /// Whether `entry` of a table's directory is all there is of a table before its first
+    /// metadata file: a metadata directory with nothing in it but files under a temporary
+    /// name. Its writer is at it now, or was stopped then.
+    fn is_table_begun(entry: &fs::DirEntry) -> bool {
+        entry.file_name() == "metadata"
+            && fs::read_dir(entry.path()).is_ok_and(|mut entries| {
+                entries.all(|e| e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with('.')))
+            })
+    }
+
     /// Subdirectories of `dir` that are not hidden, sorted by name.
     fn child_dirs(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
         let mut out = Vec::new();
@@ -633,16 +643,23 @@ impl Catalog for DirectoryCatalog {
             ));
         }
         let dir = self.namespace_dir(namespace)?;
-        if dir.exists() {
-            return Err(Error::new(
+        let already = || {
+            Error::new(
                 ErrorKind::NamespaceAlreadyExists,
                 format!("namespace {} already exists", namespace.join(".")),
-            ));
+            )
+        };
+        if dir.exists() {
+            return Err(already());
         }
         if let Some(parent) = namespace.parent() {
             self.require_namespace(&parent)?;
         }
-        fs::create_dir(&dir).map_err(|e| io_err("could not create", &dir, e))?;
+        fs::create_dir(&dir).map_err(|e| match e.kind() {
+            // Another process has made it since.
+            std::io::ErrorKind::AlreadyExists => already(),
+            _ => io_err("could not create", &dir, e),
+        })?;
         self.get_namespace(namespace).await
     }
 
@@ -727,22 +744,31 @@ impl Catalog for DirectoryCatalog {
             }
         }
         let table_dir = Path::new(&location);
-        if Self::is_table_dir(table_dir) {
-            return Err(Error::new(
+        let already = || {
+            Error::new(
                 ErrorKind::TableAlreadyExists,
                 format!(
                     "table {}.{} already exists",
                     namespace.join("."),
                     ident.name()
                 ),
-            ));
-        }
+            )
+        };
         let inside = match fs::read_dir(table_dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             entries => entries
-                .and_then(|mut entries| entries.next().transpose())
+                .and_then(|mut entries| {
+                    entries
+                        .find(|entry| !entry.as_ref().is_ok_and(Self::is_table_begun))
+                        .transpose()
+                })
                 .map_err(|e| io_err("could not list", table_dir, e))?,
         };
+        // Asked after that, for another process may be making this table too, and what the
+        // directory holds is that table's then.
+        if Self::is_table_dir(table_dir) {
+            return Err(already());
+        }
         if let Some(entry) = inside {
             return Err(Error::new(
                 ErrorKind::PreconditionFailed,
@@ -760,20 +786,12 @@ impl Catalog for DirectoryCatalog {
         let metadata = TableMetadataBuilder::from_table_creation(creation)?
             .build()?
             .metadata;
-        let metadata_location = self.write_version(&ident, 1, &metadata).map_err(|e| {
-            if e.kind() == CONFLICT {
-                Error::new(
-                    ErrorKind::TableAlreadyExists,
-                    format!(
-                        "table {}.{} already exists",
-                        namespace.join("."),
-                        ident.name()
-                    ),
-                )
-            } else {
-                e
-            }
-        })?;
+        let metadata_location =
+            self.write_version(&ident, 1, &metadata)
+                .map_err(|e| match e.kind() {
+                    CONFLICT => already(),
+                    _ => e,
+                })?;
         self.build_table(&ident, metadata, metadata_location)
     }
 

@@ -103,6 +103,18 @@ fn rs_build_info() -> List {
     )
 }
 
+/// What is in force in this process, for a report of a problem.
+#[extendr]
+fn rs_sitrep() -> List {
+    let limit = runtime::timeout_duration();
+    list!(
+        threads = i32::try_from(runtime::threads_taken()).unwrap_or(i32::MAX),
+        time_limit = limit.map_or(f64::INFINITY, |limit| limit.as_secs_f64()),
+        // Making the client looks for this computer's root certificates.
+        https = http::client().err().map(|e| errors::describe(&e)),
+    )
+}
+
 /// Whether an external pointer still points at anything.
 ///
 /// A catalog or table handle that has been through `saveRDS()`/`readRDS()`,
@@ -124,6 +136,7 @@ fn rs_ptr_is_null(x: Robj) -> bool {
 extendr_module! {
     mod icebergr;
     fn rs_build_info;
+    fn rs_sitrep;
     fn rs_ptr_is_null;
     use catalog;
     use table;

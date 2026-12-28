@@ -18,6 +18,7 @@ one <- function(library, cases_file, warehouse, name, make) {
   catalog <- icebergr::icebergr_catalog("directory", warehouse = warehouse)
   if (make) {
     cases[[name]]$make(catalog)
+    cases[[name]]$own(catalog)
     return(NULL)
   }
   state <- cases[[name]]$open(catalog)

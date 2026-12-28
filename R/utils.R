@@ -293,7 +293,8 @@ local_path <- function(x, windows = .Platform$OS.type == "windows") {
 #' Which elements of `x` are not text that Rust can take: it has to be UTF-8
 #' @noRd
 not_text <- function(x) {
-  which(Encoding(x) == "bytes" | !validUTF8(enc2utf8(x)))
+  # As it is, too: before R 4.3, enc2utf8() makes "<e9>" of a byte that is no character.
+  which(Encoding(x) == "bytes" | !validEnc(x) | !validUTF8(enc2utf8(x)))
 }
 
 #' Is an environment variable set to something meaning "yes"?

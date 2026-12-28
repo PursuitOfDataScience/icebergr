@@ -2,7 +2,7 @@
 
 local_duckdb <- function(env = parent.frame()) {
   skip_if_not_installed("DBI", "1.2.0")
-  skip_if_not_installed("duckdb")
+  skip_if_not_installed("duckdb", "2.0.0")
   con <- suppressMessages(DBI::dbConnect(duckdb::duckdb()))
   withr::defer(DBI::dbDisconnect(con), envir = env)
   # Nothing here may need what DuckDB downloads.

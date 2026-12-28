@@ -128,7 +128,8 @@ test_that("a pipeline runs again what depends on a table when that has a new sna
   run <- function() {
     suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
     done <- targets::tar_progress()
-    done$name[done$progress == "completed"]
+    # "built" in older versions.
+    done$name[done$progress %in% c("completed", "built")]
   }
   expect_setequal(run(), c("events", "large", "total"))
   expect_equal(targets::tar_read(total), 5)

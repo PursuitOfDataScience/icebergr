@@ -178,6 +178,9 @@ tables that another engine had changed; see "Bug fixes".
 * `icebergr_snapshots()` has a column `deleted_records`. A count that a writer left out
   because it was zero is 0, and no longer `NA`. `icebergr_schema()` has the columns
   `identifier`, `initial_default` and `write_default`.
+* **`icebergr_sitrep()` shows what a report of a problem should say**: versions, what this
+  build has, threads, time limit, whether HTTPS works, and the names of the settings that are
+  set, never what they hold.
 
 ## Faster
 
@@ -370,7 +373,8 @@ tables that another engine had changed; see "Bug fixes".
   `"tags.element"`, `"scores.value"`. A name in one of them that is in neither the data nor
   the table is an error, where `icebergr_update_schema()` ignored it.
 * Text that is not UTF-8 is refused by its column and row, and in a column's name as well.
-  A name used to end in a Rust panic.
+  A name used to end in a Rust panic, and R 4.2 had each such byte stored as its number,
+  `<e9>`.
 * Row names were dropped without a word, and are now with one.
 * `select()` on a table knows the columns' types, so `where(is.numeric)` works in it.
   `filter(.by =)` and `slice_head(by =)` are refused instead of ignored.
@@ -396,6 +400,9 @@ tables that another engine had changed; see "Bug fixes".
   `pull(name = )` could pair a value with another row's name, and `count(wt = )` takes
   an expression.
 * A filter works where `options(OutDec = ",")` is set.
+* **Several processes can write their first tables at the same moment**, into a namespace or
+  a table that is not there yet. All but one of them failed with "File exists" or "already
+  exists", because the first had made it after they had looked.
 * Dropping a table from a `directory` catalog removes what expired snapshots and failed
   writes had left, so that a table of that name can be created again. A file that is not
   Iceberg's stays and is named.

@@ -243,7 +243,7 @@ test_that("a set can hold NA and NaN, which are apart as match() has it", {
   expect_equal(js(amount %in% c(NaN, 1)), '{"op":"in","col":"amount","values":[1],"nan":true}')
   expect_equal(js(label %in% NA), '{"op":"in","col":"label","values":[],"na":true}')
   # Each missing value of its class, in a list as well.
-  expect_equal(js(day %in% as.Date(c(NA, 1))), '{"op":"in","col":"day","values":[{"days":"1"}],"na":true}')
+  expect_equal(js(day %in% .Date(c(NA, 1))), '{"op":"in","col":"day","values":[{"days":"1"}],"na":true}')
   expect_equal(js(id %in% list(1L, NA)), '{"op":"in","col":"id","values":[1],"na":true}')
 })
 
@@ -512,8 +512,8 @@ test_that("a filter means the same whatever R prints as a decimal mark", {
   want <- js(amount > 1.5)
   withr::local_options(OutDec = ",")
   expect_equal(js(amount > 1.5), want)
-  expect_match(js(ts > as.POSIXct(0.5, tz = "UTC")), '"instant":"500000"', fixed = TRUE)
-  expect_match(js(day > as.Date(1.5)), '"days":"1.5"', fixed = TRUE)
+  expect_match(js(ts > .POSIXct(0.5, "UTC")), '"instant":"500000"', fixed = TRUE)
+  expect_match(js(day > .Date(1.5)), '"days":"1.5"', fixed = TRUE)
 })
 
 test_that("a value that is not UTF-8 is refused, and text in another encoding is converted", {

@@ -31,14 +31,26 @@ icebergr_create_namespace <- function(catalog, namespace, properties = NULL) {
   # unconditionally, so asking for a namespace that already exists is an error
   # rather than a silent no-op.
   for (i in seq_len(length(levels) - 1L)) {
-    parent <- levels[seq_len(i)]
-    if (!rs_namespace_exists(catalog$ptr, parent)) {
-      rs_create_namespace(catalog$ptr, parent, character(), character())
-    }
+    ensure_namespace(catalog, levels[seq_len(i)])
   }
 
   rs_create_namespace(catalog$ptr, levels, names(props), unname(props))
   invisible(catalog)
+}
+
+#' Make a namespace that something else needs, unless it is there
+#'
+#' Several processes may write their first tables at the same moment, and then only one of
+#' them makes the namespace, which is all that the others want.
+#' @noRd
+ensure_namespace <- function(catalog, levels) {
+  if (!rs_namespace_exists(catalog$ptr, levels)) {
+    tryCatch(
+      icebergr_create_namespace(catalog, I(levels)),
+      icebergr_already_exists = function(e) NULL
+    )
+  }
+  invisible()
 }
 
 #' Drop a namespace
@@ -957,6 +969,22 @@ icebergr_write <- function(catalog, table, data,
     )
   }
 
+  if (!exists) {
+    ensure_namespace(catalog, ident$namespace)
+    # All of a data frame, and not its first no rows: what a list holds is seen in it.
+    prototype <- data
+    if (!is.data.frame(data)) {
+      data <- as_stream(data)
+      prototype <- data$get_schema()
+    }
+    tbl <- tryCatch(
+      # Not do.call(), which has an error name the whole function, and the data, as its call.
+      rlang::inject(icebergr_create_table(catalog, table, prototype, !!!create_args)),
+      icebergr_already_exists = function(e) if (mode == "create") rlang::cnd_signal(e)
+    )
+    # Another process was quicker, and these rows go into the table that it made.
+    exists <- is.null(tbl)
+  }
   if (exists) {
     if (length(create_args)) {
       warn(paste0(
@@ -965,18 +993,6 @@ icebergr_write <- function(catalog, table, data,
       ))
     }
     tbl <- icebergr_table(catalog, table)
-  } else {
-    if (!rs_namespace_exists(catalog$ptr, ident$namespace)) {
-      icebergr_create_namespace(catalog, I(ident$namespace))
-    }
-    # All of a data frame, and not its first no rows: what a list holds is seen in it.
-    prototype <- data
-    if (!is.data.frame(data)) {
-      data <- as_stream(data)
-      prototype <- data$get_schema()
-    }
-    # Not do.call(), which has an error name the whole function, and the data, as its call.
-    tbl <- rlang::inject(icebergr_create_table(catalog, table, prototype, !!!create_args))
   }
 
   if (exists && mode == "overwrite") {

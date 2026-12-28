@@ -160,9 +160,21 @@ icebergr_verify <- function(citation, x) {
 #' @export
 #' @noRd
 format.icebergr_citation <- function(x, style = "text", ...) {
-  out <- NextMethod()
-  if (style %in% c("text", "html", "textVersion")) {
-    for (special in c("_", "#", "$")) out <- gsub(paste0("\\", special), special, out, fixed = TRUE)
+  class(x) <- setdiff(class(x), "icebergr_citation")
+  for_reading <- style %in% c("text", "html", "textVersion")
+  if (for_reading && getRversion() < "4.4.0") {
+    # They show my\_events as "my_ events", and my{\_}events as it should be.
+    kept <- attributes(x)
+    x <- lapply(unclass(x), function(entry) {
+      text <- vapply(entry, is.character, NA)
+      entry[text] <- lapply(entry[text], gsub, pattern = "(\\\\[_&%$#])", replacement = "{\\1}")
+      entry
+    })
+    attributes(x) <- kept
+  }
+  out <- format(x, style = style, ...)
+  if (for_reading) {
+    for (special in c("_", "#", "$", "%", "&")) out <- gsub(paste0("\\", special), special, out, fixed = TRUE)
   }
   out
 }

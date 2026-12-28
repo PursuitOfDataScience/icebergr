@@ -14,6 +14,8 @@
 
 rs_build_info <- function() rust(.Call(wrap__rs_build_info))
 
+rs_sitrep <- function() rust(.Call(wrap__rs_sitrep))
+
 rs_ptr_is_null <- function(x) rust(.Call(wrap__rs_ptr_is_null, x))
 
 rs_catalog_connect <- function(kind, name, storage, keys, values, guarded) {

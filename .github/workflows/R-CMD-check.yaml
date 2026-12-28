@@ -46,11 +46,10 @@ jobs:
   #     the C that build scripts generate and reports line-ending and pragma
   #     NOTEs, and the unoptimised staticlib still contains exit/abort/stderr,
   #     tripping "checking compiled code". 3 WARNINGs and 3 NOTEs against 0.
-  #   * Turning LTO off (CARGO_PROFILE_RELEASE_LTO=false, codegen-units 16) made
-  #     it *worse*: install went 735s to 905s CPU with elapsed flat at ~480s,
-  #     and the installed size went 27 Mb to 60 Mb. LTO is not the bottleneck --
-  #     compiling ~263 dependency crates is, and the runner has two cores, so
-  #     raising CARGO_BUILD_JOBS does not help either.
+  #   * Turning LTO off, with 16 codegen units, saves 8% of the time and makes the
+  #     library 88 MB instead of 51 MB. src/rust/Cargo.toml has the numbers of each
+  #     profile. What takes the time is compiling the dependencies, and the runner
+  #     has two cores, so raising CARGO_BUILD_JOBS does not help either.
   check:
     runs-on: ${{ matrix.config.os }}
     if: inputs.rust_only != true

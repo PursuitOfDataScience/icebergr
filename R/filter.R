@@ -842,7 +842,7 @@ negate <- function(node) {
 
 #' @noRd
 json_string <- function(x) {
-  x <- enc2utf8(as.character(x))
+  x <- as.character(x)
   bad <- not_text(x)
   if (length(bad)) {
     abort(
@@ -853,6 +853,7 @@ json_string <- function(x) {
       call = user_call()
     )
   }
+  x <- enc2utf8(x)
   x <- gsub("\\", "\\\\", x, fixed = TRUE)
   x <- gsub('"', '\\"', x, fixed = TRUE)
   x <- gsub("\b", "\\b", x, fixed = TRUE)

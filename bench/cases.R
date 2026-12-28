@@ -1,5 +1,7 @@
-# What compare.R and memory.R measure. A case makes its tables with `make(catalog)`, once;
-# `open(catalog)` returns what `run(state)` needs, in each process; and only `run()` is timed.
+# What compare.R and memory.R measure. `make(catalog)` makes the tables that a case reads, once.
+# `own(catalog)` makes those that it writes to, once for each of two versions that are compared.
+# `open(catalog)` returns what `run(state)` needs, in each process, and only `run()` is timed.
+# `after(state, result)` undoes what was written and returns the next state.
 
 rows <- as.integer(as.numeric(Sys.getenv("ROWS", "2e6")))
 
@@ -21,18 +23,29 @@ mixed <- function(n = rows) {
   )
 }
 
-# Made unless another case has made it.
-table_of <- function(catalog, name, data, ...) {
-  if (!icebergr::icebergr_table_exists(catalog, name)) {
-    icebergr::icebergr_write(catalog, name, data(), ...)
-  }
+case <- function(run, open, make = function(catalog) NULL, own = function(catalog) NULL,
+                 after = function(state, result) state) {
+  list(make = make, own = own, open = open, run = run, after = after)
 }
+# A case that reads one table, which another case may have made already.
 reads <- function(name, data, run) {
-  list(
-    make = function(catalog) table_of(catalog, name, data),
+  case(
+    run = run,
     open = function(catalog) icebergr::icebergr_table(catalog, name),
-    run = run
+    make = function(catalog) {
+      if (!icebergr::icebergr_table_exists(catalog, name)) icebergr::icebergr_write(catalog, name, data())
+    }
   )
+}
+
+# What a case writes is in a table of its version's own.
+side <- "a"
+mine <- function(name) paste0(side, ".", name)
+undo <- function(tbl, was) {
+  suppressMessages({
+    tbl <- icebergr::icebergr_rollback(tbl, summary(was)$snapshot_id)
+    icebergr::icebergr_expire_snapshots(tbl, older_than = Sys.time() + 1, retain_last = 1L, delete_files = TRUE)
+  })
 }
 
 cases <- list(
@@ -60,7 +73,7 @@ cases <- list(
   "collect text" = reads("db.mixed", mixed, function(tbl) {
     icebergr::icebergr_collect(icebergr::icebergr_scan(tbl, select = c("few", "many")))
   }),
-  "collect eight files" = list(
+  "collect eight files" = case(
     make = function(catalog) {
       if (icebergr::icebergr_table_exists(catalog, "db.files")) return()
       tbl <- icebergr::icebergr_write(catalog, "db.files", mixed(rows %/% 8L))
@@ -92,5 +105,40 @@ cases <- list(
   "as an Arrow stream" = reads("db.mixed", mixed, function(tbl) {
     stream <- nanoarrow::as_nanoarrow_array_stream(tbl)
     while (!is.null(stream$get_next())) NULL
-  })
+  }),
+  "write a table" = case(
+    open = function(catalog) list(catalog = catalog, data = mixed()),
+    run = function(state) icebergr::icebergr_write(state$catalog, mine("written"), state$data),
+    after = function(state, tbl) {
+      icebergr::icebergr_drop_table(state$catalog, mine("written"), purge = TRUE)
+      state
+    }
+  ),
+  "append 10 rows after 500 times" = case(
+    own = function(catalog) {
+      data <- mixed(10L)
+      tbl <- icebergr::icebergr_write(catalog, mine("many"), data)
+      for (i in 2:500) tbl <- icebergr::icebergr_append(tbl, data)
+    },
+    open = function(catalog) list(tbl = icebergr::icebergr_table(catalog, mine("many")), data = mixed(10L)),
+    run = function(state) icebergr::icebergr_append(state$tbl, state$data),
+    after = function(state, tbl) list(tbl = tbl, data = state$data)
+  ),
+  "delete one row in ten" = case(
+    own = function(catalog) icebergr::icebergr_write(catalog, mine("deleted"), mixed()),
+    open = function(catalog) icebergr::icebergr_table(catalog, mine("deleted")),
+    run = function(tbl) suppressMessages(icebergr::icebergr_delete(tbl, k <= 100L)),
+    after = function(was, tbl) undo(tbl, was)
+  ),
+  "upsert one row in ten" = case(
+    own = function(catalog) icebergr::icebergr_write(catalog, mine("upserted"), mixed()),
+    open = function(catalog) {
+      new <- mixed()
+      new <- new[new$k <= 100L, ]
+      new$x <- new$x + 1
+      list(tbl = icebergr::icebergr_table(catalog, mine("upserted")), new = new)
+    },
+    run = function(state) suppressMessages(icebergr::icebergr_upsert(state$tbl, state$new, by = "id")),
+    after = function(state, tbl) list(tbl = undo(tbl, state$tbl), new = state$new)
+  )
 )

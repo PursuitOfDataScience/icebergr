@@ -54,6 +54,9 @@ the result of a query as it comes from DuckDB, without a data frame in between:
 }\if{html}{\out{</div>}}
 
 For a dplyr pipeline on a table of DuckDB, the query is \code{dbplyr::sql_render(pipeline)}.
+
+Use duckdb 2.0.0 or later for this: with it, lists, maps, variants and geometries come as
+they are.
 }
 
 \section{DuckDB's own extension for Iceberg}{

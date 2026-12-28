@@ -164,6 +164,38 @@ test_that("a table that icebergr_write() makes stays when it may have the rows",
   expect_true(icebergr_table_exists(catalog, "db.t"))
 })
 
+test_that("a namespace or a table that another process makes meanwhile is as good", {
+  catalog <- local_directory_catalog()
+  first <- icebergr_write(catalog, c("a", "b", "t"), data.frame(id = 1:2))
+  # It asks what is there, and only then has the other one made it.
+  local_mocked_bindings(
+    rs_namespace_exists = function(...) FALSE,
+    rs_table_exists = function(...) FALSE
+  )
+  expect_equal(icebergr_count(icebergr_write(catalog, c("a", "b", "u"), data.frame(id = 1:3))), 3)
+  expect_equal(icebergr_count(icebergr_write(catalog, c("a", "b", "t"), data.frame(id = 3L))), 3)
+  # A stream can be read only once.
+  stream <- nanoarrow::as_nanoarrow_array_stream(data.frame(id = 4:5))
+  expect_equal(icebergr_count(icebergr_write(catalog, c("a", "b", "t"), stream)), 5)
+  expect_warning(
+    icebergr_write(catalog, c("a", "b", "t"), data.frame(id = 6L), partition_by = "id"),
+    "already exists, so `partition_by` had no effect"
+  )
+  expect_message(
+    tbl <- icebergr_write(catalog, c("a", "b", "t"), data.frame(id = 7L), mode = "overwrite"),
+    "Replaced 6 rows with 1"
+  )
+  expect_error(
+    icebergr_write(catalog, c("a", "b", "t"), data.frame(id = 8L), mode = "create"),
+    "already exists",
+    class = "icebergr_already_exists"
+  )
+  expect_equal(icebergr_collect(icebergr_reload(tbl))$id, 7L)
+  # Who asks for the namespace itself is told that it is there.
+  expect_error(icebergr_create_namespace(catalog, c("a", "b")), "already exists", class = "icebergr_already_exists")
+  expect_no_error(icebergr_create_namespace(catalog, c("a", "c")))
+})
+
 test_that("each snapshot records which engine wrote it, unless told otherwise", {
   catalog <- local_directory_catalog()
   tbl <- icebergr_write(catalog, "db.t", data.frame(id = 1L))

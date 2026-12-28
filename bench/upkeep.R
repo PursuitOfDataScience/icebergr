@@ -4,7 +4,11 @@
 #
 # The same rows are appended to two tables, 500 times 1,000 of them unless told otherwise. One
 # stays as it is, the other is compacted and loses the snapshots from before. The numbers in
-# vignettes/upkeep.Rmd are from here. How the times are compared is told in compare.R.
+# vignettes/upkeep.Rmd are from here.
+#
+# One process times both tables, 25 times each (PAIRS) after 3 that do not count, and the one
+# that goes first changes with each pair. The interval is a bootstrap of the median ratio, and p
+# is that of a paired Wilcoxon test.
 
 args <- commandArgs(TRUE)
 if (!length(args)) stop("usage: Rscript bench/upkeep.R LIBRARY [APPENDS] [ROWS]")

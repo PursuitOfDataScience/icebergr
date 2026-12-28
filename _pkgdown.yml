@@ -25,6 +25,8 @@ navbar:
       href: articles/getting-started.html
     - text: What Iceberg is, and what it fixes
       href: articles/table-format.html
+    - text: 'Coming from Python, Spark or DuckDB'
+      href: articles/coming-from.html
     - text: Predicate and projection pushdown
       href: articles/pushdown.html
     - text: 'Time travel: snapshots, timestamps and branches'
@@ -54,6 +56,7 @@ articles:
   contents:
   - getting-started
   - table-format
+  - coming-from
   - pushdown
   - time-travel
   - reproducible
@@ -169,10 +172,12 @@ reference:
   desc: >
     Which parts of the Iceberg spec this build supports, and for each gap,
     whether it is missing here or missing in `iceberg-rust`. What an error's
-    class says, and what happens when a commit's answer is lost.
+    class says, and what happens when a commit's answer is lost. What to put into a
+    report of a problem.
   contents:
   - icebergr_spec_support
   - icebergr_errors
+  - icebergr_sitrep
 - title: Examples and package overview
   contents:
   - icebergr_example_table

@@ -294,8 +294,9 @@ the `reason` column says which.
 
 ## Where next
 
-Eight vignettes go deeper on one theme each:
+Nine vignettes go deeper on one theme each:
 
+* `vignette("coming-from")`: what you know from PyIceberg, Spark or DuckDB, in icebergr
 * `vignette("table-format")`: what Iceberg is, and what it fixes
 * `vignette("pushdown")`: how a filter prunes files and row groups
 * `vignette("time-travel")`: snapshots, timestamps, branches and expiry

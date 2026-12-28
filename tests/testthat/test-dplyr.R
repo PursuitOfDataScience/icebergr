@@ -129,7 +129,7 @@ test_that("a renamed scan can be evaluated in R, appended, and scanned for its m
 
   scan <- icebergr_scan(tbl, select = c("id", "_file", "_pos")) |> rename(file = "_file", row = "_pos")
   expect_equal(names(scan), c("id", "file", "row"))
-  expect_equal(collect(filter(scan, id > 18L))$row, 18:19)
+  expect_equal(as.numeric(collect(filter(scan, id > 18L))$row), 18:19)
 })
 
 test_that("names for columns are checked", {
@@ -265,6 +265,8 @@ test_that("filter() and its relatives keep the rows that they keep of the collec
     grepl("^a", g), !grepl("^av", g), startsWith(place$tag, "ap"), x %in% c(1, NA), !(y %in% c(1, NA)),
     (x > 0) %in% TRUE, !((x > 0) %in% TRUE), is.finite(y), is.infinite(x)
   )
+  # Before that, if_any() of no column was TRUE.
+  if (packageVersion("dplyr") < "1.2.0") pushed <- setdiff(pushed, rlang::exprs(if_any(c(), is.na)))
   local <- rlang::exprs(
     x > y, near(x, 1), coalesce(x, 0) > 0, case_when(x > 0 ~ TRUE, .default = FALSE), nchar(g) == 5L,
     if_any(c(x, y), ~ abs(.x) > 2), if_all(c(x, y), ~ .x^2 > 1), grepl("an", g), grepl("^A", g, ignore.case = TRUE),

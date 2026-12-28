@@ -159,11 +159,18 @@ pub async fn is_gone(io: &FileIO, path: &str) -> Result<bool> {
     if backend_for(path)? != Backend::Local {
         return Ok(!io.exists(path).await?);
     }
-    match std::fs::metadata(local_path(path)) {
+    let look = || match std::fs::metadata(local_path(path)) {
         Ok(_) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(e) => Err(Error::new(ErrorKind::Unexpected, format!("{path}: {e}"))),
+    };
+    let found = look();
+    if cfg!(windows) && !matches!(found, Ok(true)) {
+        // Windows keeps a file that is being deleted for a moment, and lets nobody near it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        return look();
     }
+    found
 }
 
 /// `path` with the scheme that uses TLS.

@@ -52,9 +52,7 @@ revive_table <- function(x) {
   namespace <- x$ident[-n]
   name <- x$ident[[n]]
   if (identical(catalog$type, "memory") && !is.null(x$metadata_location)) {
-    if (!rs_namespace_exists(catalog$ptr, namespace)) {
-      icebergr_create_namespace(catalog, namespace)
-    }
+    ensure_namespace(catalog, namespace)
     ptr <- rs_register_table(catalog$ptr, namespace, name, x$metadata_location)
   } else {
     now <- rs_table_open(catalog$ptr, namespace, name)

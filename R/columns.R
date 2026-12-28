@@ -232,12 +232,22 @@ column_array <- function(x, path, call) {
     # Iceberg has no order for labels to have.
     class(x) <- "factor"
   }
+  # Before R 4.3, R makes "<e9>" of a byte that is no character when it hands text on. From
+  # then on the byte arrives as it is, and align.rs finds it.
+  if (getRversion() < "4.3.0") refuse_not_text(x, path, call)
   tryCatch(nanoarrow::as_nanoarrow_array(x), error = function(e) {
     # Text that is marked as bytes, which has no characters until somebody says what
-    # they are. Text that says it is UTF-8 and is not, align.rs finds.
-    text <- if (is.factor(x)) as.character(x) else x
-    bad <- if (is.character(text)) not_text(text)
-    if (!length(bad)) stop(e)
+    # they are.
+    refuse_not_text(x, path, call)
+    stop(e)
+  })
+}
+
+#' @noRd
+refuse_not_text <- function(x, path, call) {
+  text <- if (is.factor(x)) as.character(x) else x
+  bad <- if (is.character(text)) not_text(text)
+  if (length(bad)) {
     abort(
       c(
         paste0("Column `", path, "` holds text that is not UTF-8", in_row(path, bad[[1L]]), "."),
@@ -245,7 +255,7 @@ column_array <- function(x, path, call) {
       ),
       call = call
     )
-  })
+  }
 }
 
 #' A vector without its class, or any other attribute
