@@ -24,7 +24,7 @@ use iceberg::metadata_columns::{
 use iceberg::scan::{FileScanTask, TableScan};
 use iceberg::spec::{FormatVersion, Operation, Snapshot, Type};
 
-use crate::arrow_bridge::{BlockingBatchReader, RReader, export_reader};
+use crate::arrow_bridge::{BlockingBatchReader, RReader, export_reader, with_names};
 use crate::conditions::Conditions;
 use crate::convert::ForR;
 use crate::errors::{Kind, RError, RResult, ctx};
@@ -327,12 +327,14 @@ fn fallback_schema(tbl: &RTable, select: &Option<Vec<String>>, at: &ReadAt) -> R
 ///
 /// `for_r` converts the types nanoarrow cannot turn into R vectors (uuid,
 /// fixed) as batches arrive; the raw stream handed to arrow or DuckDB keeps
-/// Iceberg's own Arrow types. `conditions` is the part of the filter that R evaluates.
+/// Iceberg's own Arrow types. `names` are for the columns of `select`, if those are not to be
+/// called as the table calls them. `conditions` is the part of the filter that R evaluates.
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn rs_scan_start(
     tbl: ExternalPtr<RTable>,
     select: Nullable<Vec<String>>,
+    names: Nullable<Vec<String>>,
     filter_json: Nullable<String>,
     snapshot_id: Nullable<String>,
     branch: Nullable<String>,
@@ -377,7 +379,14 @@ fn rs_scan_start(
         .map_err(|e| ctx("could not start the scan", e))?;
     let fallback = fallback_schema(&tbl, &select, &at)?;
     let converter = ForR::new(&schema, for_r);
-    let reader = BlockingBatchReader::new(batches, fallback, Some(converter), conditions, limit)?;
+    let reader = BlockingBatchReader::new(
+        batches,
+        fallback,
+        Some(converter),
+        conditions,
+        names.into_option(),
+        limit,
+    )?;
     Ok(ExternalPtr::new(RReader::new(reader)))
 }
 
@@ -387,6 +396,7 @@ fn rs_scan_start(
 fn rs_scan_prototype(
     tbl: ExternalPtr<RTable>,
     select: Nullable<Vec<String>>,
+    names: Nullable<Vec<String>>,
     snapshot_id: Nullable<String>,
     branch: Nullable<String>,
     stream_addr: &str,
@@ -394,6 +404,7 @@ fn rs_scan_prototype(
     let at = tbl.read_at(snapshot_id.into_option(), branch.into_option())?;
     let schema = fallback_schema(&tbl, &select.into_option(), &at)?;
     let schema = ForR::new(tbl.schema_at(&at)?.as_ref(), true).convert_schema(&schema);
+    let schema = with_names(&schema, &names.into_option());
     export_reader(
         stream_addr,
         Box::new(RecordBatchIterator::new(std::iter::empty(), schema)),

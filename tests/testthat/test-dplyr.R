@@ -17,11 +17,199 @@ test_that("filter and select push down, and collect reads", {
   expect_equal(nrow(icebergr_scan_plan(q)), nrow(direct))
 })
 
-test_that("tidyselect helpers work, renames do not", {
+test_that("tidyselect helpers work", {
   tbl <- local_fixture_table(rows = 5)
   q <- dplyr::select(tbl, dplyr::starts_with("re"), id)
-  expect_equal(q$select, c("recorded_at", "id"))
-  expect_error(dplyr::select(tbl, new = id), "cannot rename")
+  expect_equal(names(q), c("recorded_at", "id"))
+  expect_error(dplyr::select(tbl, starts_with("zz")), "chose no columns")
+})
+
+test_that("columns are renamed and moved as in the collected data, by every way of reading", {
+  d <- tibble::tibble(
+    a = 1:6, b = letters[1:6], c = a * 1.5, day = as.Date("2026-01-01") + 0:5,
+    st = data.frame(a = a * 10L, b = rev(b))
+  )
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", d)
+  withr::local_package("dplyr", warn.conflicts = FALSE)
+  pipelines <- list(
+    function(x) rename(x, when = day),
+    function(x) rename(x, a = b, b = a),
+    function(x) {
+      x |>
+        rename(a = b, b = a) |>
+        filter(b > 2, a != "d")
+    },
+    function(x) {
+      x |>
+        filter(a > 2) |>
+        rename(b = a, a = b) |>
+        filter(b < 6) |>
+        select(a, b)
+    },
+    function(x) {
+      x |>
+        select(x = a, day, c) |>
+        filter(x > 1, c < 8)
+    },
+    function(x) {
+      x |>
+        select(b = a) |>
+        filter(b > 4)
+    },
+    function(x) {
+      x |>
+        rename(place = st) |>
+        filter(place$a > 20) |>
+        select(place, a)
+    },
+    function(x) relocate(x, day),
+    function(x) relocate(x, st, c, .before = b),
+    function(x) relocate(x, where(is.numeric), .after = last_col()),
+    function(x) relocate(x, when = day, .after = a),
+    function(x) {
+      x |>
+        rename_with(toupper) |>
+        filter(if_all(c(A, C), ~ .x > 2))
+    },
+    function(x) {
+      x |>
+        rename_with(~ paste0(.x, "_1"), starts_with("d")) |>
+        relocate(day_1)
+    },
+    function(x) rename_with(x, function(n, by) paste0(by, n), .cols = c(a, b), by = "x_"),
+    function(x) {
+      x |>
+        rename(n = a) |>
+        slice_head(n = 2) |>
+        select(m = n, everything())
+    },
+    function(x) {
+      x |>
+        select(-b) |>
+        rename(b = c) |>
+        relocate(b)
+    }
+  )
+  for (pipeline in pipelines) {
+    want <- pipeline(d)
+    scan <- pipeline(tbl)
+    about <- deparse1(body(pipeline))
+    expect_s3_class(scan, "icebergr_scan")
+    expect_equal(collect(scan), want, info = about)
+    expect_equal(names(scan), names(want), info = about)
+    expect_equal(as.data.frame(scan), as.data.frame(want), info = about)
+    expect_equal(bind_rows(icebergr_scan_batches(scan, identity)), want, info = about)
+    expect_equal(names(nanoarrow::as_nanoarrow_array_stream(scan)$get_schema()$children), names(want), info = about)
+    expect_equal(icebergr_count(scan), nrow(want), info = about)
+    # Nothing to read, and still the same columns.
+    if (is.null(unclass(scan)$limit)) {
+      none <- collect(filter(scan, FALSE))
+      expect_equal(names(none), names(want), info = about)
+      expect_equal(nrow(none), 0L)
+    }
+  }
+})
+
+test_that("a renamed scan can be evaluated in R, appended, and scanned for its metadata columns", {
+  d <- data.frame(id = 1:20, name = rep(c("ant", "bee", "cicada", "dragonfly"), 5))
+  catalog <- local_directory_catalog()
+  tbl <- icebergr_write(catalog, "db.t", d)
+  withr::local_package("dplyr", warn.conflicts = FALSE)
+  scan <- icebergr_scan(tbl, unsupported = "local") |> rename(n = id, id = name)
+  scan <- suppressMessages(filter(scan, nchar(id) > 3, n > 4L))
+  want <- filter(rename(d, n = id, id = name), nchar(id) > 3, n > 4L)
+  expect_equal(as.data.frame(scan), want)
+  # Only what was asked for comes back, whatever R needed.
+  expect_equal(as.data.frame(select(scan, k = n)), select(want, k = n))
+  expect_output(print(select(scan, k = n)), "select:   k = id", fixed = TRUE)
+
+  other <- icebergr_create_table(catalog, "db.other", data.frame(n = integer(), id = character()))
+  other <- icebergr_append(other, scan)
+  expect_equal(as.data.frame(icebergr_collect(other)), want)
+
+  scan <- icebergr_scan(tbl, select = c("id", "_file", "_pos")) |> rename(file = "_file", row = "_pos")
+  expect_equal(names(scan), c("id", "file", "row"))
+  expect_equal(collect(filter(scan, id > 18L))$row, 18:19)
+})
+
+test_that("names for columns are checked", {
+  tbl <- local_fixture_table(rows = 5)
+  expect_error(dplyr::select(tbl, a = id, b = id), "`id` was chosen twice", fixed = TRUE)
+  expect_error(dplyr::rename(tbl, day = id), "unique")
+  expect_error(dplyr::rename(tbl, x = nope), "nope")
+  expect_error(icebergr_scan(tbl, select = c(x = "id", x = "day")), "Two columns would be called `x`", fixed = TRUE)
+  expect_error(icebergr_scan(tbl, select = c(day = "id", "day")), "Two columns would be called `day`", fixed = TRUE)
+  expect_equal(names(icebergr_scan(tbl, select = c(day = "id", id = "day"))), c("day", "id"))
+  # In one call, a filter is about the table's own names.
+  got <- icebergr_collect(icebergr_scan(tbl, filter = id > 1003, select = c(day = "id", "event")))
+  expect_equal(got$day, 1004:1005)
+  # The old name is gone, as it is in dplyr.
+  scan <- dplyr::rename(tbl, n = id)
+  expect_error(dplyr::filter(scan, id > 3), "names a column of the table")
+  expect_error(dplyr::filter(scan, .data$id > 3), "`.data$id` names no column", fixed = TRUE)
+})
+
+test_that("distinct() and tally() read the columns that they are about", {
+  d <- data.frame(g = c("a", "b", "a", NA, "b"), h = c(1L, 1L, 1L, 2L, 1L), x = 1:5 / 2)
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", d)
+  withr::local_package("dplyr", warn.conflicts = FALSE)
+  same <- function(got, want) expect_equal(as.data.frame(got), as.data.frame(want))
+  same(distinct(tbl, g), distinct(d, g))
+  same(distinct(tbl, h, g), distinct(d, h, g))
+  same(distinct(tbl, up = toupper(g)), distinct(d, up = toupper(g)))
+  same(distinct(tbl, g, .keep_all = TRUE), distinct(d, g, .keep_all = TRUE))
+  same(distinct(tbl), distinct(d))
+  same(distinct(tbl, pick(starts_with("h"))), distinct(d, pick(starts_with("h"))))
+  same(distinct(rename(tbl, k = g), k), distinct(rename(d, k = g), k))
+  same(distinct(filter(tbl, x > 1), g), distinct(filter(d, x > 1), g))
+  same(tally(tbl), tally(d))
+  same(tally(tbl, wt = x, name = "sum"), tally(d, wt = x, name = "sum"))
+  expect_error(distinct(tbl, nope), "`distinct()` found no column named `nope`", fixed = TRUE)
+  read <- NULL
+  local_mocked_bindings(start_scan = function(scan, ...) {
+    read <<- scan$select
+    stop("enough")
+  })
+  expect_error(distinct(tbl, up = toupper(g)), "enough")
+  expect_equal(read, "g")
+  expect_error(count(tbl, h, wt = x * 2), "enough")
+  expect_equal(read, c("h", "x"))
+  expect_error(count(tbl, 1), "enough")
+  expect_equal(read, "g")
+})
+
+test_that("a verb that needs rows names two ways to go on, and one that changes a table its function", {
+  tbl <- local_fixture_table(rows = 5)
+  withr::local_package("dplyr", warn.conflicts = FALSE)
+  other <- data.frame(id = 1L)
+  for (x in list(tbl, icebergr_scan(tbl, limit = 3))) {
+    needs <- list(
+      arrange = quote(arrange(x, id)), mutate = quote(mutate(x, y = id)), summarise = quote(summarise(x, n = n())),
+      group_by = quote(group_by(x, event)), slice_min = quote(slice_min(x, id)), slice_tail = quote(slice_tail(x)),
+      left_join = quote(left_join(x, other, by = "id")), anti_join = quote(anti_join(x, other, by = "id")),
+      transmute = quote(transmute(x, id)), add_count = quote(add_count(x, id)), reframe = quote(reframe(x, id))
+    )
+    for (verb in names(needs)) {
+      err <- expect_error(eval(needs[[verb]]), class = "rlang_error", info = verb)
+      expect_match(conditionMessage(err), paste0("collect(x) |> ", verb, "(...)"), fixed = TRUE)
+      expect_match(conditionMessage(err), "icebergr_to_duckdb(x, con, \"t\")", fixed = TRUE)
+      expect_equal(as.character(conditionCall(err)[[1L]]), verb)
+    }
+    expect_error(rows_upsert(x, other, by = "id"), "Use icebergr_upsert().", fixed = TRUE)
+    expect_error(rows_append(x, other), "Use icebergr_append().", fixed = TRUE)
+    expect_error(rows_delete(x, other, by = "id"), "Use icebergr_delete().", fixed = TRUE)
+    expect_identical(ungroup(x), x)
+  }
+})
+
+test_that("glimpse() shows values, and the number of rows if it is known", {
+  tbl <- local_fixture_table(rows = 100)
+  said <- capture.output(dplyr::glimpse(tbl, width = 60))
+  expect_equal(said[1:2], c("Rows: 200", "Columns: 5"))
+  expect_match(said[[3]], "^\\$ id +<int> 1, 2, 3")
+  said <- capture.output(dplyr::glimpse(icebergr_scan(tbl, filter = id > 1000, select = c(n = "id")), width = 60))
+  expect_equal(said[1:2], c("Rows: ??", "Columns: 1"))
+  expect_match(said[[3]], "^\\$ n <int> 1001, 1002")
 })
 
 test_that("every tidyselect helper chooses what it chooses on the collected data", {
@@ -44,7 +232,7 @@ test_that("every tidyselect helper chooses what it chooses on the collected data
   for (e in wanted) {
     want <- names(rlang::inject(dplyr::select(d, !!e)))
     expect_no_message(scan <- rlang::inject(dplyr::select(tbl, !!e)))
-    expect_equal(scan$select, want, info = rlang::expr_text(e))
+    expect_equal(names(scan), want, info = rlang::expr_text(e))
   }
   # A decimal is a number or text, whichever it is read as.
   withr::local_options(icebergr.decimal = "character")
@@ -184,5 +372,18 @@ test_that("count() takes its groups and weights as dplyr does", {
   same(by(tbl, g, amount), by(d, g, amount))
   same(by(tbl, h, amount / 2), by(d, h, amount / 2))
   expect_error(dplyr::count(tbl, g, wt = nope), "no column named `nope`")
-  expect_error(dplyr::count(tbl, h > 1), "groups by columns only")
+  same(dplyr::count(tbl, h > 1), dplyr::count(d, h > 1))
+  same(dplyr::count(tbl, big = amount > rate, g), dplyr::count(d, big = amount > rate, g))
+  same(dplyr::count(tbl, .data[["g"]]), dplyr::count(d, .data[["g"]]))
+  same(dplyr::count(tbl, dplyr::pick(dplyr::everything())), dplyr::count(d, dplyr::pick(dplyr::everything())))
+})
+
+test_that("a read that fails is an error of the verb that was called", {
+  tbl <- icebergr_write(local_directory_catalog(), "db.t", data.frame(id = 1:3, v = 4:6))
+  file.remove(sub("^file://", "", icebergr_files(tbl)$file_path))
+  called <- function(code) conditionCall(expect_error(code, class = "icebergr_error"))
+  expect_equal(called(dplyr::collect(tbl)), quote(collect(tbl)))
+  expect_equal(called(dplyr::pull(tbl, v)), quote(pull(tbl, v)))
+  expect_equal(called(dplyr::distinct(tbl, v)), quote(distinct(tbl, v)))
+  expect_equal(called(dplyr::collect(dplyr::filter(tbl, id > 1L)))[[1L]], quote(collect))
 })

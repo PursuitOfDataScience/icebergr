@@ -16,9 +16,9 @@ use extendr_api::prelude::*;
 use iceberg::arrow::arrow_schema_to_schema_auto_assign_ids;
 use iceberg::metadata_columns::is_metadata_column_name;
 use iceberg::spec::{
-    FormatVersion, ListType, MapType, NestedFieldRef, NullOrder, PrimitiveType, Schema,
-    SchemaRef as IcebergSchemaRef, SnapshotRef, SnapshotRetention, SortDirection, SortField,
-    SortOrder, StructType, TableMetadata, Transform, Type, UnboundPartitionField,
+    FormatVersion, ListType, MAIN_BRANCH, MapType, NestedFieldRef, NullOrder, PrimitiveType,
+    Schema, SchemaRef as IcebergSchemaRef, SnapshotRef, SnapshotRetention, SortDirection,
+    SortField, SortOrder, StructType, TableMetadata, Transform, Type, UnboundPartitionField,
     UnboundPartitionSpec,
 };
 use iceberg::table::Table;
@@ -1078,12 +1078,80 @@ fn rs_table_current_snapshot(tbl: ExternalPtr<RTable>) -> Nullable<String> {
     }
 }
 
+/// Which state of the table a handle reads, for a copy of it that has to find the same one.
 #[extendr]
-fn rs_table_metadata_location(tbl: ExternalPtr<RTable>) -> Nullable<String> {
-    match tbl.table.metadata_location() {
-        Some(l) => NotNull(l.to_string()),
-        None => Null,
+fn rs_table_state(tbl: ExternalPtr<RTable>) -> List {
+    let metadata = tbl.metadata();
+    list!(
+        snapshot_id = metadata.current_snapshot_id().map(|id| id.to_string()),
+        schema_id = metadata.current_schema_id(),
+        metadata_location = tbl.table.metadata_location().map(str::to_string)
+    )
+}
+
+/// The table in the state that `rs_table_state()` said, or `NULL` if it is not there any more.
+#[extendr]
+fn rs_table_at(
+    tbl: ExternalPtr<RTable>,
+    snapshot_id: Nullable<String>,
+    schema_id: i32,
+    metadata_location: Nullable<String>,
+) -> RResult<Nullable<ExternalPtr<RTable>>> {
+    let now = tbl.metadata();
+    let id = snapshot_id.into_option();
+    let id = id.map(|id| parse_snapshot_id(&id)).transpose()?;
+    if id.is_some_and(|id| now.snapshot_by_id(id).is_none())
+        || now.schema_by_id(schema_id).is_none()
+    {
+        return Ok(Null);
     }
+    if now.current_snapshot_id() == id && now.current_schema_id() == schema_id {
+        return Ok(NotNull(tbl.at(tbl.table.clone())));
+    }
+    let failed = "could not go back to the state that was saved";
+    let then = as_it_was(now, id, schema_id).map_err(|e| ctx(failed, e))?;
+    let mut table = tbl.table.clone().into_builder().metadata(then);
+    if let NotNull(location) = metadata_location {
+        table = table.metadata_location(location);
+    }
+    Ok(NotNull(tbl.at(table.build().map_err(|e| ctx(failed, e))?)))
+}
+
+/// `now` with an earlier snapshot, or none, as its current one, and with the columns and the
+/// log that it had then.
+///
+/// As JSON, because the builder takes this for a change of the table and adds it to the log.
+fn as_it_was(
+    now: &TableMetadata,
+    snapshot: Option<i64>,
+    schema_id: i32,
+) -> serde_json::Result<TableMetadata> {
+    let mut then = serde_json::to_value(now)?;
+    then["current-schema-id"] = schema_id.into();
+    then["current-snapshot-id"] = snapshot.into();
+    if let Some(refs) = then.get_mut("refs").and_then(|refs| refs.as_object_mut()) {
+        match (snapshot, refs.get_mut(MAIN_BRANCH)) {
+            (Some(id), Some(main)) => main["snapshot-id"] = id.into(),
+            (Some(id), None) => {
+                let main = serde_json::json!({"snapshot-id": id, "type": "branch"});
+                refs.insert(MAIN_BRANCH.to_string(), main);
+            }
+            (None, _) => {
+                refs.remove(MAIN_BRANCH);
+            }
+        }
+    }
+    let log = then.get_mut("snapshot-log");
+    if let Some(log) = log.and_then(|log| log.as_array_mut()) {
+        // A table that has been rolled back is at the same snapshot for a second time.
+        let last = |entry: &serde_json::Value| entry["snapshot-id"].as_i64() == snapshot;
+        match log.iter().rposition(last) {
+            Some(last) => log.truncate(last + 1),
+            None if snapshot.is_none() => log.clear(),
+            None => {}
+        }
+    }
+    serde_json::from_value(then)
 }
 
 /// The metadata log: every earlier metadata file the table still records, with
@@ -1183,7 +1251,8 @@ extendr_module! {
     fn rs_table_snapshots;
     fn rs_table_history;
     fn rs_table_current_snapshot;
-    fn rs_table_metadata_location;
+    fn rs_table_state;
+    fn rs_table_at;
     fn rs_table_metadata_log;
     fn rs_table_refs;
     fn rs_table_properties;

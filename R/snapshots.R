@@ -48,7 +48,7 @@
 #' @export
 icebergr_snapshots <- function(tbl) {
   tbl <- live_table(tbl)
-  raw <- rs_table_snapshots(tbl$ptr)
+  raw <- rs_table_snapshots(ptr_of(tbl))
   total <- summary_number(raw$summary, "total-records")
   # Every writer leaves a count of zero out, so where there are counts a missing one is zero.
   count <- function(key) {
@@ -128,7 +128,7 @@ snapshot_named <- function(tbl, snapshot_id, as_of, ref, call = rlang::caller_en
   }
 
   if (!is.null(ref)) {
-    refs <- rs_table_refs(tbl$ptr)
+    refs <- rs_table_refs(ptr_of(tbl))
     at <- match(ref, refs$name)
     if (is.na(at)) {
       abort(
@@ -160,7 +160,7 @@ snapshot_named <- function(tbl, snapshot_id, as_of, ref, call = rlang::caller_en
     # every snapshot summary to pull out row counts nothing here looks at. Same
     # ids, measured 43x cheaper on a 60-snapshot table, and the cost of the
     # discarded work grows with the history.
-    known <- rs_table_snapshots(tbl$ptr)$snapshot_id
+    known <- rs_table_snapshots(ptr_of(tbl))$snapshot_id
     if (!snapshot %in% known) {
       abort(
         c(
@@ -200,7 +200,7 @@ snapshot_as_of <- function(tbl, as_of, call = rlang::caller_env()) {
     abort("`as_of` must be a single non-missing time.", call = call)
   }
 
-  log <- rs_table_history(tbl$ptr)
+  log <- rs_table_history(ptr_of(tbl))
   committed <- as.POSIXct(log$timestamp_ms / 1000, origin = "1970-01-01", tz = "UTC")
 
   if (!length(committed)) {
@@ -266,7 +266,7 @@ snapshot_as_of_on <- function(tbl, head, as_of, call = rlang::caller_env()) {
   }
   target <- if (inherits(as_of, "Date")) as.POSIXct(as_of, tz = "UTC") else as.POSIXct(as_of)
   target_ms <- as.numeric(target) * 1000
-  raw <- rs_table_snapshots(tbl$ptr)
+  raw <- rs_table_snapshots(ptr_of(tbl))
   at <- head
   while (!is.na(at)) {
     i <- match(at, raw$snapshot_id)

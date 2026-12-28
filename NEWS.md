@@ -47,6 +47,12 @@ tables that another engine had changed; see "Bug fixes".
   address among the properties. It was saved with the catalog by `saveRDS()` and
   shown by `str()`. Use `ICEBERGR_REST_CREDENTIAL`, or `header.Authorization`
   for HTTP basic authentication.
+* **`names(tbl)`, `length(tbl)` and `tbl$name` are about a table's columns**, and those of a
+  scan. They used to be about the parts that icebergr keeps in a handle. `tbl$amount` reads the
+  column, and a name that is not one is an error, where it was `NULL`.
+* **A handle that comes back from `readRDS()`, or arrives in another process, reads the same
+  rows as before**, for as long as the table has that snapshot. It used to read whatever the
+  table had by then. `icebergr_reload()` does that.
 * **Rows come back in the order in which they were appended**, and in the same order each
   time. They used to come in the order in which the files happened to arrive. Iceberg
   promises no order, though, and an update or a compaction moves rows, so sort the result
@@ -96,6 +102,24 @@ tables that another engine had changed; see "Bug fixes".
 * A filter can use `between()`, `xor()`, `is.finite()`, `is.infinite()`, `grepl("^text", x)`,
   `%notin%` (R 4.6), dplyr's `if_any()` and `if_all()`, and `NA` in a set. dplyr's
   `filter_out()` works too.
+* **A table is a data frame that has not been read.** `names()`, `dim()` and `str()` say what
+  it has, `tbl$amount` reads one column, and an editor completes the columns' names after the
+  `$`. The same goes for a scan.
+* **More of dplyr**: `rename()`, `rename_with()`, `relocate()` and `select(new = old)` read
+  nothing, `distinct()` and `count()` take expressions and read only the columns that they
+  name, and `glimpse()` works. A verb that needs all of the rows, such as `mutate()` or a join,
+  says how to go on. See `?icebergr_dplyr`.
+* **`icebergr_to_duckdb()` hands a table to DuckDB**, or what a scan returns of it, for SQL and
+  for all of dplyr's verbs. The rows do not pass through R's memory, and every column keeps its
+  exact type.
+* **`icebergr_cite()` writes a citation of the rows that were read**: the table, the snapshot, a
+  checksum, and the code that reads them again. `icebergr_verify()` tells anybody who has the
+  citation whether they have the same rows. The new `vignette("reproducible")` shows both.
+* **Tables work in a targets pipeline**: with `format = icebergr_tar_format()`, what depends on a
+  table runs again when the table has changed, and only then.
+* **A long call says how far it has got**, on one line and in interactive sessions only, once it
+  has taken two seconds. `options(icebergr.progress = FALSE)` turns that off. Ctrl-C ends a
+  long `icebergr_collect()` at once.
 * **Tags and branches**: `icebergr_create_tag()` names the snapshot that an analysis used
   and keeps it readable, `icebergr_create_branch()` makes a branch, and
   `icebergr_drop_ref()` drops either.
@@ -169,9 +193,11 @@ tables that another engine had changed; see "Bug fixes".
 
 * **Errors have classes**, so `tryCatch()` can act on one without reading its
   message: `icebergr_not_found`, `icebergr_already_exists`,
-  `icebergr_concurrent_commit`, `icebergr_commit_unknown`, `icebergr_timeout`,
-  `icebergr_http_error` and more, and `icebergr_error` for all of them. See
-  `?icebergr_errors`.
+  `icebergr_concurrent_commit`, `icebergr_commit_unknown`, `icebergr_permission`,
+  `icebergr_unsupported`, `icebergr_timeout`, `icebergr_http_error` and more, and
+  `icebergr_error` for every error of this package. See `?icebergr_errors`.
+* An error knows which table and which snapshot it is about, as `e$table` and `e$snapshot`,
+  and names the function that you called, not one that icebergr calls inside it.
 * An error from a server says what the server said, and no longer prints its
   headers and its whole answer. They are in the condition, as `status`, `headers`
   and `response`.
@@ -303,6 +329,8 @@ tables that another engine had changed; see "Bug fixes".
   the properties, to an address that the server names in its configuration, or to an
   `abfs://` or `wasb://` location. Those two are now reached over HTTPS, as in Java.
 * `ICEBERGR_ADLS_CONNECTION_STRING` works. It was read, and then refused.
+* A blank before an address, as a copied one can have, does not hide it from the checks for a
+  password in it and for a credential over plain HTTP.
 
 ### Data frames that failed
 
@@ -310,8 +338,9 @@ tables that another engine had changed; see "Bug fixes".
   lists are written**, at any depth, with or without vctrs. A list of data frames
   with the columns `key` and `value` fills a `map` column.
 * What Iceberg has no type for is refused by the column's name, with what to do about
-  it, before a table is made or a file written: complex numbers, matrices, value
-  labels from SPSS or Stata, durations, infinite dates and times of day outside a day.
+  it, before a table is made or a file written: complex numbers, matrices (in a list as
+  well, where they lost their shape), value labels from SPSS or Stata, durations, infinite
+  dates and times of day outside a day.
 * More than 2 GB of text in one column can be appended.
 * A column may have any name, `...` and `_file` too.
 * `icebergr_write()` creates a table from a scan, a table or an Arrow stream, as its

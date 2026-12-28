@@ -398,8 +398,8 @@ instead.
   front, so memory stays bounded by batch size, not table size, until
   `icebergr_collect()` materialises the result into a tibble, which is
   necessarily all of it. To process a table larger than memory, use
-  `icebergr_scan_batches()`, which hands `fun` one batch at a time, or pass the
-  scan to Arrow or DuckDB with `nanoarrow::as_nanoarrow_array_stream()`.
+  `icebergr_scan_batches()`, which hands `fun` one batch at a time, or copy the
+  scan into DuckDB with `icebergr_to_duckdb()`.
 
 ## Troubleshooting
 

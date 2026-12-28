@@ -25,7 +25,8 @@ icebergr_scan(
 \item{filter}{An unquoted R expression, pushed down to Iceberg. See
 \emph{Pushdown} below for what can be expressed.}
 
-\item{select}{Character vector of columns to read. \code{NULL} reads all of them.}
+\item{select}{Character vector of columns to read. \code{NULL} reads all of them. An element with
+a name gives its column that name in the result: \code{c("id", when = "recorded_at")}.}
 
 \item{limit}{Maximum number of rows to return, or \code{NULL} for no limit. See
 \emph{Pushdown} for an important caveat.}
@@ -73,11 +74,14 @@ changes the default for a session.}
 }
 \value{
 An \code{icebergr_scan} object. Materialise it with \code{\link[=icebergr_collect]{icebergr_collect()}},
-process it batch by batch with \code{\link[=icebergr_scan_batches]{icebergr_scan_batches()}}, or hand it to
-Arrow, DuckDB or anything else that reads an Arrow stream with
-\code{nanoarrow::as_nanoarrow_array_stream()}. If dplyr is installed, its
-\code{filter()}, \code{select()}, \code{slice_head()}, \code{pull()}, \code{count()} and
-\code{collect()} work on a scan, and on a table, lazily.
+process it batch by batch with \code{\link[=icebergr_scan_batches]{icebergr_scan_batches()}}, hand it to DuckDB with
+\code{\link[=icebergr_to_duckdb]{icebergr_to_duckdb()}}, or to anything else that reads an Arrow stream with
+\code{nanoarrow::as_nanoarrow_array_stream()}. dplyr's verbs work on a scan, and on a table;
+see \link{icebergr_dplyr}.
+
+A scan looks like a data frame that has not been read: \code{names()}, \code{ncol()} and \code{str()} say
+what columns it has, \code{nrow()} is \code{NA} where only reading can tell, and \code{scan$amount} reads
+one column.
 }
 \description{
 Describes a read without performing it. Pass the result to

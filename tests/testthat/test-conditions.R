@@ -62,6 +62,80 @@ test_that("a message's first line is the error, and the others are its details",
   expect_no_match(conditionMessage(raised(message = "no", answer = utils::modifyList(answer, list(said = TRUE)))), "last_error")
 })
 
+test_that("every error has the common class, and knows its table and snapshot", {
+  catalog <- local_namespace()
+  first <- icebergr_create_table(catalog, "db.t", data.frame(a = integer()))
+  tbl <- icebergr_append(first, data.frame(a = 1:3))
+  id <- summary(tbl)$snapshot_id
+  fails <- function(code, class = "icebergr_error") expect_error(code, class = class)
+  about <- function(e) list(e$table, e$snapshot)
+
+  # A mistake in an argument, found in R.
+  expect_equal(about(fails(icebergr_scan(tbl, limit = -1))), list("db.t", id))
+  expect_equal(about(fails(icebergr_scan(tbl, select = "b"))), list("db.t", id))
+  expect_equal(about(fails(icebergr_scan(first, select = "b"))), list("db.t", NULL))
+  expect_equal(about(fails(icebergr_files(tbl, snapshot_id = "12"))), list("db.t", "12"))
+  expect_equal(about(fails(icebergr_append(tbl, data.frame(a = "x")))), list("db.t", id))
+  expect_equal(about(fails(icebergr_catalog("rest"))), list(NULL, NULL))
+  # What is not there, by the name that was given.
+  gone <- fails(icebergr_table(catalog, c("db", "gone")), "icebergr_not_found")
+  expect_equal(about(gone), list("db.gone", NULL))
+  expect_equal(fails(icebergr_rename_table(catalog, "db.gone", "db.x"), "icebergr_not_found")$table, "db.gone")
+  expect_null(gone$files)
+
+  # In the middle of a read, of a scan and of a table, through the generics of others as well.
+  file.remove(sub("^file://", "", icebergr_files(tbl)$file_path))
+  for (e in list(
+    fails(icebergr_collect(tbl)), fails(icebergr_collect(icebergr_scan(tbl, filter = a > 1L))),
+    fails(as.data.frame(tbl)), fails(tbl$a), fails(icebergr_scan_batches(tbl, nrow))
+  )) {
+    expect_equal(about(e), list("db.t", id))
+    expect_match(conditionMessage(e), "icebergr_reload() has the table as it is now", fixed = TRUE)
+  }
+})
+
+test_that("the call of an error is the one that the user made", {
+  catalog <- local_namespace()
+  tbl <- icebergr_write(catalog, "db.t", data.frame(a = 1:3))
+  called <- function(code) conditionCall(expect_error(code, class = "icebergr_error"))
+
+  # Which of two that the user wrote.
+  expect_equal(called(icebergr_append(icebergr_table(catalog, "db.gone"), tbl))[[1L]], quote(icebergr_table))
+  # Not what they call themselves.
+  file.remove(sub("^file://", "", icebergr_files(tbl)$file_path))
+  expect_equal(called(as.data.frame(tbl)), quote(as.data.frame(tbl)))
+  expect_equal(called(tbl$a), quote(tbl$a))
+  expect_equal(called(icebergr_write(catalog, "db.t", tbl))[[1L]], quote(icebergr_write))
+  # From a function of the user's, and by one that gives it another name or none.
+  mine <- function(x) icebergr_collect(x)
+  environment(mine) <- globalenv()
+  expect_equal(called(mine(tbl)), quote(icebergr_collect(x)))
+  expect_equal(called(lapply(list(tbl), icebergr_collect))[[1L]], quote(icebergr_collect))
+  expect_null(called(lapply("db.gone", icebergr_table, catalog = catalog)))
+  expect_null(called(do.call(icebergr_table, list(catalog, "db.gone"))))
+  # Where the frame that made the call has ended.
+  ended <- (function() environment())()
+  expect_equal(called(rlang::eval_bare(quote(icebergr_collect(tbl)), ended))[[1L]], quote(icebergr_collect))
+})
+
+test_that("what may not be done and what cannot be done have classes", {
+  raised <- function(kind) tryCatch(icebergr:::raise(list(message = "no", kind = kind)), error = identity)
+  expect_s3_class(raised("not_allowed"), c("icebergr_permission", "icebergr_error"), exact = FALSE)
+  expect_s3_class(raised("unsupported"), c("icebergr_unsupported", "icebergr_error"), exact = FALSE)
+
+  warehouse <- withr::local_tempdir()
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
+  tbl <- icebergr_write(catalog, "db.t", data.frame(a = 1:3))
+  expect_error(icebergr_rename_table(catalog, "db.t", "db.u"), class = "icebergr_unsupported")
+
+  skip_on_os("windows")
+  file <- sub("^file://", "", icebergr_files(tbl)$file_path)
+  Sys.chmod(file, "000")
+  # An administrator may read it all the same.
+  skip_if(file.access(file, 4) == 0)
+  expect_error(icebergr_collect(tbl), class = "icebergr_permission")
+})
+
 test_that("an interrupt is an interrupt, not an error", {
   stopped <- function(message) {
     e <- list(message = message, kind = "interrupted", files = character())

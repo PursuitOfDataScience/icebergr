@@ -27,6 +27,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
 use crate::arrow_bridge::panic_message;
+use crate::progress::Reading;
 use crate::runtime::{Stopped, threads};
 
 /// How many files are read at the same time when nobody says. Reading from a server is mostly
@@ -346,12 +347,13 @@ pub fn in_order(
         (at_once.unwrap_or(FILES.max(threads)), Room::usual())
     };
     let parts = if first { 1 } else { threads };
-    let batches = in_order_on(&on, reader, files, at_once, parts, &room);
+    let count = Reading::new(files.len());
+    let batches = in_order_on(&on, reader, files, at_once, parts, &room, count);
     Ok((batches, room))
 }
 
 /// The same on the threads of `on`, with `at_once` files read ahead, each cut into so many
-/// `parts` if it is large.
+/// `parts` if it is large. `count` hears how far it is.
 pub fn in_order_on(
     on: &Handle,
     reader: ArrowReader,
@@ -359,6 +361,7 @@ pub fn in_order_on(
     at_once: usize,
     parts: usize,
     room: &Room,
+    count: Arc<Reading>,
 ) -> Batches {
     let large = large();
     let cut = move |file: FileScanTask| -> Vec<Unit> {
@@ -377,12 +380,28 @@ pub fn in_order_on(
         }]
     };
     let (on, shared) = (on.clone(), room.clone());
-    let units = files.into_iter().flat_map(cut);
+    let units = files.into_iter().flat_map(move |file| {
+        let units = cut(file);
+        let last = units.len();
+        (1..)
+            .zip(units)
+            .map(move |(i, unit): (usize, Unit)| (unit, i == last))
+    });
     futures::stream::iter(units)
         // Each starts here, up to `at_once` of them before the batches of the first are taken.
-        .map(move |unit| {
-            let batches = unit.start(&on, &reader, &shared).map_ok(Some);
-            std::future::ready(batches.chain(futures::stream::iter([Ok(None)])))
+        .map(move |(unit, last)| {
+            let (rows, end) = (count.clone(), count.clone());
+            let batches = unit.start(&on, &reader, &shared).map_ok(move |batch| {
+                rows.rows(batch.num_rows());
+                Some(batch)
+            });
+            let end = futures::stream::once(async move {
+                if last {
+                    end.file();
+                }
+                Ok(None)
+            });
+            std::future::ready(batches.chain(end))
         })
         .buffered(at_once)
         .flatten()

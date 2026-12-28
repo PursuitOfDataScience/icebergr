@@ -24,6 +24,19 @@ The handle is a snapshot of the table's metadata at the moment it was opened.
 Appending with \code{\link[=icebergr_append]{icebergr_append()}} returns an updated handle rather than
 mutating this one, so a handle always reads a consistent view.
 }
+\section{A table as a data frame that has not been read}{
+
+\code{names(tbl)}, \code{dim(tbl)} and \code{str(tbl)} say what a table has, without reading it. \code{nrow(tbl)}
+is \code{NA} for a table with delete files, whose rows have to be read to be counted, as
+\code{\link[=icebergr_count]{icebergr_count()}} does.
+
+\code{tbl$amount} and \code{tbl[["amount"]]} read one column, and \code{head(tbl)} is a scan of the first
+rows. Whatever else R does with a data frame needs the rows: read those that you need with
+\code{\link[=icebergr_scan]{icebergr_scan()}} and \code{\link[=icebergr_collect]{icebergr_collect()}}. Functions that take anything \code{as.data.frame()}
+can convert, such as \code{lm(amount ~ day, data = tbl)}, read the whole table. For dplyr's verbs
+see \link{icebergr_dplyr}.
+}
+
 \examples{
 # A local warehouse, so this runs offline.
 warehouse <- tempfile("warehouse")

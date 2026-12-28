@@ -4,16 +4,19 @@ rows with what R says it wrote. For tests/testthat/test-engines-read.R.
 usage: python read_back.py WAREHOUSE EXPECTED.json [ICEBERG_SPARK_RUNTIME_JAR]
 
 WAREHOUSE is a directory catalog's. EXPECTED.json maps "db.table" to its "columns"
-and "rows", every value written as text and a missing one as null. One line is
+and "rows", every value written as text and a missing one as null, and to the
+"checksum" that icebergr_cite() has for it, which is worked out here again. One line is
 printed for each table an engine reads differently, and then the exit status is 1.
 """
 
 import datetime as dt
 import decimal
+import hashlib
 import json
 import math
 import os
 import pathlib
+import struct
 import sys
 import uuid
 
@@ -90,12 +93,49 @@ def duckdb_reader():
     return read
 
 
+def checksum(schema, rows):
+    """The checksum of rows as ?icebergr_cite describes it, with nothing of icebergr's."""
+    from pyiceberg.conversions import to_bytes
+    from pyiceberg.types import ListType, MapType, StructType
+
+    def count(n):
+        return struct.pack("<i", n)
+
+    def written(kind, value):
+        if value is None:
+            return count(-1)
+        if isinstance(kind, StructType):
+            inside = [written(f.field_type, value[f.name]) for f in kind.fields]
+            return count(len(inside)) + b"".join(inside)
+        if isinstance(kind, ListType):
+            return count(len(value)) + b"".join(written(kind.element_type, v) for v in value)
+        if isinstance(kind, MapType):
+            pairs = [written(kind.key_type, k) + written(kind.value_type, v) for k, v in value]
+            return count(len(pairs)) + b"".join(pairs)
+        if isinstance(value, float) and math.isnan(value):
+            value = math.nan
+        value = to_bytes(kind, value)
+        return count(len(value)) + value
+
+    kinds = [field.field_type for field in schema.fields]
+    total = 0
+    for row in rows:
+        hashed = hashlib.sha256(b"".join(map(written, kinds, row))).digest()
+        total += int.from_bytes(hashed[:16], "big")
+    return f"icebergr-1:{total % 2**128:032x}"
+
+
 def pyiceberg_reader():
     from pyiceberg.table import StaticTable
 
     def read(name):
-        got = StaticTable.from_metadata(newest(name)).scan().to_arrow()
-        return got.column_names, list(zip(*(c.to_pylist() for c in got.columns)))
+        table = StaticTable.from_metadata(newest(name))
+        got = table.scan().to_arrow()
+        rows = list(zip(*(c.to_pylist() for c in got.columns)))
+        want = expected[name].get("checksum")
+        if want is not None and want != checksum(table.schema(), rows):
+            raise ValueError(f"the checksum is {checksum(table.schema(), rows)}, not {want}")
+        return got.column_names, rows
 
     return read
 

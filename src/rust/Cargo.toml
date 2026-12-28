@@ -107,6 +107,8 @@ typetag = "0.2"
 # catalog, whose metadata files icebergr names itself.
 flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+# SHA-256, for the checksum in a citation. What TLS uses anyway.
+ring = { version = "0.17", default-features = false }
 chrono = "0.4"
 # Held below 1.27, which calls `eq_ignore_ascii_case` in a const fn and so needs
 # rustc 1.89: one minor past the floor above. This constrains iceberg's copy

@@ -71,6 +71,9 @@ known_column <- function(x, path, call) {
       "Store as.integer(x), or a list of raw vectors for bytes."
     )
   }
+  if (!is.atomic(x) && !is.list(x)) {
+    refuse("holds R code", "Iceberg stores numbers, text, times and bytes. For the text of the code, use as.character(x).")
+  }
   if (inherits(x, known_classes) && !isS4(x)) {
     return(x)
   }
@@ -333,6 +336,9 @@ bind_vectors <- function(x, ptype, path, call) {
 
   if (!all(vapply(x, function(e) is.atomic(e) || is.list(e), NA))) {
     refuse("of things that are not vectors", "Iceberg stores numbers, text, times and bytes.")
+  }
+  if (any(vapply(x, function(e) length(dim(e)) > 1L, NA))) {
+    refuse("of matrices, whose shape would be lost", "Make each a list of its rows, with lapply(x, asplit, 1).")
   }
   if (any(vapply(x, inherits, NA, "POSIXlt"))) {
     x <- lapply(x, function(e) if (inherits(e, "POSIXlt")) as.POSIXct(e) else e)

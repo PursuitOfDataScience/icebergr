@@ -79,9 +79,10 @@ icebergr_check <- function(x, table = NULL) {
     }
     if (identical(catalog$type, "directory")) {
       ident <- parse_identifier(table)
-      raw <- looking_for(table, rs_check_named(catalog$ptr, ident$namespace, ident$name))
+      raw <- looking_for(table, with_progress(rs_check_named(catalog$ptr, ident$namespace, ident$name)))
     } else {
-      raw <- rs_check_table(icebergr_table(catalog, table)$ptr)
+      x <- icebergr_table(catalog, table)
+      raw <- with_progress(rs_check_table(ptr_of(x)))
     }
   } else {
     if (!inherits(x, "icebergr_table")) {
@@ -90,7 +91,8 @@ icebergr_check <- function(x, table = NULL) {
     if (!is.null(table)) {
       abort("`table` goes with a catalog. `x` is a table already.")
     }
-    raw <- rs_check_table(live_table(x, arg = "x")$ptr)
+    x <- live_table(x, arg = "x")
+    raw <- with_progress(rs_check_table(ptr_of(x)))
   }
   as_result_tbl(raw)
 }

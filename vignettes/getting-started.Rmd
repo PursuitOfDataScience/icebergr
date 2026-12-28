@@ -88,6 +88,17 @@ Scanning the whole table is common enough to have a shorthand:
 nrow(icebergr_collect(tbl))
 ```
 
+A table is much like a data frame that has not been read. It knows its columns and its
+size, and reads a column when you ask for one:
+
+```{r}
+dim(tbl)
+max(tbl$amount)
+```
+
+dplyr's verbs work on it as well, and `icebergr_to_duckdb()` hands it to DuckDB for what
+takes more than a filter; see `?icebergr_dplyr`.
+
 ### Pushdown
 
 `filter` and `select` are pushed into scan planning. This is the entire
@@ -283,11 +294,12 @@ the `reason` column says which.
 
 ## Where next
 
-Seven vignettes go deeper on one theme each:
+Eight vignettes go deeper on one theme each:
 
 * `vignette("table-format")`: what Iceberg is, and what it fixes
 * `vignette("pushdown")`: how a filter prunes files and row groups
 * `vignette("time-travel")`: snapshots, timestamps, branches and expiry
+* `vignette("reproducible")`: saying which rows an analysis used, and checking it
 * `vignette("writing")`: partitioned appends, deletes, overwrites and upserts, and
   changes to a table's columns and partitions
 * `vignette("upkeep")`: keeping a table that is written to often quick and small

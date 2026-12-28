@@ -156,11 +156,12 @@ sends_in_cleartext <- function(x) {
 # The properties that a request may be sent to. There are several beside `uri`:
 # `s3.endpoint`, `gcs.service.host`, `adls.authority-host`. So every property is
 # looked at, but for a header, which can hold any text, and the warehouse, which is
-# a name or a location.
+# a name or a location. Whoever sends a request passes over blanks around an address.
 #' @noRd
 address_props <- function(props) {
   keys <- names(props)
-  props[!(startsWith(tolower(keys), "header.") | keys == "warehouse")]
+  addresses <- props[!(startsWith(tolower(keys), "header.") | keys == "warehouse")]
+  lapply(addresses, trimws, whitespace = "[[:space:][:cntrl:]]")
 }
 
 # The credentials that must neither travel unencrypted nor go to an address that a
@@ -421,7 +422,8 @@ expand_connection_string <- function(props, call = rlang::caller_env()) {
 #' @return An `icebergr_catalog` object. It remembers how it was made, minus any
 #'   credential, so a catalog or table handle restored with `readRDS()` or sent
 #'   to a parallel worker reconnects on first use, reading credentials from that
-#'   session's environment.
+#'   session's environment. A table then reads the same snapshot as before, for as long as
+#'   the table has it.
 #'
 #' @examples
 #' # A local warehouse needs no catalog server and no credentials.
@@ -471,17 +473,18 @@ icebergr_catalog <- function(type = c("rest", "memory", "directory", "glue"),
     ))
   }
 
+  if (!is.null(uri)) uri <- trimws(uri)
   # Blank counts as absent. `uri = Sys.getenv("MY_CATALOG")` returns "" when the
   # variable is unset, which is the common way to arrive here empty-handed, and
   # it deserves the same answer as a missing argument rather than an error from
   # inside iceberg-rust.
-  if (type == "rest" && (is.null(uri) || !nzchar(trimws(uri)))) {
+  if (type == "rest" && (is.null(uri) || !nzchar(uri))) {
     abort(c(
       "`uri` is required for a REST catalog.",
       i = "For example: icebergr_catalog(\"rest\", uri = \"https://catalog.example.com\")"
     ))
   }
-  if (type == "rest" && !grepl("^\\s*https?://[^/]", uri, ignore.case = TRUE)) {
+  if (type == "rest" && !grepl("^https?://[^/]", uri, ignore.case = TRUE)) {
     abort(c(
       paste0("`uri` must be an address on the web, and ", encodeString(uri, quote = "\""), " is not."),
       i = "It begins with \"https://\", as in \"https://catalog.example.com\"."

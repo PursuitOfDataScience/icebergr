@@ -38,6 +38,19 @@ function arguments, so they cannot end up in a saved script or an \code{.Rhistor
 file. See \code{vignette("catalog-configuration", package = "icebergr")}.
 }
 
+\section{Options}{
+
+\itemize{
+\item \code{icebergr.progress}: a call that takes longer than two seconds in an interactive session
+says on one line how many files and rows it has read, and how many rows it has written.
+\code{FALSE} turns that off, and \code{TRUE} shows it in a script as well.
+\item \code{icebergr.decimal}: \code{"character"} reads decimals as text, which is exact; see
+\code{\link[=icebergr_collect]{icebergr_collect()}}.
+\item \code{icebergr.unsupported}: \code{"local"} has R evaluate the conditions that Iceberg cannot; see
+\code{\link[=icebergr_scan]{icebergr_scan()}}.
+}
+}
+
 \section{Trademarks}{
 
 Apache, Apache Iceberg and Iceberg are trademarks of The Apache Software

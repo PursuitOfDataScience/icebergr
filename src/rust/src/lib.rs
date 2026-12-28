@@ -19,6 +19,7 @@ mod conditions;
 mod confine;
 mod convert;
 mod credentials;
+mod digest;
 mod directory;
 mod errors;
 mod evolve;
@@ -27,6 +28,7 @@ mod http;
 mod maintain;
 mod meta;
 mod predicate;
+mod progress;
 mod read;
 mod refs;
 mod rewrite;
@@ -137,4 +139,6 @@ extendr_module! {
     use compact;
     use add_files;
     use arrow_bridge;
+    use digest;
+    use progress;
 }

@@ -59,7 +59,8 @@ Cloud Storage and Azure; see \code{\link[=icebergr_spec_support]{icebergr_spec_s
 An \code{icebergr_catalog} object. It remembers how it was made, minus any
 credential, so a catalog or table handle restored with \code{readRDS()} or sent
 to a parallel worker reconnects on first use, reading credentials from that
-session's environment.
+session's environment. A table then reads the same snapshot as before, for as long as
+the table has it.
 }
 \description{
 Builds a catalog handle. For \code{type = "rest"} this asks the server for its

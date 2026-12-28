@@ -27,7 +27,9 @@ flipped_ops <- c(lt = "gt", lte = "gte", gt = "lt", gte = "lte", eq = "eq", ne =
 
 #' What a filter can name, and how it is to be read
 #'
-#' @param columns What `read_schema()` says of the columns, or their names alone.
+#' @param columns What `read_schema()` says of the columns, or their names alone. If the
+#'   filter has other names for them than the table, those are `name`, and the table's are
+#'   `real`.
 #' @param otherwise What to do about a condition that has no translation: a line for the
 #'   error.
 #' @return A list, which the functions here call `of`.
@@ -110,7 +112,10 @@ column_ref <- function(e, of, env) {
 
 #' @noRd
 column_at <- function(i, of) {
-  list(col = of$name[[i]], type = if (is.null(of$field_type)) NA_character_ else of$field_type[[i]])
+  list(
+    col = if (is.null(of$real)) of$name[[i]] else of$real[[i]],
+    type = if (is.null(of$field_type)) NA_character_ else of$field_type[[i]]
+  )
 }
 
 #' The column that a `.data` pronoun names, which is one or a mistake
@@ -176,7 +181,7 @@ unsupported_filter <- function(what, of, hint = NULL, mistake = FALSE) {
       },
       i = if (!mistake) of$otherwise
     ),
-    class = c("icebergr_unsupported_filter", "icebergr_error"),
+    class = "icebergr_unsupported_filter",
     mistake = mistake,
     call = of$call
   )

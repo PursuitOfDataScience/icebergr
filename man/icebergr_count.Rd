@@ -13,10 +13,11 @@ icebergr_count(x)
 A single number.
 }
 \description{
-An unfiltered count of a table comes straight from its snapshot summary,
+A count without a filter comes straight from the summary of the snapshot,
 without reading any data, whenever that is exact: when the snapshot carries
 no delete files. Anything else, a filtered scan or a table with deletes, is
-counted by scanning, reading only as many columns as the count needs.
+counted by scanning, reading only as many columns as the count needs. \code{nrow(x)} is the same
+number where nothing has to be read, and \code{NA} otherwise.
 }
 \examples{
 tbl <- icebergr_example_table(rows = 10)

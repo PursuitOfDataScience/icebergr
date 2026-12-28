@@ -2,15 +2,16 @@
 
 #' @noRd
 new_icebergr_table <- function(ptr, catalog) {
-  # The identifier and metadata location are what a handle restored from disk
-  # needs to find the same table, and the same state of it, again.
-  ident <- rs_table_identifier(ptr)
+  # The identifier and the state are what a handle restored from disk needs to find the
+  # same table, and the same rows and columns of it, again.
+  state <- rs_table_state(ptr)
   structure(
     list(
       ptr = ptr,
       catalog = catalog,
-      ident = ident,
-      metadata_location = rs_table_metadata_location(ptr)
+      ident = rs_table_identifier(ptr),
+      metadata_location = if (!is.na(state$metadata_location)) state$metadata_location,
+      state = state[c("snapshot_id", "schema_id")]
     ),
     class = "icebergr_table"
   )
@@ -21,8 +22,9 @@ new_icebergr_table <- function(ptr, catalog) {
 #
 # A memory catalog keeps no registry, so the table is registered again from the
 # metadata file the handle was reading, which is the same state of the table.
-# Any other catalog is asked for the table by name; if it has moved on since,
-# the handle now reads its current state, and says so once.
+# Any other catalog is asked for the table by name. If it has moved on since, the
+# handle still reads what it did, as long as the table has that snapshot; if not, it
+# reads the current state, and says so once.
 #' @noRd
 live_table <- function(x, arg = "tbl", call = rlang::caller_env()) {
   if (!inherits(x, "icebergr_table")) {
@@ -31,19 +33,20 @@ live_table <- function(x, arg = "tbl", call = rlang::caller_env()) {
       call = call
     )
   }
-  if (!ptr_is_dead(x$ptr)) {
+  if (!ptr_is_dead(ptr_of(x))) {
     return(x)
   }
-  if (is.null(x$catalog$recipe) || is.null(x$ident)) {
-    check_live_ptr(x$ptr, "table", call = call)
+  if (is.null(own(x, "catalog")$recipe) || is.null(own(x, "ident"))) {
+    check_live_ptr(ptr_of(x), "table", call = call)
   }
   tryCatch(revive_table(x), error = function(e) {
-    check_live_ptr(x$ptr, "table", call = call, why = e)
+    check_live_ptr(ptr_of(x), "table", call = call, why = e)
   })
 }
 
 #' @noRd
 revive_table <- function(x) {
+  x <- unclass(x)
   catalog <- revive_catalog(x$catalog)
   n <- length(x$ident)
   namespace <- x$ident[-n]
@@ -54,20 +57,32 @@ revive_table <- function(x) {
     }
     ptr <- rs_register_table(catalog$ptr, namespace, name, x$metadata_location)
   } else {
-    ptr <- rs_table_open(catalog$ptr, namespace, name)
-    now <- rs_table_metadata_location(ptr)
-    if (!identical(now, x$metadata_location)) {
+    now <- rs_table_open(catalog$ptr, namespace, name)
+    ptr <- table_at(now, x$state, x$metadata_location)
+    if (is.null(ptr)) {
+      ptr <- now
       rlang::inform(
         paste0(
-          "icebergr: ", paste(x$ident, collapse = "."), " has changed since this ",
-          "handle was saved; it now reads the table's current state."
+          "icebergr: ", name_label(x$ident), " no longer has the snapshot that this handle ",
+          "read when it was saved; it now reads the table's current state."
         ),
         .frequency = "once",
-        .frequency_id = paste0("icebergr-revived-", paste(x$ident, collapse = "."))
+        .frequency_id = paste0("icebergr-revived-", name_label(x$ident))
       )
     }
   }
   new_icebergr_table(ptr, catalog)
+}
+
+#' The table that `ptr` is a handle of, in an earlier state, or NULL if it has lost that
+#' @noRd
+table_at <- function(ptr, state, metadata_location = NULL) {
+  # What an earlier version of this package saved has no state.
+  if (is.null(state)) {
+    return(if (identical(rs_table_state(ptr)$metadata_location, metadata_location)) ptr)
+  }
+  snapshot <- state$snapshot_id
+  rs_table_at(ptr, if (!is.na(snapshot)) snapshot, state$schema_id, metadata_location)
 }
 
 #' Open an Iceberg table
@@ -83,6 +98,17 @@ revive_table <- function(x) {
 #' The handle is a snapshot of the table's metadata at the moment it was opened.
 #' Appending with [icebergr_append()] returns an updated handle rather than
 #' mutating this one, so a handle always reads a consistent view.
+#'
+#' @section A table as a data frame that has not been read:
+#' `names(tbl)`, `dim(tbl)` and `str(tbl)` say what a table has, without reading it. `nrow(tbl)`
+#' is `NA` for a table with delete files, whose rows have to be read to be counted, as
+#' [icebergr_count()] does.
+#'
+#' `tbl$amount` and `tbl[["amount"]]` read one column, and `head(tbl)` is a scan of the first
+#' rows. Whatever else R does with a data frame needs the rows: read those that you need with
+#' [icebergr_scan()] and [icebergr_collect()]. Functions that take anything `as.data.frame()`
+#' can convert, such as `lm(amount ~ day, data = tbl)`, read the whole table. For dplyr's verbs
+#' see [icebergr_dplyr].
 #'
 #' @examples
 #' # A local warehouse, so this runs offline.
@@ -173,7 +199,7 @@ icebergr_table_exists <- function(catalog, table) {
 #' @export
 icebergr_reload <- function(tbl) {
   tbl <- live_table(tbl)
-  new_icebergr_table(rs_table_reload(tbl$ptr), tbl$catalog)
+  new_icebergr_table(rs_table_reload(ptr_of(tbl)), own(tbl, "catalog"))
 }
 
 #' The properties of an Iceberg table
@@ -200,7 +226,7 @@ icebergr_reload <- function(tbl) {
 #' @export
 icebergr_properties <- function(tbl) {
   tbl <- live_table(tbl)
-  as_result_tbl(rs_table_properties(tbl$ptr))
+  as_result_tbl(rs_table_properties(ptr_of(tbl)))
 }
 
 #' The schema of an Iceberg table
@@ -231,7 +257,7 @@ icebergr_properties <- function(tbl) {
 #' @export
 icebergr_schema <- function(tbl, snapshot_id = NULL) {
   tbl <- live_table(tbl)
-  raw <- rs_table_schema(tbl$ptr, as_snapshot_id(snapshot_id))
+  raw <- rs_table_schema(ptr_of(tbl), as_snapshot_id(snapshot_id))
   # Rust hands the Iceberg type over as `field_type`, because `type` is a
   # keyword there and cannot name a `list!` argument. The column is `type`.
   tibble::tibble(
@@ -274,9 +300,9 @@ icebergr_schema <- function(tbl, snapshot_id = NULL) {
 icebergr_partitions <- function(tbl, all = FALSE) {
   tbl <- live_table(tbl)
   check_bool(all, "all")
-  out <- as_result_tbl(rs_table_partitions(tbl$ptr, all))
+  out <- as_result_tbl(rs_table_partitions(ptr_of(tbl), all))
   if (all) {
-    files <- rs_table_spec_files(tbl$ptr)
+    files <- rs_table_spec_files(ptr_of(tbl))
     out$data_files <- files$data_files[match(out$spec_id, files$spec_id)]
     out$data_files[is.na(out$data_files)] <- 0
   }
@@ -301,12 +327,12 @@ partitionings <- function(partitions) {
 #' The manifest list is read only if the table has had more than one.
 #' @noRd
 older_partitionings <- function(tbl) {
-  partitions <- rs_table_partitions(tbl$ptr, TRUE)
+  partitions <- rs_table_partitions(ptr_of(tbl), TRUE)
   if (all(partitions$is_default & partitions$spec_id == 0L)) {
     return(character())
   }
   # The table prints whether its storage answers or not.
-  files <- tryCatch(rs_table_spec_files(tbl$ptr), error = function(e) NULL)
+  files <- tryCatch(rs_table_spec_files(ptr_of(tbl)), error = function(e) NULL)
   by <- partitionings(partitions)
   vapply(which(!files$is_default), function(i) {
     n <- files$data_files[[i]]
@@ -346,7 +372,7 @@ older_partitionings <- function(tbl) {
 #' @export
 icebergr_sort_order <- function(tbl) {
   tbl <- live_table(tbl)
-  as_result_tbl(rs_table_sort_order(tbl$ptr))
+  as_result_tbl(rs_table_sort_order(ptr_of(tbl)))
 }
 
 #' Branches and tags of an Iceberg table
@@ -373,7 +399,7 @@ icebergr_sort_order <- function(tbl) {
 #' @export
 icebergr_refs <- function(tbl) {
   tbl <- live_table(tbl)
-  raw <- rs_table_refs(tbl$ptr)
+  raw <- rs_table_refs(ptr_of(tbl))
   tibble::tibble(
     name = raw$name,
     type = raw$type_,
@@ -402,7 +428,7 @@ icebergr_refs <- function(tbl) {
 #' @export
 icebergr_metadata_log <- function(tbl) {
   tbl <- live_table(tbl)
-  raw <- rs_table_metadata_log(tbl$ptr)
+  raw <- rs_table_metadata_log(ptr_of(tbl))
   tibble::tibble(
     metadata_file = raw$metadata_file,
     timestamp = as.POSIXct(raw$timestamp_ms / 1000, origin = "1970-01-01", tz = "UTC")
@@ -439,7 +465,7 @@ icebergr_metadata_log <- function(tbl) {
 #' @export
 icebergr_files <- function(tbl, snapshot_id = NULL) {
   tbl <- live_table(tbl)
-  raw <- rs_table_files(tbl$ptr, as_snapshot_id(snapshot_id))
+  raw <- rs_table_files(ptr_of(tbl), as_snapshot_id(snapshot_id))
   files <- as_result_tbl(raw$files)
   stats <- tibble::as_tibble(raw$stats)
   by_row <- split(stats[setdiff(names(stats), "row")], factor(stats$row, levels = seq_len(nrow(files))))
@@ -464,7 +490,7 @@ icebergr_files <- function(tbl, snapshot_id = NULL) {
 #' @export
 icebergr_manifests <- function(tbl, snapshot_id = NULL) {
   tbl <- live_table(tbl)
-  as_result_tbl(rs_table_manifests(tbl$ptr, as_snapshot_id(snapshot_id)))
+  as_result_tbl(rs_table_manifests(ptr_of(tbl), as_snapshot_id(snapshot_id)))
 }
 
 #' Drop a table from its catalog
@@ -555,10 +581,11 @@ icebergr_rename_table <- function(catalog, from, to) {
 
 #' Count the rows of a table or scan
 #'
-#' An unfiltered count of a table comes straight from its snapshot summary,
+#' A count without a filter comes straight from the summary of the snapshot,
 #' without reading any data, whenever that is exact: when the snapshot carries
 #' no delete files. Anything else, a filtered scan or a table with deletes, is
-#' counted by scanning, reading only as many columns as the count needs.
+#' counted by scanning, reading only as many columns as the count needs. `nrow(x)` is the same
+#' number where nothing has to be read, and `NA` otherwise.
 #'
 #' @param x An `icebergr_table` or an `icebergr_scan`.
 #'
@@ -570,63 +597,50 @@ icebergr_rename_table <- function(catalog, from, to) {
 #' icebergr_count(icebergr_scan(tbl, filter = id > 1000))
 #' @export
 icebergr_count <- function(x) {
-  if (inherits(x, "icebergr_table")) {
-    tbl <- live_table(x, arg = "x")
-    rs_check_unrestricted(tbl$ptr)
-    current <- rs_table_current_snapshot(tbl$ptr)
-    if (is.null(current)) {
-      return(0)
-    }
-    snaps <- rs_table_snapshots(tbl$ptr)
-    summary <- snaps$summary[match(current, snaps$snapshot_id)]
-    total <- summary_number(summary, "total-records")
-    deletes <- summary_number(summary, "total-delete-files")
-    if (!is.na(total) && (is.na(deletes) || deletes == 0)) {
-      return(total)
-    }
-    x <- icebergr_scan(tbl)
-  }
-  if (!inherits(x, "icebergr_scan")) {
+  if (!inherits(x, c("icebergr_table", "icebergr_scan"))) {
     abort("`x` must be an icebergr_table or an icebergr_scan.")
   }
-  count_scan(x)
+  count_scan(as_lazy_scan(x))
 }
 
 #' @noRd
 count_scan <- function(scan) {
+  rows <- known_rows(scan)
+  if (!is.na(rows)) {
+    return(rows)
+  }
   # One column is enough to count rows, and the narrowest one the scan already
   # needs is cheapest. A filter's own columns are read anyway.
   if (is.null(scan$select) && is.null(scan$limit)) {
     cols <- scan_schema(scan)$name
     if (length(cols)) scan$select <- cols[[1L]]
   }
-  stream <- scan_stream(scan, for_r = FALSE)
   n <- 0
-  repeat {
-    array <- next_batch(stream)
-    if (is.null(array)) break
-    n <- n + array$length
-    if (!is.null(scan$limit) && n >= scan$limit) {
-      return(as.numeric(scan$limit))
-    }
-  }
+  with_progress({
+    stream <- scan_stream(scan, for_r = FALSE)
+    while (!is.null(array <- next_batch(stream))) n <- n + array$length
+  })
   n
 }
 
 #' @export
 print.icebergr_table <- function(x, ...) {
   x <- live_table(x, arg = "x")
-  ident <- rs_table_identifier(x$ptr)
+  ptr <- ptr_of(x)
   schema <- icebergr_schema(x)
-  snapshot <- rs_table_current_snapshot(x$ptr)
-  partitions <- rs_table_partitions(x$ptr, FALSE)
-  sort <- rs_table_sort_order(x$ptr)
+  sort <- rs_table_sort_order(ptr)
 
   cat("<icebergr_table>\n")
-  cat("  table:    ", paste(ident, collapse = "."), "\n", sep = "")
-  cat("  location: ", rs_table_location(x$ptr), "\n", sep = "")
-  cat("  format:   v", rs_table_format_version(x$ptr), "\n", sep = "")
-  cat("  snapshot: ", if (is.null(snapshot)) "<none>" else snapshot, "\n", sep = "")
+  cat("  table:    ", name_label(rs_table_identifier(ptr)), "\n", sep = "")
+  cat("  location: ", rs_table_location(ptr), "\n", sep = "")
+  cat("  format:   v", rs_table_format_version(ptr), "\n", sep = "")
+  snapshot <- current_snapshot(ptr)
+  if (is.null(snapshot)) {
+    cat("  snapshot: <none>\n")
+  } else {
+    cat("  snapshot: ", snapshot$id, " (", snapshot$operation, ", ", format_utc(snapshot$timestamp), ")\n", sep = "")
+  }
+  cat("  rows:     ", rows_label(snapshot), "\n", sep = "")
 
   cat("  columns:  ", length(schema$name), "\n", sep = "")
   n_show <- min(length(schema$name), 10L)
@@ -642,7 +656,7 @@ print.icebergr_table <- function(x, ...) {
     }
   }
 
-  by <- unlist(partitionings(partitions))
+  by <- unlist(partitionings(rs_table_partitions(ptr, FALSE)))
   older <- older_partitionings(x)
   if (length(by) || length(older)) {
     cat("  partitioned by: ", if (length(by)) paste(by, collapse = ", ") else "<unpartitioned>", "\n", sep = "")
@@ -655,9 +669,59 @@ print.icebergr_table <- function(x, ...) {
       sep = ""
     )
   }
+  refs <- rs_table_refs(ptr)
+  for (type in c("branch", "tag")) {
+    names <- refs$name[refs$type_ == type]
+    # Every table has the branch that is called main.
+    if (length(setdiff(names, "main"))) {
+      cat("  ", if (type == "branch") "branches: " else "tags:     ", some_of(names, 5L), "\n", sep = "")
+    }
+  }
 
   invisible(x)
 }
+
+#' What is known of the snapshot that a table is at, or NULL if it has none yet
+#' @noRd
+current_snapshot <- function(ptr) {
+  id <- rs_table_current_snapshot(ptr)
+  if (is.null(id)) {
+    return(NULL)
+  }
+  snapshots <- rs_table_snapshots(ptr)
+  at <- match(id, snapshots$snapshot_id)
+  list(
+    id = id,
+    operation = snapshots$operation[[at]],
+    timestamp = as.POSIXct(snapshots$timestamp_ms[[at]] / 1000, origin = "1970-01-01", tz = "UTC"),
+    summary = snapshots$summary[[at]]
+  )
+}
+
+#' "2,000 in 2 files", of a table at a snapshot
+#' @noRd
+rows_label <- function(snapshot) {
+  if (is.null(snapshot)) {
+    return("0")
+  }
+  number <- function(key) summary_number(snapshot$summary, key)
+  rows <- number("total-records")
+  if (is.na(rows)) {
+    return("not recorded")
+  }
+  files <- number("total-data-files")
+  deletes <- number("total-delete-files")
+  # The rows that delete files take away are in the number.
+  fewer <- !is.na(deletes) && deletes > 0
+  paste0(
+    if (fewer) "at most ", counted(rows),
+    if (!is.na(files)) paste(" in", counted(files, "file")),
+    if (fewer) paste(" and", counted(deletes, "delete file"))
+  )
+}
+
+#' @noRd
+format_utc <- function(x) format(x, "%Y-%m-%d %H:%M:%S UTC", tz = "UTC")
 
 #' Summarise an Iceberg table from its metadata
 #'
@@ -679,27 +743,26 @@ print.icebergr_table <- function(x, ...) {
 #' @export
 summary.icebergr_table <- function(object, ...) {
   tbl <- live_table(object, arg = "object")
-  snaps <- rs_table_snapshots(tbl$ptr)
-  current <- rs_table_current_snapshot(tbl$ptr)
-  summary <- if (is.null(current)) "{}" else snaps$summary[match(current, snaps$snapshot_id)]
-  partitions <- rs_table_partitions(tbl$ptr, FALSE)
-  sort <- rs_table_sort_order(tbl$ptr)
+  current <- current_snapshot(ptr_of(tbl))
+  summary <- if (is.null(current)) "{}" else current$summary
+  partitions <- rs_table_partitions(ptr_of(tbl), FALSE)
+  sort <- rs_table_sort_order(ptr_of(tbl))
   # Not the last snapshot, which a change of properties or columns does not make.
-  updated <- rs_table_metadata_log(tbl$ptr)$timestamp_ms
+  updated <- rs_table_metadata_log(ptr_of(tbl))$timestamp_ms
   structure(
     list(
-      table = paste(rs_table_identifier(tbl$ptr), collapse = "."),
-      location = rs_table_location(tbl$ptr),
-      format_version = rs_table_format_version(tbl$ptr),
-      snapshot_id = current,
-      snapshots = length(snaps$snapshot_id),
+      table = paste(rs_table_identifier(ptr_of(tbl)), collapse = "."),
+      location = rs_table_location(ptr_of(tbl)),
+      format_version = rs_table_format_version(ptr_of(tbl)),
+      snapshot_id = current$id,
+      snapshots = length(rs_table_snapshots(ptr_of(tbl))$snapshot_id),
       total_records = summary_number(summary, "total-records"),
       data_files = summary_number(summary, "total-data-files"),
       delete_files = summary_number(summary, "total-delete-files"),
       total_size_bytes = summary_number(summary, "total-files-size"),
       partitioned_by = as.character(unlist(partitionings(partitions))),
       sorted_by = if (length(sort$source_name)) paste(sort$source_name, sort$direction) else character(),
-      properties = length(rs_table_properties(tbl$ptr)$name),
+      properties = length(rs_table_properties(ptr_of(tbl))$name),
       last_updated = as.POSIXct(updated[[length(updated)]] / 1000, origin = "1970-01-01", tz = "UTC")
     ),
     class = "icebergr_table_summary"
@@ -728,6 +791,6 @@ print.icebergr_table_summary <- function(x, ...) {
   cat("  partitioned by: ", if (length(x$partitioned_by)) paste(x$partitioned_by, collapse = ", ") else "<unpartitioned>", "\n", sep = "")
   cat("  sorted by:      ", if (length(x$sorted_by)) paste(x$sorted_by, collapse = ", ") else "<unsorted>", "\n", sep = "")
   cat("  properties:     ", x$properties, "\n", sep = "")
-  cat("  last commit:    ", format(x$last_updated, "%Y-%m-%d %H:%M:%S UTC", tz = "UTC"), "\n", sep = "")
+  cat("  last commit:    ", format_utc(x$last_updated), "\n", sep = "")
   invisible(x)
 }

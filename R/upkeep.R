@@ -103,10 +103,10 @@ icebergr_compact <- function(tbl, where = NULL, files = NULL, target_file_size =
     # When this is tried again, another writer may have replaced one of `files`.
     lenient <- tried
     tried <<- TRUE
-    rs_table_compact(tbl$ptr, settings, where, files, lenient, target_file_size, dry_run)
+    rs_table_compact(ptr_of(tbl), settings, where, files, lenient, target_file_size, dry_run)
   }
   if (dry_run) {
-    done <- compact(tbl)
+    done <- with_progress(compact(tbl))
   } else {
     make <- function() if (conflict == "retry") again_if_in_the_way(tbl, compact) else compact(tbl)
     # committed() evaluates this where it can tell what a failure means.
@@ -263,12 +263,12 @@ icebergr_remove_orphans <- function(tbl, older_than = NULL, dry_run = TRUE, forc
       )
     ))
   }
-  if (identical(tbl$catalog$type, "memory")) {
+  if (identical(own(tbl, "catalog")$type, "memory")) {
     # Another catalog's snapshots would look as if nobody needed their files.
-    check_no_newer_metadata(new_icebergr_table(rs_table_reload(tbl$ptr), tbl$catalog))
+    check_no_newer_metadata(new_icebergr_table(rs_table_reload(ptr_of(tbl)), own(tbl, "catalog")))
   }
 
-  found <- rs_remove_orphans(tbl$ptr, as.numeric(before) * 1000, !dry_run)
+  found <- with_progress(rs_remove_orphans(ptr_of(tbl), as.numeric(before) * 1000, !dry_run))
   counts <- found$deleted | dry_run
   n <- sum(counts)
   bytes <- sum(found$file_size_in_bytes[counts])

@@ -6,16 +6,15 @@
 # `icebergr_collect(tbl)` always works.
 
 .onLoad <- function(libname, pkgname) {
-  s3_register("dplyr::collect", "icebergr_scan", function(x, ...) icebergr_collect(x, ...))
-  s3_register("dplyr::collect", "icebergr_table", function(x, ...) icebergr_collect(x, ...))
-  for (cls in c("icebergr_scan", "icebergr_table")) {
-    s3_register("dplyr::filter", cls, dplyr_filter)
-    s3_register("dplyr::filter_out", cls, dplyr_filter_out)
-    s3_register("dplyr::select", cls, dplyr_select)
-    s3_register("dplyr::slice_head", cls, dplyr_slice_head)
-    s3_register("dplyr::pull", cls, dplyr_pull)
-    s3_register("dplyr::count", cls, dplyr_count)
-    s3_register("dplyr::tbl_vars", cls, dplyr_tbl_vars)
+  methods <- dplyr_methods()
+  for (class in c("icebergr_scan", "icebergr_table")) {
+    for (verb in names(methods)) {
+      s3_register(paste0("dplyr::", verb), class, methods[[verb]])
+    }
+    s3_register("pillar::glimpse", class, glimpse_scan)
+    # Both for glimpse(), which asks for them.
+    s3_register("pillar::tbl_nrow", class, function(x, ...) nrow(x))
+    s3_register("pillar::tbl_sum", class, function(x, ...) c(table = "Iceberg"))
   }
   invisible()
 }
@@ -26,6 +25,8 @@
 s3_register <- function(generic, class, method = NULL) {
   stopifnot(is.character(generic), length(generic) == 1L)
   stopifnot(is.character(class), length(class) == 1L)
+  # Used when the other package is loaded, by which time a loop has gone on.
+  force(method)
 
   pieces <- strsplit(generic, "::")[[1L]]
   stopifnot(length(pieces) == 2L)

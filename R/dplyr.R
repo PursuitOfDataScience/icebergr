@@ -1,25 +1,61 @@
 # dplyr verbs for tables and scans.
 #
-# dplyr is not a dependency, so these are registered at load time when it is
-# installed (see zzz.R). Each builds a scan, lazily: nothing is read until
-# collect(), and a filter or a select is pushed down exactly as the same
-# arguments to icebergr_scan() would be. Verbs Iceberg cannot push down are not
-# registered, so dplyr refuses them with its own "no applicable method" rather
-# than icebergr collecting the whole table behind the caller's back.
+# dplyr is not a dependency, so these are registered at load time when it is installed (see
+# zzz.R). Those that Iceberg can do build a scan, lazily: nothing is read until collect(), and
+# a filter or a select is pushed down exactly as the same arguments to icebergr_scan() would
+# be. The others are errors that say how to go on, rather than reading the whole table behind
+# the caller's back.
 
-#' @noRd
-as_lazy_scan <- function(x, call = rlang::caller_env()) {
-  if (inherits(x, "icebergr_table")) {
-    return(icebergr_scan(x))
-  }
-  check_scan(x, call = call)
-}
-
-#' The columns a scan would return
-#' @noRd
-scan_vars <- function(scan) {
-  if (!is.null(scan$select)) scan$select else scan_schema(scan)$name
-}
+#' dplyr verbs on a table
+#'
+#' With dplyr installed, its verbs work on a table from [icebergr_table()] and on a scan from
+#' [icebergr_scan()]. What Iceberg can do itself stays lazy, and nothing is read before
+#' `collect()`.
+#'
+#' @section Verbs that read nothing:
+#' * `filter()` and `filter_out()` skip the files that cannot have a matching row. They take what
+#'   the `filter` of [icebergr_scan()] takes, and with
+#'   `options(icebergr.unsupported = "local")` any other condition as well.
+#' * `select()`, `rename()`, `rename_with()` and `relocate()` read only the columns that are
+#'   left. They only change what is returned, and not the table.
+#' * `slice_head()` stops reading once there are enough rows.
+#'
+#' `tbl |> rename(when = recorded_at) |> filter(when > start)` finds its files as well as the
+#' table's own names would.
+#'
+#' @section Verbs that read what they need:
+#' `count()`, `tally()`, `distinct()` and `pull()` return their result at once. They read the
+#' columns that they are about, and no others. A `count()` of all rows reads nothing.
+#'
+#' @section All other verbs:
+#' `mutate()`, `arrange()`, `summarise()`, `group_by()`, joins and the like are errors that name
+#' two ways to go on:
+#' * `collect()` first, once a filter and a selection have left what fits into memory.
+#' * [icebergr_to_duckdb()], and then the same verbs on `dplyr::tbl(con, name)`. DuckDB does the
+#'   work there, and R gets the result only.
+#'
+#' To keep the rows of which another table has the key, a filter does better than a join:
+#' `filter(tbl, id %in% other$id)` skips files.
+#'
+#' `rows_append()` and its relatives are errors that name the function which changes a table:
+#' [icebergr_append()], [icebergr_upsert()] or [icebergr_delete()].
+#'
+#' @seealso `vignette("pushdown", package = "icebergr")`
+#'
+#' @examplesIf requireNamespace("dplyr", quietly = TRUE) && requireNamespace("tidyselect", quietly = TRUE)
+#' tbl <- icebergr_example_table(rows = 100)
+#' library(dplyr, warn.conflicts = FALSE)
+#'
+#' scan <- tbl |>
+#'   filter(id > 1000, amount > 900) |>
+#'   select(id, value = amount)
+#' scan
+#' collect(scan)
+#'
+#' count(tbl, event)
+#' distinct(tbl, event)
+#' @name icebergr_dplyr
+NULL
 
 #' @noRd
 dplyr_tbl_vars <- function(x) {
@@ -44,7 +80,7 @@ dplyr_filter_out <- function(.data, ..., .by = NULL, .preserve = FALSE) {
 #' @noRd
 filter_by <- function(scan, dots, verb, which = identity, call = rlang::caller_env()) {
   if (!length(dots)) {
-    return(scan)
+    return(new_scan(scan))
   }
   if (any(nzchar(names(dots)))) {
     abort(paste0("`", verb, "()` takes conditions, not named arguments; did you mean `==`?"), call = call)
@@ -59,29 +95,73 @@ filter_by <- function(scan, dots, verb, which = identity, call = rlang::caller_e
     )
   }
   all <- Reduce(function(a, b) call("&", a, b), unname(dots))
-  schema <- filter_schema(scan$tbl, scan$snapshot_id, scan$branch, scan$select)
-  add_filter(scan, rlang::new_quosure(which(all), call), schema, call = call)
+  new_scan(add_filter(scan, rlang::new_quosure(which(all), call), named_by_filters(scan), call = call))
 }
+
+#' What a filter can name of a scan
+#'
+#' The columns that it returns, by the names that they have there, and then the table's others,
+#' since a condition may be about a column that nobody wants to see.
+#' @noRd
+named_by_filters <- function(scan) {
+  schema <- filter_schema(scan$tbl, scan$snapshot_id, scan$branch, scan$select, scan$names)
+  if (is.null(scan$names)) {
+    return(schema)
+  }
+  shown <- match(scan$select, schema$name)
+  # A metadata column is not in the schema, and no filter can ask for one.
+  known <- !is.na(shown)
+  others <- setdiff(seq_along(schema$name), shown)
+  others <- others[!schema$name[others] %in% scan$names]
+  at <- c(shown[known], others)
+  schema$real <- schema$name[at]
+  schema$field_type <- schema$field_type[at]
+  schema$name <- c(scan$names[known], schema$name[others])
+  schema
+}
+
+#' @noRd
+dplyr_collect <- function(x, ...) icebergr_collect(x, ...)
 
 #' @noRd
 dplyr_select <- function(.data, ...) {
   scan <- as_lazy_scan(.data)
   # Without rows, but with the classes that the columns are collected as: where() asks
   # for those, and given logicals throughout it chose the wrong columns.
-  ptype <- scan_prototype(scan)
-  vars <- names(ptype)
-  chosen <- tidyselect::eval_select(rlang::expr(c(...)), data = ptype)
+  chosen <- tidyselect::eval_select(rlang::expr(c(...)), data = scan_prototype(scan))
   if (!length(chosen)) {
     abort("`select()` chose no columns, and Iceberg cannot read zero columns.")
   }
-  if (any(names(chosen) != vars[chosen])) {
-    abort(c(
-      "`select()` cannot rename columns in a lazy Iceberg scan.",
-      i = "Rename after collect()."
-    ))
-  }
-  scan$select <- vars[chosen]
-  scan
+  new_scan(choose_columns(scan, chosen, names(chosen)))
+}
+
+#' @noRd
+dplyr_rename <- function(.data, ...) {
+  scan <- as_lazy_scan(.data)
+  renamed <- tidyselect::eval_rename(rlang::expr(c(...)), data = scan_prototype(scan))
+  names <- scan_vars(scan)
+  names[renamed] <- names(renamed)
+  new_scan(choose_columns(scan, seq_along(names), names))
+}
+
+#' @noRd
+dplyr_rename_with <- function(.data, .fn, .cols = tidyselect::everything(), ...) {
+  scan <- as_lazy_scan(.data)
+  # No row is needed to say what it does to the names.
+  names <- names(dplyr::rename_with(scan_prototype(scan), .fn, {{ .cols }}, ...))
+  new_scan(choose_columns(scan, seq_along(names), names))
+}
+
+#' @noRd
+dplyr_relocate <- function(.data, ..., .before = NULL, .after = NULL) {
+  scan <- as_lazy_scan(.data)
+  rlang::check_installed("tidyselect", reason = "to move columns.", version = "1.2.1")
+  moved <- tidyselect::eval_relocate(
+    rlang::expr(c(...)),
+    data = scan_prototype(scan), before = rlang::enquo(.before), after = rlang::enquo(.after),
+    before_arg = ".before", after_arg = ".after"
+  )
+  new_scan(choose_columns(scan, moved, names(moved)))
 }
 
 #' @noRd
@@ -94,8 +174,7 @@ dplyr_slice_head <- function(.data, ..., n, prop, by = NULL) {
   }
   if (missing(n)) n <- 1L
   check_count(n, "n")
-  scan$limit <- if (is.null(scan$limit)) n else min(scan$limit, n)
-  scan
+  new_scan(at_most(scan, n))
 }
 
 #' Iceberg reads rows and not groups of them, so the first rows of each group, or the rows
@@ -121,8 +200,8 @@ dplyr_pull <- function(.data, var = -1, name = NULL, ...) {
   name <- rlang::enquo(name)
   name <- if (!rlang::quo_is_null(name)) tidyselect::vars_pull(vars, !!name)
   # Both in one read: the rows of two can come in different orders.
-  scan$select <- unique(c(col, name))
-  data <- icebergr_collect(scan)
+  scan <- choose_columns(scan, match(unique(c(col, name)), vars))
+  data <- icebergr_collect(new_scan(scan))
   out <- data[[col]]
   if (!is.null(name)) names(out) <- data[[name]]
   out
@@ -134,37 +213,133 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
   dots <- rlang::enquos(...)
   wt <- rlang::enquo(wt)
   if (!length(dots) && rlang::quo_is_null(wt)) {
-    out <- tibble::tibble(n = icebergr_count(scan))
+    out <- tibble::tibble(n = count_scan(scan))
     if (!is.null(name)) names(out) <- name
     return(out)
   }
-  # Grouped counts need the grouping columns themselves, so read just those and
-  # let dplyr count them.
-  cols <- vapply(dots, function(q) {
-    e <- rlang::quo_squash(q)
-    if (!is.symbol(e)) {
-      abort(c(
-        "A lazy `count()` groups by columns only.",
-        i = "Compute the expression after collect()."
-      ))
-    }
-    as.character(e)
-  }, "")
-  vars <- scan_vars(scan)
-  weight <- rlang::quo_squash(wt)
-  # A weight that is worked out can name what is no column, which is then the caller's.
-  weights <- if (is.symbol(weight)) as.character(weight) else value_columns(weight, filter_columns(vars), rlang::quo_get_env(wt))
-  needed <- unique(c(cols, weights))
-  absent <- setdiff(needed, vars)
-  if (length(absent)) {
-    abort(c(
-      paste0("`count()` found no column named ", paste(encodeString(absent, quote = "`"), collapse = ", "), "."),
-      i = paste0("Columns are: ", paste(vars, collapse = ", "), ".")
-    ))
-  }
-  scan$select <- needed
-  data <- icebergr_collect(scan)
+  # dplyr counts, given no more columns than that takes.
+  data <- icebergr_collect(new_scan(read_by(scan, c(dots, if (!rlang::quo_is_null(wt)) list(wt)), "count")))
   dplyr::count(data, ..., wt = !!wt, sort = sort, name = name)
+}
+
+#' @noRd
+dplyr_tally <- function(x, wt = NULL, sort = FALSE, name = NULL) {
+  dplyr_count(x, wt = {{ wt }}, sort = sort, name = name)
+}
+
+#' @noRd
+dplyr_distinct <- function(.data, ..., .keep_all = FALSE) {
+  scan <- as_lazy_scan(.data)
+  dots <- rlang::enquos(...)
+  check_bool(.keep_all, ".keep_all")
+  needed <- read_by(scan, dots, "distinct")
+  if (length(dots) && !.keep_all) scan <- needed
+  dplyr::distinct(icebergr_collect(new_scan(scan)), ..., .keep_all = .keep_all)
+}
+
+# Functions that can look at columns without a name for each in the call.
+choosing_functions <- c("across", "c_across", "cur_data", "cur_data_all", "if_all", "if_any", "pick")
+
+#' The scan with only the columns that some expressions read
+#' @noRd
+read_by <- function(scan, expressions, verb, call = rlang::caller_env()) {
+  vars <- scan_vars(scan)
+  of <- filter_columns(vars)
+  chooses <- function(e) {
+    is.call(e) && (called(e) %in% choosing_functions || any(vapply(as.list(e)[-1L], chooses, NA)))
+  }
+  all <- FALSE
+  needed <- character()
+  for (quo in expressions) {
+    e <- rlang::quo_squash(quo)
+    all <- all || chooses(e)
+    # A name that is worked with can be the caller's, and one alone is a column.
+    needed <- c(needed, if (is.symbol(e)) as.character(e) else value_columns(e, of, rlang::quo_get_env(quo)))
+  }
+  needed <- unique(needed)
+  at <- match(needed, vars)
+  if (anyNA(at)) {
+    abort(
+      c(
+        paste0("`", verb, "()` found no column named ", paste(encodeString(needed[is.na(at)], quote = "`"), collapse = ", "), "."),
+        i = paste0("Columns are: ", paste(vars, collapse = ", "), ".")
+      ),
+      call = call
+    )
+  }
+  if (all) {
+    return(scan)
+  }
+  # Without any, it is the number of rows that counts.
+  choose_columns(scan, if (length(at)) at else 1L)
+}
+
+# ---- the verbs that need the rows --------------------------------------------
+
+# What needs all rows, or a place to put the result, and what changes a table instead.
+refused_verbs <- c(
+  "add_count", "add_tally", "anti_join", "arrange", "cross_join", "full_join", "group_by", "inner_join",
+  "left_join", "mutate", "nest_by", "nest_join", "reframe", "right_join", "rowwise", "semi_join", "slice",
+  "slice_max", "slice_min", "slice_sample", "slice_tail", "summarise", "transmute", "union_all"
+)
+changing_verbs <- c(
+  rows_append = "icebergr_append", rows_insert = "icebergr_append", rows_update = "icebergr_upsert",
+  rows_patch = "icebergr_upsert", rows_upsert = "icebergr_upsert", rows_delete = "icebergr_delete"
+)
+
+#' @noRd
+refuse_verb <- function(verb) {
+  force(verb)
+  function(...) {
+    abort(
+      c(
+        paste0("`", verb, "()` needs rows, and a table is not read before `collect()`."),
+        i = paste0("In R, once it is small enough: collect(x) |> ", verb, "(...)."),
+        i = paste0("In DuckDB: icebergr_to_duckdb(x, con, \"t\"), then dplyr::tbl(con, \"t\") |> ", verb, "(...).")
+      ),
+      call = environment()
+    )
+  }
+}
+
+#' @noRd
+refuse_change <- function(verb, instead) {
+  force(verb)
+  force(instead)
+  function(...) {
+    abort(
+      c(
+        paste0("`", verb, "()` does not change an Iceberg table."),
+        i = paste0("Use ", instead, "().")
+      ),
+      call = environment()
+    )
+  }
+}
+
+#' Every method for dplyr's generics
+#' @noRd
+dplyr_methods <- function() {
+  c(
+    list(
+      collect = dplyr_collect,
+      count = dplyr_count,
+      distinct = dplyr_distinct,
+      filter = dplyr_filter,
+      filter_out = dplyr_filter_out,
+      pull = dplyr_pull,
+      relocate = dplyr_relocate,
+      rename = dplyr_rename,
+      rename_with = dplyr_rename_with,
+      select = dplyr_select,
+      slice_head = dplyr_slice_head,
+      tally = dplyr_tally,
+      tbl_vars = dplyr_tbl_vars,
+      ungroup = function(x, ...) x
+    ),
+    sapply(refused_verbs, refuse_verb, simplify = FALSE),
+    Map(refuse_change, names(changing_verbs), changing_verbs)
+  )
 }
 
 #' The first rows of a table or scan
@@ -183,14 +358,15 @@ dplyr_count <- function(x, ..., wt = NULL, sort = FALSE, name = NULL) {
 #' @name head.icebergr_scan
 #' @export
 head.icebergr_scan <- function(x, n = 6L, ...) {
-  scan <- check_scan(x)
+  scan <- as_lazy_scan(x)
   check_count(n, "n")
-  scan$limit <- if (is.null(scan$limit)) n else min(scan$limit, n)
-  scan
+  new_scan(at_most(scan, n))
 }
 
 #' @rdname head.icebergr_scan
 #' @export
 head.icebergr_table <- function(x, n = 6L, ...) {
-  head.icebergr_scan(icebergr_scan(x), n = n)
+  scan <- as_lazy_scan(x)
+  check_count(n, "n")
+  new_scan(at_most(scan, n))
 }

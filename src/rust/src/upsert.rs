@@ -27,7 +27,7 @@ use arrow_array::{
 };
 use arrow_schema::{ArrowError, DataType, Schema as ArrowSchema, SchemaRef as ArrowSchemaRef};
 use extendr_api::prelude::*;
-use futures::TryStreamExt;
+use futures::{FutureExt, TryStreamExt};
 use hashbrown::hash_table::{Entry, HashTable};
 use iceberg::expr::{Predicate, Reference};
 use iceberg::scan::FileScanTask;
@@ -580,7 +580,9 @@ fn rs_table_upsert(
     let change = Rewrite::new(&tbl, &now, &settings, what, scope, &written)?;
     let reader = &change.reader;
     let found = run_all(change.files.clone(), |file, progress| {
-        keyed.clone().matches(reader.clone(), file, progress)
+        let (found, count) = (keyed.clone(), reader.clone());
+        let found = found.matches(reader.clone(), file, progress);
+        found.inspect(move |_| count.done_with_one())
     })
     .map_err(|e| ctx(what, e))?;
 

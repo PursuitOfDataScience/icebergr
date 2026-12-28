@@ -379,12 +379,12 @@ test_that("icebergr_write() overwrites a table, or makes it", {
   }
 })
 
-test_that("an error in creating the table names the function, and not its code", {
+test_that("an error in creating the table names the function that was called, and not its code", {
   error <- tryCatch(
     icebergr_write(local_directory_catalog(), "db.t", sales, partition_by = "nope"),
     error = identity
   )
-  expect_equal(as.character(error$call[[1]]), "icebergr_create_table")
+  expect_equal(as.character(error$call[[1]]), "icebergr_write")
 })
 
 # --- Upserts ----------------------------------------------------------------------

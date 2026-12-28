@@ -35,6 +35,7 @@ use crate::check::footer;
 use crate::commit::{commit, same_table, some_of};
 use crate::errors::{Kind, RError, RResult, ctx, scrub};
 use crate::evolve::{NAME_MAPPING, name_mapping_of, widens};
+use crate::progress;
 use crate::rewrite::{Scope, head};
 use crate::runtime::block_on;
 use crate::storage::{Backend, backend_for, is_gone, one_spelling};
@@ -949,10 +950,12 @@ fn rs_table_add_files(
     let io = tbl.table.file_io();
     let mut added = Vec::with_capacity(files.len());
     let (mut empty, mut rows, mut by_name) = (0u64, 0u64, false);
+    progress::will_look_at(files.len());
     for step in files.chunks(PER_STEP) {
         let looks = futures::stream::iter(step)
             .map(|path| target.look(io, path))
-            .buffered(AT_ONCE);
+            .buffered(AT_ONCE)
+            .inspect(|_| progress::looked_at());
         let looks: Vec<_> = block_on(looks.try_collect()).map_err(|e| ctx(what, e))?;
         for found in looks {
             match found? {

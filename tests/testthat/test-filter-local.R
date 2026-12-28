@@ -255,9 +255,10 @@ test_that("a condition may read a table itself, and be read again", {
   least <- 3
   scan <- here(icebergr_scan(t$tbl, filter = x + 0 > least, select = "id", unsupported = "local"))
   file <- withr::local_tempfile()
+  scan <- unclass(scan)
   saveRDS(scan$conditions, file)
   scan$conditions <- readRDS(file)
-  expect_equal(icebergr_collect(scan)$id, which(t$data$x > 3))
+  expect_equal(icebergr_collect(new_scan(scan))$id, which(t$data$x > 3))
 })
 
 test_that("a condition sees the columns as they are collected", {

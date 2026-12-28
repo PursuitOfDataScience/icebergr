@@ -186,9 +186,21 @@ icebergr_collect(icebergr_scan(tbl, filter = id > 1000 & !!cond, select = c("id"
 A boolean column stands on its own, `filter = flag` or `!flag`, keeping the rows
 where it is `TRUE` or `FALSE`, as R's own subsetting does.
 
-If dplyr is installed, `filter()`, `select()`, `slice_head()`, `pull()` and
-`count()` build the same scan lazily, so a pipeline pushes down exactly what
-the equivalent `icebergr_scan()` call would.
+## With dplyr
+
+If dplyr is installed, its verbs build the same scan, so a pipeline pushes down exactly
+what the equivalent call of `icebergr_scan()` would. Nothing is read before `collect()`:
+
+```{r, eval = requireNamespace("dplyr", quietly = TRUE) && requireNamespace("tidyselect", quietly = TRUE), message = FALSE}
+library(dplyr, warn.conflicts = FALSE)
+tbl |>
+  filter(id > 1000, amount > 900) |>
+  select(id, value = amount)
+```
+
+A verb that needs all of the rows, such as `mutate()` or a join, is an error that names two
+ways to go on: `collect()` once little enough is left, or `icebergr_to_duckdb()`, which hands
+the rows to an engine that has all of dplyr's verbs. `?icebergr_dplyr` lists which is which.
 
 ## Where each row came from
 

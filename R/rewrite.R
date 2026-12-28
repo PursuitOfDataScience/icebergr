@@ -68,7 +68,7 @@ icebergr_delete <- function(tbl, where, compression = NULL, properties = NULL,
   settings <- write_settings(tbl, NULL, compression, properties, branch = branch)
   where <- where_json(where, tbl)
 
-  change_rows(tbl, conflict, function(tbl, ...) rs_table_delete(tbl$ptr, settings, where), function(done) {
+  change_rows(tbl, conflict, function(tbl, ...) rs_table_delete(ptr_of(tbl), settings, where), function(done) {
     if (is.na(done$deleted)) {
       "Deleted the rows. How many is not known, because a file of them could not be read."
     } else if (done$deleted > 0) {
@@ -163,7 +163,7 @@ icebergr_overwrite <- function(tbl, data, where = NULL, partitions = NULL,
   check_rereadable(data, conflict)
 
   overwrite <- with_rows(data, evolve, fill = TRUE, function(tbl, rows, new) {
-    rs_table_overwrite(tbl$ptr, rows, new, settings, where, dynamic = !is.null(partitions))
+    rs_table_overwrite(ptr_of(tbl), rows, new, settings, where, dynamic = !is.null(partitions))
   })
   change_rows(tbl, conflict, overwrite, function(done) {
     if (done$added == 0 && done$dynamic) {
@@ -262,7 +262,7 @@ icebergr_upsert <- function(tbl, data, by = NULL, update = TRUE, insert = TRUE,
   check_rereadable(data, conflict)
 
   upsert <- with_rows(data, evolve, function(tbl, rows, new) {
-    rs_table_upsert(tbl$ptr, rows, new, settings, by, update, insert)
+    rs_table_upsert(ptr_of(tbl), rows, new, settings, by, update, insert)
   })
   change_rows(tbl, conflict, upsert, function(done) {
     # Rust stops there if there are no rows.
@@ -306,7 +306,7 @@ where_json <- function(where, tbl, call = rlang::caller_env()) {
 # The columns that tell rows apart: `by`, checked, or the table's identifier.
 #' @noRd
 key_columns <- function(tbl, by, call = rlang::caller_env()) {
-  schema <- rs_table_schema(tbl$ptr, NULL)
+  schema <- rs_table_schema(ptr_of(tbl), NULL)
   if (is.null(by)) {
     by <- schema$name[schema$identifier]
     if (!length(by)) {
@@ -415,7 +415,7 @@ change_rows <- function(tbl, conflict, change, say, more = list(), call = rlang:
 again_if_in_the_way <- function(tbl, change) {
   half_an_hour <- 30 * 60 * 1000
   until <- Sys.time() + commit_setting(tbl, "commit.retry.total-timeout-ms", half_an_hour) / 1000
-  columns <- function(tbl) with(rs_table_schema(tbl$ptr, NULL), stats::setNames(field_id, name))
+  columns <- function(tbl) with(rs_table_schema(ptr_of(tbl), NULL), stats::setNames(field_id, name))
   opened <- columns(tbl)
   gained <- character()
   repeat {
@@ -423,7 +423,7 @@ again_if_in_the_way <- function(tbl, change) {
     if (!inherits(out, "condition")) {
       return(out)
     }
-    tbl <- new_icebergr_table(rs_same_table(tbl$ptr), tbl$catalog)
+    tbl <- new_icebergr_table(rs_same_table(ptr_of(tbl)), own(tbl, "catalog"))
     now <- columns(tbl)
     # A name that means another column by now is not what the caller wrote.
     if (Sys.time() > until || !identical(now[names(opened)], opened)) rlang::cnd_signal(out)

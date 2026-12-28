@@ -1,0 +1,153 @@
+---
+title: "Reproducible Analyses"
+author: "Youzhi Yu<br><span style='font-size:85%;'>University of Chicago</span>"
+bibliography: vignette_reference.bib
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Reproducible Analyses}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+library(icebergr)
+# The warehouse is a temporary directory of whichever machine built this page, so its path
+# is replaced in what is shown.
+show <- function(x) {
+  writeLines(gsub(tempdir(), "<tempdir>", capture.output(print(x)), fixed = TRUE))
+}
+```
+
+The data behind a result go on changing: rows arrive late, and mistakes are corrected. A
+paper that says "the trial data, January 2027" does not say which rows those were. An
+Iceberg table keeps its earlier states, so an analysis can name the one that it used, and
+everybody who can read the table can read exactly that.
+
+```{r}
+warehouse <- tempfile("warehouse")
+dir.create(warehouse)
+catalog <- icebergr_catalog("directory", warehouse = warehouse)
+
+trial <- data.frame(
+  patient = 1:6,
+  arm = rep(c("drug", "placebo"), 3),
+  change = c(-4.1, -0.3, -5.2, 0.4, -3.8, -1.1)
+)
+tbl <- icebergr_write(catalog, "study.trial", trial)
+```
+
+## One state for a whole analysis
+
+A table handle reads one snapshot, however often others write to the table in the meantime.
+So open the table once, at the top of a script, and all of its numbers add up. For data that
+were frozen on a day, `icebergr_scan(tbl, as_of = )` reads the state that the table had then.
+
+```{r}
+used <- icebergr_scan(tbl, filter = arm == "drug", select = c("patient", "change"))
+mean(icebergr_collect(used)$change)
+```
+
+## Cite what was read
+
+`icebergr_cite()` writes a citation of those rows, with what the literature asks for in one of
+data that change [@rauber2021citing]: which version of the data, what was read of it, and a
+checksum that shows whether two people have the same rows.
+
+```{r}
+cited <- icebergr_cite(used,
+  tag = "smith-2027",
+  author = person("Ann", "Smith"), title = "Change under treatment"
+)
+cited
+```
+
+`tag` gives the snapshot a name. Without one, the next clean-up of the table may remove it,
+and nobody could read the cited rows again.
+
+A citation is what R calls a `bibentry`, so `toBibtex()` writes it for the bibliography of a
+paper. It holds more than is printed, among it the code that reads the rows again:
+
+```{r}
+show(toBibtex(cited))
+```
+
+## Check it later
+
+The table goes on. A value is corrected, and today's result is another one:
+
+```{r}
+tbl <- icebergr_reload(tbl)
+tbl <- icebergr_upsert(tbl, data.frame(patient = 3L, change = -2.5), by = "patient")
+mean(icebergr_collect(icebergr_scan(tbl, filter = arm == "drug"))$change)
+```
+
+The citation still leads to the rows that the paper is about, and `icebergr_verify()` says
+whether they are what they were:
+
+```{r}
+icebergr_verify(cited, tbl)
+```
+
+Put that at the top of a report, and it stops if they are not. This is what it says of the
+rows that the table has now:
+
+```{r, error = TRUE}
+now <- icebergr_scan(tbl, filter = arm == "drug", select = c("patient", "change"))
+icebergr_verify(cited, now)
+```
+
+It compares rows and not files, so it knows a copy as well. That is for readers who cannot
+open the table itself, but can have the rows from an archive:
+
+```{r}
+archive <- icebergr_write(catalog, "archive.smith2027", used)
+icebergr_verify(cited, icebergr_scan(archive))
+```
+
+## In a pipeline
+
+The targets package [@landau2021targets] runs the steps of an analysis again whose inputs have
+changed, and skips the others. Files are easy for it. With `format = icebergr_tar_format()` it
+knows a table as well:
+
+```{r, eval = FALSE}
+# _targets.R
+library(targets)
+library(icebergr)
+
+list(
+  tar_target(
+    trial,
+    icebergr_table(icebergr_catalog("directory", warehouse = "/data/warehouse"), "study.trial"),
+    format = icebergr_tar_format(), cue = tar_cue(mode = "always")
+  ),
+  tar_target(drug, icebergr_collect(icebergr_scan(trial, filter = arm == "drug"))),
+  tar_target(result, mean(drug$change))
+)
+```
+
+`tar_make()` asks the table for its snapshot each time, which costs next to nothing. If that
+is the same as before, `drug` and `result` are skipped. Only the snapshot's id is stored, and
+never the rows. `saveRDS()` does the same for a handle: read again, it is the table as it was
+when it was saved.
+
+## What keeps the rows readable
+
+Whoever looks after a table expires old snapshots, because they take up space. A tag protects
+the snapshot that it names, from icebergr's `icebergr_expire_snapshots()` as from those of
+other engines, until `icebergr_drop_ref()` drops it. The one that `icebergr_cite()` makes
+is for good. `icebergr_create_tag()` makes others, for a limited time if that will do.
+`icebergr_refs()` lists them all:
+
+```{r}
+icebergr_refs(tbl)[, c("name", "type", "snapshot_id")]
+```
+
+`vignette("time-travel")` has more on snapshots, and `vignette("upkeep")` on what goes when
+they are expired.
+
+# References

@@ -67,6 +67,8 @@ test_that("the transport check only fires when a credential is present", {
   expect_null(check_credential_transport(
     list(uri = "https://catalog/v1", token = "t")
   ))
+  # Blanks before an address do not hide it.
+  expect_error(check_credential_transport(list(uri = " http://catalog/v1", token = "t")), "unencrypted")
   # The OAuth2 endpoint is checked too, not just `uri`.
   expect_error(
     check_credential_transport(list(
@@ -242,6 +244,15 @@ test_that("a password in an address is refused, because it would be saved with t
   }
   expect_error(
     icebergr_catalog("rest", uri = "https://c.example.com", `s3.endpoint` = "https://a:b@s3.example.com"),
+    "`s3.endpoint` has a user name",
+    fixed = TRUE
+  )
+  # Blanks around an address are passed over by whoever sends the request, so here too.
+  for (uri in c(" https://user:pa55@catalog.example.com/v1", "\n\thttp://pa55@127.0.0.1:8181")) {
+    expect_error(icebergr_catalog("rest", uri = uri), "user name or password")
+  }
+  expect_error(
+    icebergr_catalog("rest", uri = "https://c.example.com", `s3.endpoint` = " https://a:b@s3.example.com"),
     "`s3.endpoint` has a user name",
     fixed = TRUE
   )

@@ -29,6 +29,8 @@ navbar:
       href: articles/pushdown.html
     - text: 'Time travel: snapshots, timestamps and branches'
       href: articles/time-travel.html
+    - text: Reproducible analyses
+      href: articles/reproducible.html
     - text: Writing and changing tables
       href: articles/writing.html
     - text: Looking after a table
@@ -54,6 +56,7 @@ articles:
   - table-format
   - pushdown
   - time-travel
+  - reproducible
   - writing
   - upkeep
   - types
@@ -87,14 +90,16 @@ reference:
   desc: >
     `icebergr_scan()` pushes the filter and the column list down into
     `iceberg-rust`; `icebergr_scan_plan()` shows what survived before any
-    data file is opened. A scan leaves as a tibble, batch by batch, or as an
-    Arrow stream for arrow, DuckDB and other engines.
+    data file is opened. A scan leaves as a tibble, batch by batch, as a table in
+    DuckDB, or as an Arrow stream for everything else.
   contents:
   - icebergr_scan
   - icebergr_scan_plan
   - icebergr_collect
   - icebergr_scan_batches
+  - icebergr_to_duckdb
   - as_nanoarrow_array_stream.icebergr_scan
+  - icebergr_dplyr
   - icebergr_count
   - head.icebergr_scan
 - title: Inspecting
@@ -128,10 +133,13 @@ reference:
   - icebergr_register_table
 - title: Versions
   desc: >
-    Name a snapshot, so that an analysis can say which data it used, go back to an
-    earlier state, and look at new rows on a branch before publishing them.
-    `icebergr_scan()` reads any of them.
+    Name a snapshot and cite what was read of it, so that an analysis can say which
+    data it used and others can check that they have the same. Go back to an earlier
+    state, and look at new rows on a branch before publishing them. `icebergr_scan()`
+    reads any of them.
   contents:
+  - icebergr_cite
+  - icebergr_tar_format
   - icebergr_create_tag
   - icebergr_create_branch
   - icebergr_fast_forward

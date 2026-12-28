@@ -60,7 +60,7 @@ test_that("the metadata log ends with the file the handle reads", {
 
 test_that("counts come from metadata when exact, and from a scan otherwise", {
   tbl <- local_fixture_table(rows = 10)
-  local_mocked_bindings(count_scan = function(scan) stop("scanned"))
+  local_mocked_bindings(scan_stream = function(...) stop("scanned"))
   expect_equal(icebergr_count(tbl), 20)
   expect_error(icebergr_count(icebergr_scan(tbl, filter = id > 1000)), "scanned")
 })

@@ -18,6 +18,8 @@ use tokio::runtime::{Builder, Handle, Runtime as TokioRuntime};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
+use crate::progress;
+
 /// The runtime, and the id of the process that started it.
 ///
 /// The id is what makes a fork detectable. A `fork()` copies the `OnceLock`
@@ -236,8 +238,10 @@ fn take_interrupt() -> bool {
 /// `Err` if the user has pressed Ctrl-C.
 ///
 /// `wait()` looks at R's flag only when it has waited longer than one slice, so a
-/// loop whose every step is quicker than that has to ask by itself.
+/// loop whose every step is quicker than that has to ask by itself. It is also when the user
+/// hears how far the work is.
 pub fn check_interrupt() -> Result<(), Stopped> {
+    progress::tick();
     if take_interrupt() {
         Err(Stopped::Interrupted)
     } else {
@@ -314,8 +318,10 @@ where
     F: Future<Output = iceberg::Result<R>>,
 {
     let mut out = Vec::with_capacity(items.len());
+    progress::will_look_at(items.len());
     for step in items.chunks(PER_STEP) {
         let step = futures::stream::iter(step).map(&f).buffered(REQUESTS);
+        let step = step.inspect(|_| progress::looked_at());
         out.extend(block_on(step.try_collect::<Vec<R>>())?);
     }
     Ok(out)
@@ -500,6 +506,16 @@ mod tests {
             let doubled = run_all((0..10).collect(), job).unwrap();
             assert_eq!(doubled, (0..10).map(|n| n * 2).collect::<Vec<_>>());
             assert_eq!(run_all(Vec::new(), job).unwrap(), Vec::<u64>::new());
+        });
+    }
+
+    #[test]
+    fn small_requests_are_counted_and_keep_the_order() {
+        serialised(|| {
+            let items: Vec<u64> = (0..2500).collect();
+            let doubled = each(&items, |n| async move { Ok(n * 2) }).unwrap();
+            assert_eq!(doubled, (0..2500).map(|n| n * 2).collect::<Vec<_>>());
+            assert_eq!(progress::looks().unwrap(), "2,500 of 2,500 files");
         });
     }
 

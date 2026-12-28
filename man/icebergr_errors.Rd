@@ -4,12 +4,11 @@
 \alias{icebergr_errors}
 \title{Errors that icebergr raises}
 \description{
-An error about a catalog, a table, a commit or a server has a class that says
-what happened, so a script can act on it without reading the message. An error
-about an argument, found before anything was done, is a plain one.
+Every error of this package has the class \code{icebergr_error}. One about a catalog, a table,
+a commit or a server has another as well, which says what happened, so a script can act on
+it without reading the message.
 }
 \details{
-Every class here comes with \code{icebergr_error}, which catches them all.
 \itemize{
 \item \code{icebergr_not_found}: the namespace or the table is not there.
 \item \code{icebergr_already_exists}: it is there already.
@@ -17,6 +16,10 @@ Every class here comes with \code{icebergr_error}, which catches them all.
 dropped and created again, and this change was not made. Reload the table and
 try again.
 \item \code{icebergr_commit_unknown}: nobody can say whether the change was made; see below.
+\item \code{icebergr_permission}: the catalog, the storage or the file system does not allow it, or
+does not know who asks, because a token or a key is missing, wrong or expired.
+\item \code{icebergr_unsupported}: icebergr cannot do this with the table, the catalog or the
+storage, and another engine may. \code{\link[=icebergr_spec_support]{icebergr_spec_support()}} lists what it can do.
 \item \code{icebergr_not_incremental}: more has happened to a table since a snapshot than that rows
 were appended, so \code{icebergr_scan(after = )} cannot read what is new.
 \item \code{icebergr_restricted}: the catalog lets this account see only a part of a table, and
@@ -25,18 +28,30 @@ shows none of the table's rows, files or bounds and changes no row that is there
 metadata can be looked at, and rows can be appended.
 \item \code{icebergr_timeout}: the catalog or the storage took longer than
 \code{ICEBERGR_TIMEOUT_SECONDS}, which is 300 unless it is set.
-\item \code{icebergr_http_error}: a server refused a request. The condition has the \code{status}
-as a number, and the server's \code{headers} and whole \code{response} as text, without
-any credential that is recognised in them.
+\item \code{icebergr_http_error}: a server answered a request with an error. Others of these
+classes can come with it.
 \item \code{icebergr_dead_handle}: a handle that came back from \code{\link[=saveRDS]{saveRDS()}} or from another
 process, and that cannot be opened again by itself.
 \item \code{icebergr_unsupported_filter}: a filter that cannot be pushed down, or a condition that
 R cannot evaluate a batch of rows at a time.
 \item \code{icebergr_ambiguous_column}: a name that fits two columns.
+\item \code{icebergr_not_as_cited}: \code{\link[=icebergr_verify]{icebergr_verify()}} found other rows than those that were cited.
 }
 
 Pressing Ctrl-C raises an ordinary interrupt.
 }
+\section{What an error knows beside its message}{
+
+These are fields of the condition, such as \code{e$table}, and \code{NULL} where there is nothing to say.
+\itemize{
+\item \code{table}: the name of the table, such as \code{"db.events"}.
+\item \code{snapshot}: the id of the snapshot that was read, or that a change was based on.
+\item \code{status}, \code{headers} and \code{response}: what a server answered, as a number and as text. Any
+credential that is recognised in it has been taken out.
+\item \code{files}: data files that were written and are still there; see below.
+}
+}
+
 \section{When the answer to a commit is lost}{
 
 A catalog can make a change and lose the answer: a server or a proxy fails once
@@ -59,6 +74,6 @@ catalog <- icebergr_catalog("directory", warehouse = warehouse)
 
 tryCatch(
   icebergr_table(catalog, "db.events"),
-  icebergr_not_found = function(e) "nobody has written it yet"
+  icebergr_not_found = function(e) paste("nobody has written", e$table, "yet")
 )
 }

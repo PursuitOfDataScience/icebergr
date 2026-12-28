@@ -49,6 +49,7 @@ use crate::commit::{Written, commit, same_table};
 use crate::errors::{RError, RResult, ctx};
 use crate::evolve::{join, with_new_columns};
 use crate::maintain::{action, new_columns};
+use crate::progress;
 use crate::refs::writable_branch;
 use crate::runtime::{block_on, check_interrupt};
 use crate::sort::sort_batch;
@@ -456,6 +457,7 @@ impl Sink {
     }
 
     pub async fn write(&mut self, (key, rows): Piece) -> iceberg::Result<()> {
+        progress::rows_written(rows.num_rows());
         match (self, key) {
             (Sink::Each { writer, .. }, Some(key)) => writer.write(key, rows).await,
             (Sink::One(writer), _) => writer.write(rows).await,

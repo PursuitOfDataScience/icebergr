@@ -70,7 +70,7 @@ set_ref <- function(tbl, name, kind, snapshot_id, as_of, ref, keep_for = NULL,
     abort("`keep_snapshots` must be at least 1.", call = call)
   }
   at <- snapshot_named(tbl, snapshot_id, as_of, ref, call = call)$snapshot
-  if (is.null(at)) at <- rs_table_current_snapshot(tbl$ptr)
+  if (is.null(at)) at <- rs_table_current_snapshot(ptr_of(tbl))
   if (is.null(at)) {
     abort(
       c(
@@ -81,7 +81,7 @@ set_ref <- function(tbl, name, kind, snapshot_id, as_of, ref, keep_for = NULL,
     )
   }
   committed(tbl, rs_set_ref(
-    tbl$ptr, name, kind, at, keep_for, keep_snapshots_for,
+    ptr_of(tbl), name, kind, at, keep_for, keep_snapshots_for,
     if (!is.null(keep_snapshots)) as.integer(keep_snapshots), replace
   ), call = call)
 }
@@ -107,7 +107,7 @@ set_ref <- function(tbl, name, kind, snapshot_id, as_of, ref, keep_for = NULL,
 icebergr_drop_ref <- function(tbl, name) {
   tbl <- live_table(tbl)
   check_ref_name(name)
-  committed(tbl, rs_drop_ref(tbl$ptr, name))
+  committed(tbl, rs_drop_ref(ptr_of(tbl), name))
 }
 
 #' Bring a branch up to date with another
@@ -155,7 +155,7 @@ icebergr_fast_forward <- function(tbl, name, to) {
   tbl <- live_table(tbl)
   check_ref_name(name)
   check_ref_name(to, "to")
-  committed(tbl, rs_fast_forward(tbl$ptr, name, to))
+  committed(tbl, rs_fast_forward(ptr_of(tbl), name, to))
 }
 
 #' Go back to an earlier state of a table
@@ -204,7 +204,7 @@ icebergr_rollback <- function(tbl, snapshot_id = NULL, as_of = NULL, any = FALSE
     abort("Say where to go back to, with `snapshot_id` or `as_of`.")
   }
   at <- snapshot_named(tbl, snapshot_id, as_of, NULL)$snapshot
-  committed(tbl, rs_rollback(tbl$ptr, at, any))
+  committed(tbl, rs_rollback(ptr_of(tbl), at, any))
 }
 
 #' @noRd

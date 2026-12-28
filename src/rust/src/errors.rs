@@ -40,6 +40,11 @@ pub enum Kind {
     NotIncremental,
     /// The catalog lets this account see only a part of the table.
     Restricted,
+    /// The catalog, the storage or the file system does not let this account do it, or does
+    /// not know who asks.
+    NotAllowed,
+    /// The table is intact, or the catalog works, and icebergr cannot do this with it.
+    Unsupported,
     /// The catalog or storage took longer than the user allows.
     TimedOut,
     /// The user pressed Ctrl-C.
@@ -56,6 +61,8 @@ impl Kind {
             Kind::Unknown => "unknown",
             Kind::NotIncremental => "not_incremental",
             Kind::Restricted => "restricted",
+            Kind::NotAllowed => "not_allowed",
+            Kind::Unsupported => "unsupported",
             Kind::TimedOut => "timed_out",
             Kind::Interrupted => "interrupted",
         }
@@ -68,6 +75,7 @@ impl Kind {
                 Kind::AlreadyExists
             }
             ErrorKind::Commit(iceberg::CommitErrorKind::Conflict) => Kind::Conflict,
+            ErrorKind::FeatureUnsupported => Kind::Unsupported,
             _ => Kind::Other,
         }
     }
@@ -114,6 +122,19 @@ impl Answer {
 
     fn code(&self) -> Option<i32> {
         self.status.split(' ').next()?.parse().ok()
+    }
+
+    /// Whether it is about who asks. A token endpoint may say that with the status 400.
+    fn refuses(&self) -> bool {
+        let of_oauth = [
+            "invalid_client",
+            "invalid_grant",
+            "unauthorized_client",
+            "access_denied",
+        ];
+        let says = |name: &&str| self.said.as_ref().is_some_and(|said| said.contains(name));
+        matches!(self.code(), Some(401 | 403 | 419))
+            || self.about_token && of_oauth.iter().any(says)
     }
 
     /// How long the server asks to wait: a number of seconds, or until a date.
@@ -191,6 +212,7 @@ impl RError {
     pub fn into_iceberg(self) -> iceberg::Error {
         let kind = match self.kind {
             Kind::Conflict => ErrorKind::Commit(iceberg::CommitErrorKind::Conflict),
+            Kind::Unsupported => ErrorKind::FeatureUnsupported,
             _ => ErrorKind::PreconditionFailed,
         };
         iceberg::Error::new(kind, self.message)
@@ -594,11 +616,23 @@ const EXPIRED_KEY: &str = "A temporary key for the storage has expired. If the c
      icebergr_reload() gets another. If it is your own, set a new one where that one is, such as \
      in AWS_SESSION_TOKEN, and open the catalog and its tables again.";
 
+const GONE: &str = "A file of the table is not there any more. If another writer has cleaned up \
+     since the table was opened, icebergr_reload() has the table as it is now. Otherwise \
+     icebergr_check() names every file that is missing.";
+
+/// How a storage service and a file system say that they do not let somebody do something.
+const NOT_ALLOWED: &[&str] = &[
+    "PermissionDenied (",
+    if cfg!(windows) {
+        "(os error 5)"
+    } else {
+        "(os error 13)"
+    },
+    "Operation not permitted (os error 1)",
+];
+
 /// What a failure means and what to do about it, by the words that tell it, which are all in
 /// its text.
-///
-/// For a table that icebergr cannot read, whether its data is intact and what does read it. A
-/// line that is indented is a command.
 const ADVICE: &[(&[&str], &str)] = &[
     (
         &["No CA certificates were loaded"],
@@ -640,27 +674,6 @@ const ADVICE: &[(&[&str], &str)] = &[
          is slow.",
     ),
     (
-        &["file in orc format is not supported"],
-        "The data is intact, and Spark, Trino and PyIceberg read it. To read it here, let Spark \
-         write the table's files again, as Parquet:\n  \
-         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
-         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
-    ),
-    (
-        &["file in avro format is not supported"],
-        "The data is intact, and Spark and Trino read it. To read it here, let Spark write the \
-         table's files again, as Parquet:\n  \
-         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
-         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
-    ),
-    (
-        &["Equality delete field id"],
-        "Rows were deleted by the values of a column that has been dropped since, and icebergr \
-         cannot apply such a delete. The data is intact: DuckDB's iceberg_scan() reads the table, \
-         and a snapshot from before the column was dropped can be read here, with the \
-         `snapshot_id` of icebergr_scan().",
-    ),
-    (
         &[": the file stores it as "],
         "The file was probably added to the table without a look at its types, as Spark's \
          `add_files` does it. The data is intact, and the other columns can be read, with the \
@@ -693,21 +706,6 @@ const ADVICE: &[(&[&str], &str)] = &[
          well. Rename one of the two.",
     ),
     (
-        &["Unsupported table format version"],
-        "This release of icebergr reads the versions 1 to 3. The data is intact, and a later \
-         release may read it.",
-    ),
-    (
-        &["Unknown type \""],
-        "This release of icebergr does not know a type that the table uses. The data is intact, \
-         and a later release may read it.",
-    ),
-    (
-        &["no KeyManagementClient was provided"],
-        "The files of this table are encrypted, and icebergr cannot ask a key management service \
-         for the key. The data is intact: an engine that is set up with that service reads it.",
-    ),
-    (
         &["region is missing"],
         "The catalog did not say in which region the bucket is. Set the environment variable \
          AWS_REGION, or give icebergr_catalog() the property `s3.region`, such as \"us-east-1\".",
@@ -728,6 +726,12 @@ const ADVICE: &[(&[&str], &str)] = &[
         "The clock of this computer is wrong by a quarter of an hour or more. S3 refuses its \
          requests until it is right.",
     ),
+    (&["data_file: ", "(os error 2)"], GONE),
+    (&["data_file: ", "NotFound (permanent)"], GONE),
+];
+
+/// The same where an account may not do something, or nobody can tell whose it is.
+const NO_ACCESS: &[(&[&str], &str)] = &[
     (
         &["failed to load signing credential", "service: s3"],
         "The catalog gave no key for this storage, and there is none on this computer. Set \
@@ -766,6 +770,47 @@ const ADVICE: &[(&[&str], &str)] = &[
     (&["service: gcs", "Invalid Credentials"], EXPIRED_KEY),
 ];
 
+/// The same for a table that icebergr cannot read: whether its data is intact, and what does
+/// read it. A line that is indented is a command.
+const UNREADABLE: &[(&[&str], &str)] = &[
+    (
+        &["file in orc format is not supported"],
+        "The data is intact, and Spark, Trino and PyIceberg read it. To read it here, let Spark \
+         write the table's files again, as Parquet:\n  \
+         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
+         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
+    ),
+    (
+        &["file in avro format is not supported"],
+        "The data is intact, and Spark and Trino read it. To read it here, let Spark write the \
+         table's files again, as Parquet:\n  \
+         ALTER TABLE <table> SET TBLPROPERTIES ('write.format.default' = 'parquet')\n  \
+         CALL <catalog>.system.rewrite_data_files(table => '<table>', options => map('rewrite-all', 'true'))",
+    ),
+    (
+        &["Equality delete field id"],
+        "Rows were deleted by the values of a column that has been dropped since, and icebergr \
+         cannot apply such a delete. The data is intact: DuckDB's iceberg_scan() reads the table, \
+         and a snapshot from before the column was dropped can be read here, with the \
+         `snapshot_id` of icebergr_scan().",
+    ),
+    (
+        &["Unsupported table format version"],
+        "This release of icebergr reads the versions 1 to 3. The data is intact, and a later \
+         release may read it.",
+    ),
+    (
+        &["Unknown type \""],
+        "This release of icebergr does not know a type that the table uses. The data is intact, \
+         and a later release may read it.",
+    ),
+    (
+        &["no KeyManagementClient was provided"],
+        "The files of this table are encrypted, and icebergr cannot ask a key management service \
+         for the key. The data is intact: an engine that is set up with that service reads it.",
+    ),
+];
+
 /// Wrap an error with context.
 pub fn ctx<E: StdError + 'static>(what: &str, e: E) -> RError {
     explain(what, &e, EXPIRED_TOKEN)
@@ -794,25 +839,38 @@ fn explain(what: &str, e: &(dyn StdError + 'static), of_token: &'static str) -> 
     }
     // An error whose kind says that a commit failed can have the answer in its cause.
     let answer = first_cause(e, |e| as_iceberg(e).and_then(Answer::of));
+    // Iceberg has 419 for a token that was good once.
     let unauthorized = answer
         .as_ref()
-        .is_some_and(|a| a.code() == Some(401) && !a.about_token);
+        .is_some_and(|a| matches!(a.code(), Some(401 | 419)) && !a.about_token);
     let wait = answer.as_ref().and_then(Answer::wait);
     let said = without_headers(&scrub(describe(e)));
+    let known = |advice: &[(&[&str], &'static str)]| {
+        let meant = |(words, _): &&(&[&str], &'static str)| words.iter().all(|w| said.contains(w));
+        advice.iter().find(meant).map(|(_, advice)| *advice)
+    };
+    let (no_access, unreadable) = (known(NO_ACCESS), known(UNREADABLE));
+    let refused = answer.as_ref().is_some_and(Answer::refuses)
+        || NOT_ALLOWED.iter().any(|words| said.contains(words));
+    let unsupported = |e: &iceberg::Error| e.kind() == ErrorKind::FeatureUnsupported;
+    let kind = match first_cause(e, as_iceberg).map(Kind::of).unwrap_or_default() {
+        Kind::Other if refused || no_access.is_some() => Kind::NotAllowed,
+        Kind::Other
+            if unreadable.is_some()
+                || first_cause(e, |e| as_iceberg(e).filter(|e| unsupported(e))).is_some() =>
+        {
+            Kind::Unsupported
+        }
+        kind => kind,
+    };
     let advice = if unauthorized {
         Some(of_token)
     } else {
-        let mut known = ADVICE.iter();
-        known.find_map(|(words, advice)| {
-            words
-                .iter()
-                .all(|word| said.contains(word))
-                .then_some(*advice)
-        })
+        known(ADVICE).or(no_access).or(unreadable)
     };
     let error = RError {
         message: format!("{what}: {said}"),
-        kind: first_cause(e, as_iceberg).map(Kind::of).unwrap_or_default(),
+        kind,
         answer: answer.map(|a| {
             Box::new(Answer {
                 headers: scrub(&a.headers),
@@ -914,6 +972,7 @@ pub fn not_compiled_in(what: &str, feature: &str) -> RError {
          {universe}{lead}ICEBERGR_CARGO_FEATURES={feature} R CMD INSTALL --preclean .\n\
          See vignette(\"catalog-configuration\", package = \"icebergr\")."
     ))
+    .with_kind(Kind::Unsupported)
 }
 
 // Gaps in iceberg-rust itself are reported from R rather than from here: see
@@ -1217,6 +1276,76 @@ mod tests {
             ctx("scan failed", e).to_string(),
             "scan failed: bad manifest (path: /wh/m.avro, status: deleted)"
         );
+    }
+
+    #[test]
+    fn who_may_not_and_what_cannot_be_done_are_kinds_of_their_own() {
+        let kind = |e: iceberg::Error| ctx("x", e).kind();
+        let says = |text: &str| kind(iceberg::Error::new(ErrorKind::Unexpected, text));
+        for status in [
+            "401 Unauthorized",
+            "403 Forbidden",
+            "419 <unknown status code>",
+        ] {
+            assert_eq!(ctx("x", answered(status, "")).kind(), Kind::NotAllowed);
+        }
+        assert_eq!(
+            ctx("x", answered("400 Bad Request", "")).kind(),
+            Kind::Other
+        );
+        assert_eq!(ctx("x", answered("503 Slow", "")).kind(), Kind::Other);
+        // The token endpoint says it with 400 as well.
+        let token = |error: &str| {
+            iceberg::Error::new(ErrorKind::Unexpected, "refused")
+                .with_context("code", "400 Bad Request")
+                .with_context("json", format!(r#"{{"error": "{error}"}}"#))
+        };
+        assert_eq!(kind(token("invalid_client")), Kind::NotAllowed);
+        assert_eq!(kind(token("invalid_scope")), Kind::Other);
+
+        for text in [
+            "PermissionDenied (persistent) at read, context: { service: s3 } => S3Error",
+            &std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 }).to_string(),
+            "failed to load signing credential, service: s3",
+            "S3Error { code: \"ExpiredToken\" }",
+        ] {
+            assert_eq!(says(text), Kind::NotAllowed, "{text}");
+        }
+        for text in [
+            "Unsupported table format version: 4",
+            "Equality delete field id 3 is not in the scan schema",
+        ] {
+            assert_eq!(says(text), Kind::Unsupported, "{text}");
+        }
+        let unsupported = || iceberg::Error::new(ErrorKind::FeatureUnsupported, "no");
+        assert_eq!(kind(unsupported()), Kind::Unsupported);
+        let around =
+            iceberg::Error::new(ErrorKind::Unexpected, "failed").with_source(unsupported());
+        assert_eq!(kind(around), Kind::Unsupported);
+        // Through a transaction and back.
+        let through = ctx("x", unsupported()).into_iceberg();
+        assert_eq!(kind(through), Kind::Unsupported);
+        // What iceberg-rust knows for certain goes first.
+        let missing = iceberg::Error::new(ErrorKind::TableNotFound, "no such table");
+        assert_eq!(
+            kind(missing.with_context("status", "403 Forbidden")),
+            Kind::NotFound
+        );
+    }
+
+    #[test]
+    fn a_file_that_vanished_is_told_apart_from_a_table_that_did() {
+        let advice = |text: &str| {
+            let e = iceberg::Error::new(ErrorKind::Unexpected, text);
+            ctx("scan failed", e.with_context("data_file", "/wh/a.parquet")).to_string()
+        };
+        for text in [
+            "Failed to open file: No such file or directory (os error 2)",
+            "NotFound (permanent) at read, context: { service: s3 } => S3Error",
+        ] {
+            assert!(advice(text).contains("icebergr_reload()"), "{text}");
+        }
+        assert!(!advice("Failed to open file: too many open files").contains("icebergr_reload()"));
     }
 
     #[test]

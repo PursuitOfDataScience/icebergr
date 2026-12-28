@@ -21,13 +21,14 @@ A \code{nanoarrow_array_stream}.
 }
 \description{
 Hands a scan, or a whole table, to anything that reads an Arrow C stream:
-the arrow package, DuckDB, polars, or nanoarrow itself. Batches flow straight
+the arrow package, polars, or nanoarrow itself. Batches flow straight
 from Iceberg to the consumer without becoming an R data frame, so a table
-larger than memory can be processed by a consumer that streams.
+larger than memory can be processed by a consumer that streams. For DuckDB,
+\code{\link[=icebergr_to_duckdb]{icebergr_to_duckdb()}} needs no other package.
 }
 \details{
 The stream carries Iceberg's own Arrow types: a \code{uuid} column stays
-\code{fixed_size_binary(16)}, which Arrow and DuckDB read natively and nanoarrow's
+\code{fixed_size_binary(16)}, which Arrow reads natively and nanoarrow's
 R conversion does not. \code{\link[=icebergr_collect]{icebergr_collect()}} converts it for R.
 
 If R evaluates a part of the scan's filter (see \code{unsupported} in \code{\link[=icebergr_scan]{icebergr_scan()}}), all of
@@ -39,7 +40,7 @@ stream <- nanoarrow::as_nanoarrow_array_stream(icebergr_scan(tbl, filter = id > 
 stream$get_schema()
 
 \dontrun{
-# Into arrow, or DuckDB, without a detour through a data frame
+# Into arrow, without a detour through a data frame
 arrow::as_arrow_table(stream)
 }
 }

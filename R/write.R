@@ -705,7 +705,7 @@ icebergr_append <- function(tbl,
     # The streams must outlive the call: Rust drains them during the append.
     holder <- export_stream(data, call)
     new_holder <- if (!is.null(new)) export_schema(new, call)
-    committed(tbl, rs_table_append(tbl$ptr, holder$addr, new_holder$addr, settings), call = call)
+    committed(tbl, rs_table_append(ptr_of(tbl), holder$addr, new_holder$addr, settings), call = call)
   }
   out <- if (is.null(new) || !is.data.frame(data)) {
     append()
@@ -765,7 +765,7 @@ write_settings <- function(tbl, data = NULL, compression = NULL, properties = NU
   paste0(
     # Whether the commit derives the next metadata file from the current one,
     # which only some catalogs do; see derives_next_metadata_location().
-    '{"catalog_kind":', json_string(tbl$catalog$type),
+    '{"catalog_kind":', json_string(own(tbl, "catalog")$type),
     ',"compression":', or_null(compression),
     ',"properties":{', paste0(
       json_string(names(properties)), ":", json_string(properties),
@@ -944,7 +944,7 @@ icebergr_write <- function(catalog, table, data,
         paste0("Table ", label, " already exists."),
         i = "Use mode = \"append\" or \"auto\" to add rows to it, or \"overwrite\" to replace those it has."
       ),
-      class = c("icebergr_already_exists", "icebergr_error")
+      class = "icebergr_already_exists"
     )
   }
   if (!exists && mode == "append") {
@@ -954,7 +954,7 @@ icebergr_write <- function(catalog, table, data,
         i = "Use mode = \"create\" or \"auto\" to create it.",
         dots_hint(table)
       ),
-      class = c("icebergr_not_found", "icebergr_error")
+      class = "icebergr_not_found"
     )
   }
 
@@ -1006,7 +1006,7 @@ icebergr_write <- function(catalog, table, data,
     return(append())
   }
   finished <- FALSE
-  on.exit(if (!finished && rs_undo_create(tbl$ptr)) {
+  on.exit(if (!finished && rs_undo_create(ptr_of(tbl))) {
     rlang::inform(paste0("Table ", label, " was created for these rows, and is there without them."))
   })
   out <- withCallingHandlers(

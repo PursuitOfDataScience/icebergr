@@ -389,8 +389,12 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
   refused(data.frame(row.names = 1:2), "without columns")
   refused(list(1, "a"), "whose elements are of different types: double, character")
   refused(list(mean, 1), "not vectors")
+  refused(list(matrix(1:4, 2), 1:2), "whose shape would be lost")
   refused(list(data.frame(a = 1), data.frame(b = 1)), "do not all have the same columns")
   refused(list(NULL, NULL), "it holds nothing but NULL")
+  # tibble() has none of these.
+  code <- structure(list(a = expression(x, y)), class = "data.frame", row.names = 1:2)
+  expect_error(icebergr_write(catalog, "db.t", code), "Column `a` holds R code", fixed = TRUE)
   expect_false(icebergr_table_exists(catalog, "db.t"))
 
   expect_error(icebergr_write(catalog, "db.t", stats::setNames(data.frame(1, 2), c("a", "a"))), "more than one column named \"a\"")
@@ -405,6 +409,16 @@ test_that("a column that Iceberg has no type for is refused by its name, before 
   refused(as.Date(c(0, 3e9)), "beyond those that Iceberg can store (row 2)")
   expect_false(icebergr_table_exists(catalog, "db.t"))
   expect_equal(parquet_files(catalog), character())
+})
+
+test_that("what a message says to do with matrices works", {
+  catalog <- local_directory_catalog()
+  m <- matrix(1:4, 2)
+  got <- collect_in_order(icebergr_write(catalog, "db.t", tibble::tibble(row = 1:2, m = asplit(m, 1))))
+  expect_equal(lapply(got$m, as.vector), list(c(1L, 3L), c(2L, 4L)))
+  rows <- tibble::tibble(row = 1:2, m = lapply(list(m, m * 10L), asplit, 1))
+  got <- collect_in_order(icebergr_write(catalog, "db.u", rows))
+  expect_equal(lapply(got$m[[2]], as.vector), list(c(10L, 30L), c(20L, 40L)))
 })
 
 test_that("something that is not data is told apart from data", {

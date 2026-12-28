@@ -58,7 +58,7 @@ icebergr_update_properties <- function(tbl, set = NULL, unset = NULL) {
     return(tbl)
   }
   note_others_properties(names(set))
-  committed(tbl, rs_update_properties(tbl$ptr, names(set), unname(set), unset))
+  committed(tbl, rs_update_properties(ptr_of(tbl), names(set), unname(set), unset))
 }
 
 #' Change a table's columns
@@ -194,7 +194,7 @@ icebergr_update_schema <- function(tbl, add = NULL, drop = NULL, types = NULL,
     paste0('"move":', json_tuples(move$column, move$place, move$other))
   ), collapse = ","), "}")
   holder <- if (!is.null(add)) export_schema(add)
-  committed(tbl, rs_update_schema(tbl$ptr, holder$addr, overrides, changes))
+  committed(tbl, rs_update_schema(ptr_of(tbl), holder$addr, overrides, changes))
 }
 
 #' `move`, taken apart: each column, where it goes, and what it is to be beside
@@ -261,13 +261,13 @@ parse_moves <- function(x, call = rlang::caller_env()) {
 #' @export
 icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
   tbl <- live_table(tbl)
-  columns <- rs_table_schema(tbl$ptr, NULL)$name
+  columns <- rs_table_schema(ptr_of(tbl), NULL)$name
   add <- partition_spec_json(add, arg = "add", columns = columns, later = TRUE)
   drop <- check_names_chr(drop, "drop")
   if (identical(add, "[]") && !length(drop)) {
     return(tbl)
   }
-  current <- rs_table_partitions(tbl$ptr, FALSE)
+  current <- rs_table_partitions(ptr_of(tbl), FALSE)
   frame <- environment()
   drop <- vapply(drop, function(text) {
     if (text %in% current$name) {
@@ -278,7 +278,7 @@ icebergr_update_partitions <- function(tbl, add = NULL, drop = NULL) {
     if (length(at)) current$name[[at[[1L]]]] else text
   }, "", USE.NAMES = FALSE)
   changes <- paste0('{"add":', add, ',"drop":', json_array(json_strings(drop)), "}")
-  committed(tbl, rs_update_partitions(tbl$ptr, changes))
+  committed(tbl, rs_update_partitions(ptr_of(tbl), changes))
 }
 
 #' Expire old snapshots
@@ -369,7 +369,7 @@ icebergr_expire_snapshots <- function(tbl, older_than = NULL, retain_last = NULL
 
   done <- NULL
   out <- committed(tbl, (done <- rs_expire_snapshots(
-    tbl$ptr,
+    ptr_of(tbl),
     older_than_ms = older_ms,
     table_default = table_default,
     retain_last = if (is.null(retain_last)) NULL else as.integer(retain_last),
@@ -407,14 +407,14 @@ icebergr_upgrade_format <- function(tbl, version = 2L) {
   if (!is.numeric(version) || length(version) != 1L || !identical(as.numeric(version), 2)) {
     abort("`version` must be 2.")
   }
-  current <- rs_table_format_version(tbl$ptr)
+  current <- rs_table_format_version(ptr_of(tbl))
   if (current >= version) {
     if (current > version) {
       abort(paste0("The table is already format version ", current, "; versions cannot go down."))
     }
     return(tbl)
   }
-  committed(tbl, rs_upgrade_format(tbl$ptr, as.integer(version)))
+  committed(tbl, rs_upgrade_format(ptr_of(tbl), as.integer(version)))
 }
 
 #' Replace a table's sort order
@@ -443,6 +443,6 @@ icebergr_upgrade_format <- function(tbl, version = 2L) {
 #' @export
 icebergr_update_sort_order <- function(tbl, by) {
   tbl <- live_table(tbl)
-  json <- sort_order_json(by, arg = "by", columns = rs_table_schema(tbl$ptr, NULL)$name)
-  committed(tbl, rs_replace_sort_order(tbl$ptr, json))
+  json <- sort_order_json(by, arg = "by", columns = rs_table_schema(ptr_of(tbl), NULL)$name)
+  committed(tbl, rs_replace_sort_order(ptr_of(tbl), json))
 }

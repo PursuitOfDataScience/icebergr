@@ -166,7 +166,7 @@ depends_on_rows <- function(condition, why, call = NULL) {
       "icebergr_collect()."
     )
   )
-  class <- c("icebergr_unsupported_filter", "icebergr_error")
+  class <- "icebergr_unsupported_filter"
   # In the middle of a read `raise()` says it, and for whom.
   if (is.null(call)) stop_reading(message, class = class) else abort(message, class = class, call = call)
 }
@@ -289,7 +289,7 @@ holds_for <- function(condition, data, rows, some) {
 
 #' Fail in the middle of a read, for `raise()` to tell
 #' @noRd
-stop_reading <- function(message, parent = NULL, class = "icebergr_error") {
+stop_reading <- function(message, parent = NULL, class = NULL) {
   stop(structure(
     class = c("icebergr_failed_condition", "error", "condition"),
     list(message = message, call = NULL, parent = parent, as = class)
@@ -315,7 +315,7 @@ raise_failed_condition <- function(message, call) {
     rlang::interrupt()
   }
   if (!inherits(failed, "icebergr_failed_condition")) {
-    failed <- list(message = "Could not evaluate the filter in R.", parent = failed, as = "icebergr_error")
+    failed <- list(message = "Could not evaluate the filter in R.", parent = failed)
   }
   abort(failed$message, parent = failed$parent, class = failed$as, call = call)
 }

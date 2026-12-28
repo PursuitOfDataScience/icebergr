@@ -44,12 +44,17 @@ Imports:
 Suggests:
     bit64,
     blob,
+    cli,
+    DBI (>= 1.2.0),
+    dbplyr,
     dplyr,
+    duckdb,
     hms,
     knitr,
     rmarkdown,
+    targets,
     testthat (>= 3.1.7),
-    tidyselect (>= 1.2.0),
+    tidyselect (>= 1.2.1),
     vctrs,
     webfakes,
     withr (>= 2.3.0)

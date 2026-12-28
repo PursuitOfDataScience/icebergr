@@ -18,7 +18,7 @@ use arrow_array::cast::AsArray;
 use arrow_array::types::Int64Type;
 use arrow_array::{BooleanArray, RecordBatch};
 use extendr_api::prelude::*;
-use futures::{StreamExt, TryStreamExt};
+use futures::{FutureExt, StreamExt, TryStreamExt};
 use iceberg::arrow::ArrowReader;
 use iceberg::expr::Predicate;
 use iceberg::metadata_columns::RESERVED_FIELD_ID_POS;
@@ -35,8 +35,9 @@ use roaring::RoaringTreemap;
 
 use crate::align::Aligner;
 use crate::commit::{Written, commit, same_table};
-use crate::errors::{RError, RResult, ctx};
+use crate::errors::{Kind, RError, RResult, ctx};
 use crate::predicate::build_predicate;
+use crate::progress::Reading;
 use crate::read::{Batches, Room, in_order_on};
 use crate::runtime::{Progress, block_on, internal, run_all, threads};
 use crate::scan::{reader_options, usual_batch_size};
@@ -252,16 +253,28 @@ async fn needed(
 /// Reads a data file as a scan does: with the columns that the table has now, and without
 /// the rows that a delete file has deleted.
 #[derive(Clone)]
-pub struct FileReader(ArrowReader);
+pub struct FileReader {
+    reader: ArrowReader,
+    count: Arc<Reading>,
+}
 
 impl FileReader {
-    fn new(tbl: &RTable, branch: &Option<String>) -> Self {
+    /// `files` is how many of them there are to read.
+    fn new(tbl: &RTable, branch: &Option<String>, files: usize) -> Self {
         let at = match branch {
             Some(name) => ReadAt::Branch(name.clone()),
             None => ReadAt::Current,
         };
         let options = reader_options(usual_batch_size(tbl, &at, None), None, true, true);
-        Self(tbl.table.reader_builder().with_options(options).build())
+        Self {
+            reader: tbl.table.reader_builder().with_options(options).build(),
+            count: Reading::new(files),
+        }
+    }
+
+    /// One of the files needs no more reading.
+    pub fn done_with_one(&self) {
+        self.count.file();
     }
 
     /// All rows of `files`, one file after another, with the columns that have these ids.
@@ -280,14 +293,14 @@ impl FileReader {
             file.without_predicate()
                 .with_project_field_ids(columns.clone())
         });
-        let reader = self.0.clone();
         Ok(in_order_on(
             &on,
-            reader,
+            self.reader.clone(),
             files.collect(),
             FILES,
             threads,
             room,
+            self.count.clone(),
         ))
     }
 
@@ -301,7 +314,7 @@ impl FileReader {
         let columns = columns.into_iter().chain([RESERVED_FIELD_ID_POS]).collect();
         let file = Ok(file.with_project_field_ids(columns));
         let files = futures::stream::iter([file]).boxed();
-        Ok(self.0.clone().read(files)?.stream())
+        Ok(self.reader.clone().read(files)?.stream())
     }
 }
 
@@ -498,7 +511,7 @@ impl<'a> Rewrite<'a> {
         // Ask before the work, and not only after it.
         block_on(base.holds_for(now)).map_err(|e| ctx(what, e))?;
         Ok(Self {
-            reader: FileReader::new(tbl, &settings.branch),
+            reader: FileReader::new(tbl, &settings.branch, files.len()),
             tbl,
             settings,
             what,
@@ -529,7 +542,8 @@ impl<'a> Rewrite<'a> {
     pub fn matching(&self) -> RResult<Vec<Goes>> {
         let reader = &self.reader;
         run_all(self.files.clone(), |file, progress| {
-            matching(reader.clone(), file, progress)
+            let count = reader.clone();
+            matching(reader.clone(), file, progress).inspect(move |_| count.done_with_one())
         })
         .map_err(|e| ctx(self.what, e))
     }
@@ -733,7 +747,8 @@ pub fn check_rewritable(tbl: &RTable, settings: &Settings, what: &str) -> RResul
              when its file is written again, and icebergr does not write these ids yet.\n\
              Rows can be appended to it.",
             tbl.table.identifier().name()
-        )));
+        ))
+        .with_kind(Kind::Unsupported));
     }
     tbl.check_unrestricted()?;
     check_writable(tbl, settings, what)

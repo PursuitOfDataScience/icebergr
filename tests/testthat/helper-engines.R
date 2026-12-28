@@ -64,7 +64,7 @@ as_engine_text <- function(x) {
 
 # Every engine must see exactly `tables`, a list of data frames named by table, in
 # the directory catalog at `warehouse`. `skip` names the engines, table by table,
-# that cannot read what a table holds.
+# that cannot read what a table holds. The checksums of citations are worked out again too.
 expect_engines_agree <- function(warehouse, tables, skip = list()) {
   python <- Sys.getenv("ICEBERGR_TEST_PYTHON")
   testthat::skip_if(!nzchar(python), "ICEBERGR_TEST_PYTHON names no Python")
@@ -73,6 +73,7 @@ expect_engines_agree <- function(warehouse, tables, skip = list()) {
 
   array <- function(x) paste0("[", paste(x, collapse = ","), "]")
   value <- function(x) ifelse(is.na(x), "null", json_string(x))
+  catalog <- icebergr_catalog("directory", warehouse = warehouse)
   want <- vapply(names(tables), function(name) {
     data <- tables[[name]]
     cells <- lapply(data, function(x) value(as_engine_text(x)))
@@ -80,6 +81,7 @@ expect_engines_agree <- function(warehouse, tables, skip = list()) {
     paste0(
       json_string(name), ":{\"columns\":", array(json_string(names(data))),
       ",\"rows\":", array(sprintf("[%s]", rows)),
+      ",\"checksum\":", value(rows_checksum(as_lazy_scan(icebergr_table(catalog, name)))$checksum),
       ",\"skip\":", array(json_string(as.character(skip[[name]]))), "}"
     )
   }, "")

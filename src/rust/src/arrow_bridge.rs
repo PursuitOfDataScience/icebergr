@@ -19,17 +19,22 @@ use arrow::ffi::FFI_ArrowSchema;
 use arrow::ffi_stream::{FFI_ArrowArrayStream, RecordBatchStreamReader};
 use arrow_array::cast::AsArray;
 use arrow_array::{
-    Array, ArrayRef, RecordBatch, RecordBatchIterator, RecordBatchReader, StringArray,
+    Array, ArrayRef, RecordBatch, RecordBatchIterator, RecordBatchOptions, RecordBatchReader,
+    StringArray,
 };
-use arrow_schema::{ArrowError, SchemaRef};
+use arrow_schema::{ArrowError, Schema, SchemaRef};
 use extendr_api::prelude::*;
 use futures::StreamExt;
+use parquet::arrow::ArrowWriter;
+use parquet::basic::Compression;
+use parquet::file::properties::{EnabledStatistics, WriterProperties};
 
 use crate::conditions::Conditions;
 use crate::convert::ForR;
 use crate::errors::{RError, RResult, ctx};
+use crate::progress;
 use crate::read::{Batches, Room};
-use crate::runtime::wait;
+use crate::runtime::{check_interrupt, wait};
 
 /// Parse a pointer address supplied by R.
 fn parse_addr(addr: &str) -> RResult<usize> {
@@ -62,6 +67,8 @@ pub struct BlockingBatchReader {
     /// (uuid, fixed) into ones it can.
     for_r: Option<ForR>,
     conditions: Option<Conditions>,
+    /// What to call the columns, if not as the table does.
+    names: Option<Vec<String>>,
     /// How many rows may still be handed over. Counted here and not by whoever reads
     /// the stream, because not all of them are R: an append of a scan drains it in
     /// Rust, and wrote every row of a scan that was limited to five.
@@ -76,6 +83,7 @@ impl BlockingBatchReader {
         fallback_schema: SchemaRef,
         for_r: Option<ForR>,
         conditions: Option<Conditions>,
+        names: Option<Vec<String>>,
         limit: Option<usize>,
     ) -> RResult<Self> {
         // Pull one batch eagerly and take the schema from it. Reconstructing the
@@ -83,16 +91,18 @@ impl BlockingBatchReader {
         // batches over field order or metadata, and a C stream whose schema does
         // not match its arrays is undefined behaviour on the consumer side.
         let first = next_of(&mut stream).transpose()?;
+        let schema = match &for_r {
+            Some(conv) => conv.convert_schema(&fallback_schema),
+            None => fallback_schema,
+        };
         let mut reader = Self {
-            schema: match &for_r {
-                Some(conv) => conv.convert_schema(&fallback_schema),
-                None => fallback_schema,
-            },
+            schema: with_names(&schema, &names),
             pending: None,
             stream: first.is_some().then_some(stream),
             room,
             for_r,
             conditions,
+            names,
             left: limit,
         };
         if let Some(batch) = first {
@@ -111,10 +121,20 @@ impl BlockingBatchReader {
                 .map_err(|e| ctx("could not convert the scan for R", e))?,
             None => batch,
         };
-        match &self.conditions {
-            Some(conditions) => conditions.apply(batch),
-            None => Ok(batch),
+        let batch = match &self.conditions {
+            Some(conditions) => conditions.apply(batch)?,
+            None => batch,
+        };
+        if self.names.is_none() {
+            return Ok(batch);
         }
+        let rows = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+        RecordBatch::try_new_with_options(
+            with_names(batch.schema_ref(), &self.names),
+            batch.columns().to_vec(),
+            &rows,
+        )
+        .map_err(|e| ctx("internal error: could not rename the columns", e))
     }
 
     /// The body of `next`, minus the panic guard around it.
@@ -169,6 +189,19 @@ impl BlockingBatchReader {
     }
 }
 
+/// `schema` with these names for its columns.
+pub fn with_names(schema: &SchemaRef, names: &Option<Vec<String>>) -> SchemaRef {
+    let Some(names) = names else {
+        return schema.clone();
+    };
+    let fields = schema.fields().iter().zip(names);
+    let fields = fields.map(|(field, name)| field.as_ref().clone().with_name(name));
+    Arc::new(Schema::new_with_metadata(
+        fields.collect::<Vec<_>>(),
+        schema.metadata().clone(),
+    ))
+}
+
 /// The next batch. The time limit is for each sign that the scan is getting on.
 fn next_of(stream: &mut Batches) -> Option<RResult<RecordBatch>> {
     loop {
@@ -180,6 +213,12 @@ fn next_of(stream: &mut Batches) -> Option<RResult<RecordBatch>> {
             Err(e) => return Some(Err(ctx("scan failed", e))),
         }
     }
+}
+
+/// Whether to go on with the next batch. When they come quickly, nobody waits long enough to
+/// see that the user has pressed Ctrl-C.
+pub fn go_on() -> RResult<()> {
+    check_interrupt().map_err(|e| ctx("scan failed", e))
 }
 
 /// The error that ended the last read, with all that R needs to raise it.
@@ -194,7 +233,9 @@ static READ_AS_NA: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet
 
 impl BlockingBatchReader {
     /// The next batch, where a panic is an error too.
-    fn guarded_next(&mut self) -> Option<RResult<RecordBatch>> {
+    pub fn guarded_next(&mut self) -> Option<RResult<RecordBatch>> {
+        // Batches that come quickly leave nobody the time to say how far it is.
+        progress::tick();
         let next = std::panic::catch_unwind(AssertUnwindSafe(|| self.next_batch()));
         let next = next.unwrap_or_else(|payload| {
             Some(Err(RError::new(format!(
@@ -301,9 +342,13 @@ impl RReader {
         Self(Mutex::new(Some(reader)))
     }
 
-    fn take(&self) -> RResult<BlockingBatchReader> {
+    pub fn take(&self) -> RResult<BlockingBatchReader> {
         let reader = self.0.lock().ok().and_then(|mut reader| reader.take());
-        reader.ok_or_else(|| RError::from("internal error: this scan has been read already"))
+        reader.ok_or_else(Self::gone)
+    }
+
+    fn gone() -> RError {
+        "internal error: this scan has been read already".into()
     }
 }
 
@@ -311,6 +356,52 @@ impl RReader {
 #[extendr]
 fn rs_reader_stream(reader: ExternalPtr<RReader>, stream_addr: &str) -> RResult<()> {
     export_reader(stream_addr, Box::new(reader.take()?))
+}
+
+/// How many rows a row group of such a file has: as many as DuckDB puts together itself, and
+/// it reads several of them at a time.
+const GROUP_ROWS: usize = 122_880;
+
+/// Write the next rows of a scan to a new Parquet file, for a reader in this process that
+/// takes no Arrow stream. The file ends once it has `most_bytes`, and the next one goes on.
+///
+/// Returns how many rows it has, and whether there may be more.
+#[extendr]
+fn rs_reader_parquet(reader: ExternalPtr<RReader>, path: &str, most_bytes: f64) -> RResult<List> {
+    let mut held = reader.0.lock().map_err(|_| RReader::gone())?;
+    let scan = held.as_mut().ok_or_else(RReader::gone)?;
+    let failed = |e: &dyn std::fmt::Display| {
+        RError::new(format!("could not write the temporary file {path:?}: {e}"))
+    };
+    let file = std::fs::File::create_new(path).map_err(|e| failed(&e))?;
+    // Read once and at once, so what counts is how long it takes to write. Looking for values
+    // that repeat, for a dictionary of them, took more than half of that.
+    let properties = WriterProperties::builder()
+        .set_compression(Compression::SNAPPY)
+        .set_dictionary_enabled(false)
+        .set_statistics_enabled(EnabledStatistics::None)
+        .set_max_row_group_row_count(Some(GROUP_ROWS))
+        .build();
+    let mut file = ArrowWriter::try_new(file, scan.schema.clone(), Some(properties))
+        .map_err(|e| failed(&e))?;
+    let mut rows = 0;
+    let more = loop {
+        let Some(batch) = scan.guarded_next() else {
+            break false;
+        };
+        let batch = batch?;
+        go_on()?;
+        rows += batch.num_rows();
+        file.write(&batch).map_err(|e| failed(&e))?;
+        if (file.bytes_written() + file.in_progress_size()) as f64 >= most_bytes {
+            break true;
+        }
+    };
+    file.close().map_err(|e| failed(&e))?;
+    if !more {
+        *held = None;
+    }
+    Ok(list!(rows = rows as f64, more = more))
 }
 
 /// All that a scan returned, one column after another, each in the pieces it was read in.
@@ -341,6 +432,7 @@ fn rs_reader_collect(reader: ExternalPtr<RReader>, stream_addr: &str) -> RResult
     let mut rows = 0;
     while let Some(batch) = reader.guarded_next() {
         let batch = batch?;
+        go_on()?;
         rows += batch.num_rows();
         if rows > MOST_ROWS {
             return Err(RError::new(format!(
@@ -529,6 +621,7 @@ pub fn import_reader(addr: &str) -> RResult<RecordBatchStreamReader> {
 extendr_module! {
     mod arrow_bridge;
     fn rs_reader_stream;
+    fn rs_reader_parquet;
     fn rs_reader_collect;
     fn rs_collected_columns;
     fn rs_release_memory;

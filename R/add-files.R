@@ -70,7 +70,7 @@ icebergr_add_files <- function(tbl, files, properties = NULL, branch = NULL) {
   settings <- write_settings(tbl, properties = properties, branch = branch)
   done <- list(files = 0, added = 0, empty = 0)
   if (length(files)) {
-    out <- committed(tbl, (done <- rs_table_add_files(tbl$ptr, files, settings))$ptr)
+    out <- committed(tbl, (done <- rs_table_add_files(ptr_of(tbl), files, settings))$ptr)
     if (!is.null(out)) tbl <- out
   }
   said <- if (!length(files)) {
@@ -126,7 +126,7 @@ files_to_add <- function(files, call = rlang::caller_env()) {
         "There is no file ", named(files[local][missing]),
         if (more > 0) paste0(", nor ", more, " more of `files`"), "."
       ),
-      class = c("icebergr_not_found", "icebergr_error"),
+      class = "icebergr_not_found",
       call = call
     )
   }

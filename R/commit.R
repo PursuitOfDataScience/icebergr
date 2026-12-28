@@ -11,17 +11,17 @@
 # catalogs commit atomically.
 #' @noRd
 committed <- function(tbl, commit, call = rlang::caller_env()) {
-  guarded <- identical(tbl$catalog$type, "memory")
+  guarded <- identical(own(tbl, "catalog")$type, "memory")
   if (guarded) {
     # The catalog's own view, which includes the commits this process made through
     # other handles: only a newer file on disk than that is another process's.
-    check_no_newer_metadata(new_icebergr_table(rs_table_reload(tbl$ptr), tbl$catalog), call = call)
+    check_no_newer_metadata(new_icebergr_table(rs_table_reload(ptr_of(tbl)), own(tbl, "catalog")), call = call)
   }
-  ptr <- commit
+  ptr <- with_progress(commit)
   if (is.null(ptr)) {
     return(NULL)
   }
-  out <- new_icebergr_table(ptr, tbl$catalog)
+  out <- new_icebergr_table(ptr, own(tbl, "catalog"))
   if (guarded) check_no_fork(out, call = call)
   out
 }
@@ -36,7 +36,7 @@ commit_retries <- function(tbl) {
 # A number that the table's properties have for commits, or `default` if they have none.
 #' @noRd
 commit_setting <- function(tbl, name, default) {
-  properties <- rs_table_properties(tbl$ptr)
+  properties <- rs_table_properties(ptr_of(tbl))
   value <- suppressWarnings(as.numeric(properties$value[match(name, properties$name)]))
   if (is.na(value)) default else max(value, 0)
 }
@@ -45,7 +45,7 @@ commit_setting <- function(tbl, name, default) {
 # when it is not a local `<...>/metadata/<file>` the checks below can list.
 #' @noRd
 local_metadata <- function(tbl) {
-  location <- tbl$metadata_location
+  location <- own(tbl, "metadata_location")
   if (is.null(location) || !is_local_dir(location)) {
     return(NULL)
   }
@@ -82,7 +82,7 @@ check_no_newer_metadata <- function(tbl, call = rlang::caller_env()) {
           "try again, or use a `directory` catalog, which commits atomically."
         )
       ),
-      class = c("icebergr_concurrent_commit", "icebergr_error"),
+      class = "icebergr_concurrent_commit",
       call = call
     )
   }
@@ -114,7 +114,7 @@ check_no_fork <- function(tbl, call = rlang::caller_env()) {
           "A `directory` catalog commits atomically and prevents this."
         )
       ),
-      class = c("icebergr_concurrent_commit", "icebergr_error"),
+      class = "icebergr_concurrent_commit",
       call = call
     )
   }
