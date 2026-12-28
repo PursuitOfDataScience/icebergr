@@ -408,7 +408,7 @@ column_code <- function(path, schema) {
   first <- names[[1L]]
   code <- if (is_plain_name(first)) {
     first
-  } else if (identical(encodeString(first), first) && !grepl("[`{}]|  ", first)) {
+  } else if (identical(encodeString(first), first) && !grepl("[`{}]|  ", first) && fits_locale(first)) {
     paste0("`", first, "`")
   } else {
     paste0(".data[[", string_code(first), "]]")
@@ -423,6 +423,13 @@ column_code <- function(path, schema) {
 #' @noRd
 is_plain_name <- function(name) identical(make.names(name), name) && !grepl("[^ -~]", name)
 
+#' Which texts can stand in code as they are
+#'
+#' encodeString() does not say it everywhere: in a locale without letters, R on macOS and
+#' Windows prints them all the same.
+#' @noRd
+fits_locale <- function(x) isTRUE(l10n_info()[["UTF-8"]]) | !grepl("[^ -~]", x)
+
 #' A text as R code
 #'
 #' JSON's escapes are R's too. BibTeX wants braces that are balanced, and takes several spaces
@@ -433,9 +440,8 @@ string_code <- function(x) {
   code <- gsub("{", "\\u007b", code, fixed = TRUE)
   code <- gsub("}", "\\u007d", code, fixed = TRUE)
   code <- gsub("  ", " \\u0020", code, fixed = TRUE)
-  if (!isTRUE(l10n_info()[["UTF-8"]])) {
-    code <- vapply(code, ascii_code, "", USE.NAMES = FALSE)
-  }
+  odd <- !fits_locale(code)
+  code[odd] <- vapply(code[odd], ascii_code, "")
   code
 }
 

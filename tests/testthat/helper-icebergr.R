@@ -471,7 +471,16 @@ in_processes <- function(n, code, args = character(), timeout = 120, env = chara
   }
   deadline <- Sys.time() + timeout
   while (length(list.files(dir, "^done")) < n && Sys.time() < deadline) Sys.sleep(0.05)
-  vapply(logs, function(log) paste(readLines(log, warn = FALSE), collapse = "\n"), "", USE.NAMES = FALSE)
+  # On Windows a log cannot be opened before its process has ended.
+  said <- function(log) tryCatch(readLines(log, warn = FALSE), error = function(e) NULL, warning = function(w) NULL)
+  vapply(logs, function(log) {
+    for (i in 1:100) {
+      if (!is.null(lines <- said(log))) break
+      Sys.sleep(0.1)
+    }
+    if (is.null(lines)) stop("a process still has its log open: ", log)
+    paste(lines, collapse = "\n")
+  }, "", USE.NAMES = FALSE)
 }
 
 # Every file below the table's location, as a path from there. The hint is no file of the

@@ -154,11 +154,19 @@ test_that("each condition is written as code that says the same", {
   expect_match(expect_code_reads_the_same(icebergr_scan(dotted))$code, "icebergr_table(c(\"db\", \"daily.v2\"))", fixed = TRUE)
 })
 
-test_that("code is the same in a locale without letters", {
-  withr::local_locale(LC_CTYPE = "C")
-  expect_equal(string_code("Z\u00fcrich \U0001f600"), "\"Z\\u00fcrich \\U0001f600\"")
-  schema <- list(name = "\u00e9t\u00e9", inside = list(parent = character(), name = character()))
-  expect_equal(column_code("\u00e9t\u00e9", schema), ".data[[\"\\u00e9t\\u00e9\"]]")
+test_that("code is the same in a locale without letters, and in one that has some", {
+  schema <- list(name = c("\u00e9t\u00e9", "a b"), inside = list(parent = character(), name = character()))
+  # Not every computer has a Latin-1 locale, and its name differs.
+  is_there <- function(locale) {
+    withr::with_locale(c(LC_CTYPE = "C"), nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", locale))))
+  }
+  for (locale in Filter(is_there, c("C", "en_US.ISO8859-1", "en_US.iso88591"))) {
+    withr::with_locale(c(LC_CTYPE = locale), {
+      expect_equal(string_code(c("Z\u00fcrich \U0001f600", "a")), c("\"Z\\u00fcrich \\U0001f600\"", "\"a\""), info = locale)
+      expect_equal(column_code("\u00e9t\u00e9", schema), ".data[[\"\\u00e9t\\u00e9\"]]", info = locale)
+      expect_equal(column_code("a b", schema), "`a b`", info = locale)
+    })
+  }
 })
 
 test_that("what cannot be read again is not cited", {
