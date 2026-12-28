@@ -431,7 +431,7 @@ PKG_LIBS = -Lrust/target/x86_64-unknown-linux-gnu/release -licebergr -fsanitize=
 <li><label><input type="checkbox">Re-read “Using Rust in CRAN packages” and the Repository Policy directly; both move.</label></li>
 <li><label><input type="checkbox">Re-run <code>Rscript tools/vendor.R</code> so <code>vendor.tar.xz</code> and <code>LICENSE.note</code> match the <code>Cargo.lock</code> being shipped, and update the measured figures in <code>cran-comments.md</code>, <code>NEWS.md</code> and the README if they have moved.</label></li>
 <li><label><input type="checkbox">Run the suite under the sanitizers and under valgrind, as above.</label></li>
-<li><label><input type="checkbox">Read the current release’s CRAN check page, “Additional issues” included, and say in <code>cran-comments.md</code> what the submission does about each item. 0.1.0’s musl failure appeared only there.</label></li>
+<li><label><input type="checkbox">Read the current release’s CRAN check page, “Additional issues” included, and say in <code>cran-comments.md</code> what the submission does about each item. 0.1.0’s failure on Alpine Linux appeared only there. CI has a job for that now, and none for most of the others.</label></li>
 <li><label><input type="checkbox">Fill in the “Test environments” and “R CMD check results” sections of <code>cran-comments.md</code> from the actual submission run.</label></li>
 </ul></div>
 </div>

@@ -495,7 +495,8 @@ Run the suite under the sanitizers and under valgrind, as above.
 
 Read the current release’s CRAN check page, “Additional issues”
 included, and say in `cran-comments.md` what the submission does about
-each item. 0.1.0’s musl failure appeared only there.
+each item. 0.1.0’s failure on Alpine Linux appeared only there. CI has a
+job for that now, and none for most of the others.
 
 Fill in the “Test environments” and “R CMD check results” sections of
 `cran-comments.md` from the actual submission run.
